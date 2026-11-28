@@ -1735,7 +1735,7 @@ def resume_stale_item(home: Path) -> dict | None:
 # missed resolution. NOT detected, by construction: a fast-forward or squash merge (no merge
 # subject names the branch) and a repo with no git. Both stay silent rather than guess.
 # A `wo-NNN-sN` slice branch is one slice of a folder order, not the order: its merge says nothing about the rest.
-LANDED_MERGE_RE = re.compile(r"^Merge branch '(?:[^']*/)?wo[-_]?(\d{3})(?!\d)(?!-s\d+[a-z]?')[^']*'", re.IGNORECASE)
+LANDED_MERGE_RE = re.compile(r"^Merge branch '(?:[^']*/)?wo[-_]?(\d{3})(?!\d)(?!-s\d+[a-z]?[^']*')[^']*'", re.IGNORECASE)
 LANDED_SCAN = 400               # how many recent merge commits are read
 
 

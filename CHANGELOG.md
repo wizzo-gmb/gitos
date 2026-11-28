@@ -18,6 +18,11 @@ version exists in the range `(min_compatible_engine, target_version]`.
 
 ---
 
+## v77 — 2026-11-28
+breaking: no
+
+- The canary's landed check skips any slice branch, revisions included (`wo-NNN-s3r1`): its merge no longer reads as the order landing (WO-172)
+
 ## v76 — 2026-11-28
 breaking: no
 
