@@ -18,6 +18,11 @@ version exists in the range `(min_compatible_engine, target_version]`.
 
 ---
 
+## v76 — 2026-11-28
+breaking: no
+
+- A sprint's `--window` console closes when the sprint exits 0 and stays open on any other exit (WO-171)
+
 ## v75 — 2026-11-28
 breaking: yes
 

@@ -23,7 +23,7 @@ python <skill>/scripts/gitos-sprint.py [REPO] [--autocompact TOKENS] [--effort L
 
 `REPO` is the repo root (default: the current directory; the gitos home is found the way the router finds it). `--window` runs
 every check in the calling process first (a refusal is printed there and nothing opens), then starts the same command, minus
-the flag, in a new PowerShell window and exits 0. Windows only for now.
+the flag, in a new PowerShell window (it closes when the sprint exits 0 and stays open on any other exit) and exits 0. Windows only for now.
 
 The driver finds `claude.exe` on PATH first, then on the PATH rebuilt from the registry (Machine and User), then in the install
 folders (the npm global folder under `%APPDATA%`, and `.local/bin` under `%USERPROFILE%`); one found off PATH has its folder put first on the session's PATH.

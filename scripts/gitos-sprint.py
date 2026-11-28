@@ -53,7 +53,7 @@ its STATE.md and STOP into `sprint/<id>/archive/` so the same id can start again
 The exclusive sprint's STATE.md is always left: an interactive window folds it into RESUME.md first. An emptied
 `<repo>.worktrees/sprint-<id>.worktrees` folder, and an emptied `<repo>.worktrees`, are removed when the sprint ends.
 --window: after every pre-launch check has passed in the calling process (a refusal is printed there and nothing opens), the driver
-starts itself again, with the same arguments minus the flag, in a new PowerShell console (`-NoExit`, the repo root as the working
+starts itself again, with the same arguments minus the flag, in a new PowerShell console (`-NoExit`, closing on exit 0 and staying open otherwise, the repo root as the working
 directory), prints one line naming the window's pid and the sprint id, and exits 0. Windows only. The window gets the PATH repaired
 (`repaired_path`: the registry's Machine and User `Path` merged in, the folder holding claude.exe first when it is not on PATH).
 `find_claude` looks on PATH first, then on the PATH rebuilt from the registry, then in the install folders (`claude_known_folders`);
@@ -2680,6 +2680,7 @@ def window_command(args, root: Path, env) -> list:
     title = f"gitos sprint {args.id or 'exclusive'}"
     text = (f"$Host.UI.RawUI.WindowTitle = {ps_quote(title)}; "
             + "& " + " ".join(ps_quote(a) for a in [sys.executable, str(Path(__file__).resolve()), *argv]))
+    text += "; if ($LASTEXITCODE -eq 0) { exit }"
     return [powershell_exe(env), "-NoLogo", "-NoExit", "-Command", text]
 
 
