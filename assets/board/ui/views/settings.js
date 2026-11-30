@@ -1,0 +1,509 @@
+/* Settings: this repo's settings, one section per owning script (WO-174). Each section reads its state from the board when it is
+   opened (the board asks the owning script; this page keeps no copy beyond the draft being edited). A save sends only what
+   changed, with the version it read; the board re-reads, refuses a value that changed underneath (and shows the current one),
+   writes through the owning script, re-reads, and the panel shows what the script reports. A failed read is shown and disables save. */
+import { h, setText, toast, icon } from "../ui.js";
+import { store } from "../store.js";
+import { pageHead, hashOf, route } from "../shared.js";
+
+const SECTIONS = [{ value: "lenses", label: "Lenses" }, { value: "models", label: "Models" }, { value: "sessions", label: "Sessions" },
+  { value: "windows", label: "Windows" }, { value: "cleanup", label: "Cleanup" }, { value: "federation", label: "Federation" }, { value: "harness", label: "Harness" }, { value: "readonly", label: "Read-only" }];
+
+async function api(method, section, body) {
+  const init = method === "GET" ? { cache: "no-store" } : { method, headers: { "Content-Type": "application/json", "X-Board-Token": store.token }, body: JSON.stringify(body) };
+  let r;
+  try { r = await fetch("/api/settings/" + section, init); } catch (e) { return { ok: false, status: 0, json: { error: "The board did not answer." } }; }
+  let json = {};
+  try { json = await r.json(); } catch { /* keep the empty body */ }
+  return { ok: r.ok, status: r.status, json };
+}
+
+const sw = (checked, onChange, label) => {
+  const input = h("input", { type: "checkbox", "aria-label": label, onchange: () => onChange(input.checked) });
+  input.checked = !!checked;
+  return h("label", { class: "st-sw" }, input, h("span"));
+};
+const row = (lbl, sub, control) => h("div", { class: "st-row" }, h("div", { class: "st-lbl" }, h("b", null, lbl), sub ? h("small", null, sub) : null), control);
+const sel = (options, value, onChange, label) => {
+  const s = h("select", { class: "select", "aria-label": label, onchange: () => onChange(s.value) }, options.map((o) => h("option", { value: o }, o)));
+  s.value = value;
+  return s;
+};
+
+/* One section: `load` reads it, `view` draws the draft, `diff` is the body of a save (null when nothing changed). */
+class Section {
+  constructor(name, src, ui) {
+    this.name = name; this.ui = ui; this.src = src;
+    this.el = h("div", { class: "card st-card" });
+    this.msg = h("div", { class: "st-msg", role: "status" });
+    this.save = h("button", { class: "btn primary", type: "button", onclick: () => this.submit() }, "Save");
+    this.revert = h("button", { class: "btn", type: "button", onclick: () => { this.draft = this.fresh(); this.draw(); } }, "Revert");
+    this.body = h("div"); this.grants = h("div"); this.pending = null;
+    this.el.append(h("h2", { class: "st-h" }, ui.title, h("span", { class: "st-src" }, src)), h("p", { class: "muted" }, ui.hint), this.body, this.msg, this.grants,
+      h("div", { class: "st-actions" }, h("span", { class: "muted small" }, ui.note), this.revert, this.save));
+    this.data = null; this.version = null; this.error = null; this.draft = null; this.busy = false;
+  }
+  async load() {
+    this.busy = true; this.draw();
+    const r = await api("GET", this.name);
+    this.busy = false;
+    if (r.ok) { this.take(r.json); this.error = null; } else { this.error = r.json.error || "The read failed."; this.data = null; }
+    this.draw();
+  }
+  take(j) { this.pending = null; this.data = j.data; this.version = j.version; this.draft = this.fresh(); }
+  async submit() {
+    const body = this.diff();
+    if (!body || this.busy) return;
+    this.busy = true; this.pending = null; this.draw();
+    const r = await api("POST", this.name, Object.assign({ expect: this.version }, body));
+    this.busy = false;
+    if (r.status === 202) {                                // a consent card was made (a 2xx, so it is tested before `ok`): nothing is applied until it is approved
+      this.pending = r.json; this.note = { text: r.json.error };
+    } else if (r.ok) {
+      this.take(r.json); this.msg.className = "st-msg"; this.note = null;
+      toast({ title: this.ui.title + " saved", body: "Shown as the script reports it.", kind: "action", icon: "checkc", life: 3500 });
+    } else if (r.status === 409 && r.json.current) {
+      this.take(r.json.current); this.note = { bad: true, text: r.json.error + " The current value is shown." };
+    } else {
+      this.note = { bad: true, text: (r.json.error || "Not saved.") };
+    }
+    this.draw();
+  }
+  draw() {
+    const failed = !!this.error, dirty = !failed && !!this.draft && !!this.diff();
+    this.body.replaceChildren(failed ? h("div", { class: "st-err" }, icon("alert"), h("span", null, h("b", null, "Could not read this setting. "), this.error, " Saving is off until it reads.")) : this.data ? this.view() : h("p", { class: "muted st-reading", "aria-busy": "true" }, "Reading from " + this.src.split(" · ").pop() + "…"));
+    this.save.disabled = failed || !dirty || this.busy; this.revert.disabled = !dirty || this.busy;
+    this.msg.className = "st-msg" + (this.note?.bad ? " bad" : "");
+    setText(this.msg, this.note ? this.note.text : "");
+    this.grants.replaceChildren(...(this.pending ? [h("div", { class: "st-consent" }, h("b", null, "Waiting for your approval (card " + this.pending.card + ")"),
+      h("ul", null, (this.pending.grants || []).map((g) => h("li", null, g))))] : []));
+  }
+}
+
+class Lenses extends Section {
+  constructor() {
+    super("lenses", "lenses.json · lenses.py", { title: "Lenses", hint: "A lens is extra guidance a role reads before it works. Only the lenses switched on here are read.", note: "A switch changes only this repo's lens list; your global library is never edited. Use in this repo copies a global lens into this repo." });
+  }
+  fresh() {
+    const d = this.data, on = {};
+    for (const l of [...d.active, ...d.inactive]) on[`${l.layer}:${l.name}`] = l.layer === "global" ? d.global.includes(l.name) : !d.repo_off.includes(l.name);
+    return { enabled: d.enabled, on, imports: {} };
+  }
+  diff() {
+    const base = this.fresh(), out = {};
+    if (this.draft.enabled !== base.enabled) out.enabled = this.draft.enabled;
+    const lenses = {};
+    for (const [k, v] of Object.entries(this.draft.on)) if (v !== base.on[k]) lenses[k] = v;
+    if (Object.keys(lenses).length) out.lenses = lenses;
+    const imports = Object.keys(this.draft.imports).filter((n) => this.draft.imports[n]).sort();
+    if (imports.length) out.import = imports;
+    return Object.keys(out).length ? out : null;
+  }
+  view() {
+    const d = this.draft, mine = new Set(Object.keys(d.on).filter((k) => k.startsWith("repo:")).map((k) => k.slice(5)));
+    const keys = (layer) => Object.keys(d.on).filter((k) => k.startsWith(layer + ":")).sort();
+    const repo = keys("repo"), glob = keys("global");
+    const globalRow = (k) => {
+      const name = k.slice(7);
+      if (mine.has(name)) return row(name, "global library; this repo has its own copy, which is the one used", h("span", { class: "st-tag" }, "in this repo"));
+      const use = h("button", { class: "btn sm", type: "button", "aria-pressed": String(!!d.imports[name]), title: "Copy this lens into this repo's agents folder", onclick: () => { d.imports[name] = !d.imports[name]; this.draw(); } }, d.imports[name] ? "Will copy on save" : "Use in this repo");
+      return row(name, "global library", h("span", { class: "st-model" }, use, sw(d.on[k], (v) => { d.on[k] = v; this.draw(); }, name + " (global)")));
+    };
+    const kids = [row("Lenses on", "Off means no role reads any lens in this repo.", sw(d.enabled, (v) => { d.enabled = v; this.draw(); }, "Lenses on"))];
+    kids.push(h("h3", { class: "st-h" }, "This repo", h("span", { class: "st-src" }, repo.length + (repo.length === 1 ? " lens" : " lenses"))));
+    kids.push(repo.length ? repo.map((k) => row(k.slice(5), "this repo", sw(d.on[k], (v) => { d.on[k] = v; this.draw(); }, k.slice(5)))) : h("p", { class: "muted small" }, "None yet. Add a .md file to this repo's agents folder, or copy one from the global library with Use in this repo."));
+    kids.push(h("h3", { class: "st-h" }, "Global library", h("span", { class: "st-src" }, this.data.global_dir || "")));
+    kids.push(glob.length ? glob.map(globalRow) : h("p", { class: "muted small" }, this.data.global_found === false ? "No global lens library was found at that folder." : "The global library holds no lenses."));
+    return h("div", null, kids);
+  }
+}
+
+const TIER_USE = { light: "light work: bounded judgment with reliable checks", standard: "the default for workers", deep: "deep work: ambiguity only the work answers, or consequential choices" };
+
+class Models extends Section {
+  constructor() {
+    super("models", "model-optimization.json · model_optimization.py configure", { title: "Model optimization", hint: "Which model and effort each dispatch tier uses. A save is checked by the script that owns the mapping.", note: "The catalog and the session record are read-only." });
+    this.harness = null;
+  }
+  harnesses() { return Object.keys(this.data?.harnesses || {}); }
+  fresh() {
+    const m = this.data.harnesses[this.harness || this.harnesses()[0]], choices = {};
+    for (const [n, c] of Object.entries(m?.choices || {})) choices[n] = { model: c.model, effort: c.effort };
+    return { enabled: this.data.enabled, choices };
+  }
+  take(j) { this.data = j.data; this.version = j.version; this.flags = j.defaults_flags || []; this.flagsError = j.defaults_flags_error || ""; if (!this.harnesses().includes(this.harness)) this.harness = this.harnesses()[0] || null; this.draft = this.fresh(); }
+  diff() {
+    const base = this.fresh(), out = {}, choices = {};
+    if (this.draft.enabled !== base.enabled) out.enabled = this.draft.enabled;
+    for (const [n, c] of Object.entries(this.draft.choices)) {
+      const b = base.choices[n], ch = {};
+      if (c.model !== b.model) ch.model = c.model;
+      if (c.effort !== b.effort) ch.effort = c.effort;
+      if (Object.keys(ch).length) choices[n] = ch;
+    }
+    if (Object.keys(choices).length) { out.choices = choices; out.harness = this.harness; }
+    return Object.keys(out).length ? out : null;
+  }
+  view() {
+    const d = this.draft, m = this.data.harnesses[this.harness], kids = [row("Optimization on", "Off keeps the mapping but stops all routing.", sw(d.enabled, (v) => { d.enabled = v; this.draw(); }, "Optimization on"))];
+    if (this.flags?.length || this.flagsError) kids.unshift(h("div", { class: "st-err" }, icon("alert"), h("span", null, h("b", null, "Re-check: "),
+      this.flagsError ? "the saved managed-session defaults could not be checked against this mapping (" + this.flagsError + "). " : "these saved managed-session defaults no longer pass the drivers' preflight: ",
+      this.flags.map((f) => h("span", null, h("b", null, f.role), ": ", f.problems.join(" "), " ")),
+      h("button", { class: "btn", type: "button", onclick: () => this.el.dispatchEvent(new CustomEvent("settings-open", { bubbles: true, detail: "sessions" })) }, "Open Managed sessions"))));
+    if (!m) { kids.push(h("p", { class: "muted" }, "No harness is configured. Configure one with model_optimization.py configure.")); return h("div", null, kids); }
+    if (this.harnesses().length > 1) kids.push(row("Harness", null, sel(this.harnesses(), this.harness, (v) => { this.harness = v; this.draft = this.fresh(); this.draw(); }, "Harness")));
+    const models = Object.keys(m.catalog.models), tiers = (n) => Object.entries(m.tiers || {}).filter(([, t]) => (Array.isArray(t) ? t : [t]).includes(n)).map(([k]) => k);
+    const table = h("table", { class: "st-table st-even" }, h("thead", null, h("tr", null, ["Choice", "Used for", "Model", "Effort"].map((t) => h("th", null, t)))),
+      h("tbody", null, Object.keys(d.choices).sort((a, b) => m.choices[a].rank - m.choices[b].rank).map((n) => {
+        const c = d.choices[n], efforts = m.catalog.models[c.model]?.efforts || [c.effort];
+        if (!efforts.includes(c.effort)) c.effort = efforts[0];
+        const lead = n === m.ceiling;                      // the lead is the session's own model: shown, never edited here
+        return h("tr", { "data-choice": n }, h("td", null, n, lead ? h("span", { class: "st-pill", title: "The top choice: the model the lead session itself runs. Read-only here." }, "read-only") : null), h("td", { class: "muted" }, tiers(n).map((x) => TIER_USE[x] || x).join("; ") || (lead ? "the lead session itself" : "no tier uses it")),
+          h("td", null, lead ? h("span", { class: "st-fixed" }, c.model) : sel(models, c.model, (v) => { c.model = v; this.draw(); }, n + " model")),
+          h("td", null, lead ? h("span", { class: "st-fixed" }, c.effort) : sel(efforts, c.effort, (v) => { c.effort = v; this.draw(); }, n + " effort")));
+      })));
+    kids.push(h("div", { class: "st-scroll" }, table));
+    return h("div", null, kids);
+  }
+}
+
+/* Managed sessions: the default autocompact, effort and model of the sprint driver and the managed orchestrator and assessor. An empty
+   field is the built-in (shown as the placeholder). A flag on the command line always wins, and a run reads these once at launch and
+   keeps them through every rotation. A save goes to `gitos_supervisor.py defaults set`, which runs the drivers' own preflight on every
+   row and refuses with the driver's sentence; it saves directly, with no approval card. */
+const ROLE_ROWS = [["sprint", "Sprint", "gitos-sprint.py"], ["orchestrator", "Orchestrator", "gitos-orchestrator.py"], ["assessor", "Assessor", "gitos-assessor.py"]];
+const ROLE_KEYS = ["autocompact", "model", "effort"];
+const MODELS = ["opus", "sonnet", "fable", "haiku"], OTHER = "(other)";
+/* The model of one row: a select (built-in, the four aliases, other…); "other…" shows a text field for a pinned id. A native select
+   opens under its field, which a datalist does not do everywhere. */
+function modelPick(draft, builtin, label, changed) {
+  const known = (v) => v === "" || MODELS.includes(v);
+  const txt = h("input", { class: "input", type: "text", size: 14, "aria-label": label + " model id", placeholder: "pinned model id", value: known(draft.model) ? "" : draft.model,
+    oninput: () => { draft.model = txt.value; changed(); } });
+  const s = h("select", { class: "select", "aria-label": label + " model", onchange: () => {
+    txt.hidden = s.value !== OTHER;
+    draft.model = s.value === OTHER ? txt.value : s.value;
+    if (s.value === OTHER) txt.focus();
+    changed();
+  } }, [h("option", { value: "" }, "built-in (" + builtin + ")"), ...MODELS.map((m) => h("option", { value: m }, m)), h("option", { value: OTHER }, "other…")]);
+  s.value = known(draft.model) ? draft.model : OTHER;
+  txt.hidden = s.value !== OTHER;
+  return h("span", { class: "st-model" }, s, txt);
+}
+
+class Sessions extends Section {
+  constructor() {
+    super("sessions", "managed-defaults.json · gitos_supervisor.py defaults", { title: "Managed sessions", hint: "Defaults when you launch with no flags. A command-line flag always wins. A run reads these once at launch and keeps them through every rotation, so an edit applies to the next run. An empty field is the built-in.", note: "A save is checked by the drivers' own preflight and refused with their sentence." });
+    this.reset = h("button", { class: "btn", type: "button", onclick: () => { for (const [r] of ROLE_ROWS) for (const k of ROLE_KEYS) this.draft[r][k] = ""; this.draw(); } }, "Reset to built-in");
+    this.el.querySelector(".st-actions").insertBefore(this.reset, this.revert);
+  }
+  fresh() {
+    const rows = {};
+    for (const [r] of ROLE_ROWS) { const s = (this.data.rows || {})[r] || {}; rows[r] = { autocompact: s.autocompact || "", model: s.model || "", effort: s.effort || "" }; }
+    return rows;
+  }
+  diff() {
+    const base = this.fresh(), out = {};
+    for (const [r] of ROLE_ROWS) {
+      const ch = {};
+      for (const k of ROLE_KEYS) { const v = (this.draft[r][k] || "").trim(); if (v !== base[r][k]) ch[k] = v || null; }
+      if (Object.keys(ch).length) out[r] = ch;
+    }
+    return Object.keys(out).length ? { rows: out } : null;
+  }
+  refresh() { const dirty = !!this.diff(); this.save.disabled = !dirty || this.busy; this.revert.disabled = !dirty || this.busy; }
+  view() {
+    const d = this.data, f = this.draft, ring = d.ceiling ? "model-optimization ceiling: " + d.ceiling : "model optimization is off, so no ceiling check";
+    const rows = ROLE_ROWS.map(([r, label, script]) => {
+      const b = d.builtin[r], c = d.checks[r], draft = f[r];
+      const ac = h("input", { class: "input", type: "text", size: 7, "aria-label": label + " autocompact", placeholder: b.autocompact, value: draft.autocompact, oninput: () => { draft.autocompact = ac.value; this.refresh(); } });
+      const md = modelPick(draft, b.model, label, () => this.refresh());
+      const ef = h("select", { class: "select", "aria-label": label + " effort", onchange: () => { draft.effort = ef.value; this.refresh(); } },
+        [h("option", { value: "" }, "built-in (" + b.effort + ")"), ...d.efforts.map((e) => h("option", { value: e }, e))]);
+      ef.value = draft.effort;
+      const check = c.ok ? h("span", { class: "st-pill" }, c.ceiling_checked ? "ok" : "ok · no ceiling check")
+        : h("div", { class: "st-check" }, h("span", { class: "st-tag", style: { color: "var(--c-held)" } }, "refused"), h("small", { class: "muted" }, c.problems.join(" ")));
+      return h("tr", null, h("td", null, h("b", null, label), h("br"), h("small", { class: "muted" }, script)), h("td", null, ac), h("td", null, md), h("td", null, ef), h("td", null, check));
+    });
+    return h("div", null, h("div", { class: "st-scroll" }, h("table", { class: "st-table" }, h("thead", null, h("tr", null, ["Session", "Autocompact", "Model", "Effort", "Saved values pass?"].map((t) => h("th", null, t)))), h("tbody", null, rows))),
+      h("p", { class: "muted small" }, "Built-in: autocompact " + d.builtin.sprint.autocompact + ", effort " + d.builtin.sprint.effort + ", model " + d.builtin.sprint.model + " (assessor " + d.builtin.assessor.model + "). " + ring + ". Each run's first log line names where every value came from: flag, repo setting or built-in."));
+  }
+}
+
+/* Managed windows: the orchestrator and assessor windows the drivers keep running, read from their lock, quiet and rotation files. Rotate now
+   marks the window's rotation pending through `compact_restore.py rotate`, so the window rotates at its next turn end (never mid-reply); Quiet
+   and Wake set and clear its quiet flag through `compact_restore.py quiet`. A window that is not running refuses, with the script's sentence. */
+const WINDOW_ROWS = [["orchestrator", "Orchestrator", "gitos-orchestrator.py"], ["assessor", "Assessor", "gitos-assessor.py"]];
+
+class Windows extends Section {
+  constructor() {
+    super("windows", "managed/ · compact_restore.py rotate|quiet", { title: "Managed windows", hint: "The windows the managed drivers keep running. Each rotates itself at its second compaction, at a turn end. Rotate now does the same at its next turn end.", note: "A button is the owning script's own command; a window that is not running refuses." });
+    this.save.hidden = true; this.revert.hidden = true;
+  }
+  fresh() { return {}; }
+  diff() { return null; }
+  async act(role, action) {
+    if (this.busy) return;
+    this.busy = true; this.note = null; this.draw();
+    const r = await api("POST", "windows", { expect: this.version, role, action });
+    this.busy = false;
+    if (r.ok) {
+      this.take(r.json);
+      toast({ title: action === "rotate" ? "Rotation requested" : action === "quiet" ? "Window set quiet" : "Window woken", body: role + (action === "rotate" ? " rotates at its next turn end." : "."), kind: "action", icon: "checkc", life: 3500 });
+    } else if (r.status === 409 && r.json.current) {
+      this.take(r.json.current); this.note = { bad: true, text: r.json.error + " The current state is shown." };
+    } else {
+      this.note = { bad: true, text: r.json.error || "Nothing was done." };
+    }
+    this.draw();
+  }
+  view() {
+    const cards = WINDOW_ROWS.map(([role, label, script]) => {
+      const w = this.data.windows[role], busy = this.busy;
+      const state = w.rotating ? "rotating now" : w.pending ? "rotation pending: at the next turn end" + (w.why ? " (" + w.why + ")" : "") : w.running ? "running" : "not running";
+      const age = w.resume_at ? new Date(w.resume_at * 1000).toLocaleString() : "none yet";
+      return h("div", { class: "card st-card", "data-window": role },
+        h("h2", { class: "st-h" }, label, h("span", { class: "st-src" }, script)),
+        h("div", { class: "st-row" }, h("div", { class: "st-lbl" }, h("b", null, state), h("small", null, w.running ? "pid " + w.pid + " · since " + w.since + " · " + w.rotations + " rotation" + (w.rotations === 1 ? "" : "s") : "no driver holds this window's lock")),
+          h("span", { class: "st-pill" + (w.running ? "" : " off") }, !w.running ? "stopped" : w.quiet ? "quiet" : "talking")),
+        h("p", { class: "muted small" }, "Resume file: ", h("code", null, w.resume), " · last written " + age),
+        h("div", { class: "st-actions" },
+          h("button", { class: "btn", type: "button", disabled: busy || !w.running, onclick: () => this.act(role, w.quiet ? "wake" : "quiet") }, w.quiet ? "Wake" : "Quiet"),
+          h("button", { class: "btn primary", type: "button", disabled: busy || !w.running || w.pending || w.rotating, onclick: () => this.act(role, "rotate") }, "Rotate now")));
+    });
+    return h("div", { class: "st-stack" }, cards, h("div", { class: "st-actions" }, h("button", { class: "btn", type: "button", disabled: this.busy, onclick: () => this.load() }, "Refresh")));
+  }
+}
+
+/* Federation and Harness change what other repos may do here or what the harness installs: a save makes a consent card, and
+   nothing is applied until the owner approves that card (then the same save goes through). */
+class Federation extends Section {
+  constructor() {
+    super("federation", "federation.json · federation.py enable|set|disable", { title: "Federation", hint: "Which other repos may see, consult and file into this one. Each change waits for your approval on a card.", note: "The id is set when federation is turned on and cannot be edited." });
+  }
+  fresh() {
+    const d = this.data, c = d.config || {};
+    return { federated: d.federated, groups: [...(c.groups || ["default"])], adding: "", consultable: !!c.consultable, accept_proposals: c.accept_proposals !== false };
+  }
+  diff() {
+    const d = this.data, c = d.config || {}, f = this.draft, out = {};
+    if (f.federated !== d.federated) out.federated = f.federated;
+    if (f.federated) {
+      const groups = [...new Set(f.groups.map((g) => g.trim().toLowerCase()).filter(Boolean))].sort();
+      if (groups.length && (!d.federated || groups.join(",") !== (c.groups || []).join(","))) out.groups = groups;
+      if (!d.federated || f.consultable !== !!c.consultable) out.consultable = f.consultable;
+      if (!d.federated || f.accept_proposals !== (c.accept_proposals !== false)) out.accept_proposals = f.accept_proposals;
+    }
+    return Object.keys(out).length ? { change: out } : null;
+  }
+  view() {
+    const d = this.data, f = this.draft;
+    const kids = [row("Federated", "Off removes this repo from the machine registry.", sw(f.federated, (v) => { f.federated = v; this.draw(); }, "Federated"))];
+    kids.push(row("Id", "Read-only.", h("code", null, d.config ? d.config.id : "none (not federated)")));
+    if (f.federated) {
+      kids.push(row("Groups", "Repos that share a group can see each other. Pick a group known on this machine or add a new one.", this.groupPick()),
+        row("Consultable", "Other repos in a shared group may consult this one.", sw(f.consultable, (v) => { f.consultable = v; this.draw(); }, "Consultable")),
+        row("Accept proposals", "Other repos may file proposals into this repo's intake.", sw(f.accept_proposals, (v) => { f.accept_proposals = v; this.draw(); }, "Accept proposals")));
+    }
+    return h("div", null, kids);
+  }
+  /* Chips for the chosen groups (x removes one), a select of the machine's other known groups, and a text entry for a new one. */
+  groupPick() {
+    const f = this.draft, have = new Set(f.groups), set = (fn) => { fn(); this.draw(); };
+    const chips = f.groups.map((g) => h("span", { class: "st-chip" }, g,
+      h("button", { type: "button", "aria-label": "Remove group " + g, title: "Remove", onclick: () => set(() => { f.groups = f.groups.filter((x) => x !== g); }) }, "×")));
+    const rest = [...new Set([...(this.data.known_groups || []), "default"])].filter((g) => !have.has(g)).sort();
+    const pick = h("select", { class: "select", "aria-label": "Add a known group", onchange: () => { if (pick.value) set(() => { f.groups = [...f.groups, pick.value]; }); } },
+      [h("option", { value: "" }, rest.length ? "add a known group…" : "no other known group"), ...rest.map((g) => h("option", { value: g }, g))]);
+    pick.disabled = !rest.length;
+    const add = () => { const v = f.adding.trim().toLowerCase(); if (v && !have.has(v)) set(() => { f.groups = [...f.groups, v]; f.adding = ""; }); };
+    const txt = h("input", { class: "input", type: "text", size: 14, "aria-label": "New group", placeholder: "new group", value: f.adding,
+      oninput: () => { f.adding = txt.value; }, onkeydown: (e) => { if (e.key === "Enter") { e.preventDefault(); add(); } } });
+    return h("div", { class: "st-groups" }, h("div", { class: "st-chips" }, chips.length ? chips : h("small", { class: "muted" }, "none: saving keeps the current groups")),
+      h("div", { class: "st-groups-add" }, pick, txt, h("button", { class: "btn", type: "button", onclick: add }, "Add")));
+  }
+  refresh() { const dirty = !!this.diff(); this.save.disabled = !dirty || this.busy; this.revert.disabled = !dirty || this.busy; }
+}
+
+class Harness extends Section {
+  constructor() {
+    super("harness", "harness.json · harness.py update", { title: "Harness", hint: "What this repo has declared about its skills, plugins and hooks. Accept moves a skill's pin to the library's current content and waits for your approval on a card. Decline changes nothing and is only recorded.", note: "Whether claude.ai skills and plugins load is set under Context cleanup." });
+  }
+  fresh() { return { approve: {}, decline: {} }; }
+  diff() {
+    const d = this.data, f = this.draft, out = {};
+    if (d.declaration === "none") return null;
+    for (const k of ["approve", "decline"]) { const n = Object.keys(f[k]).filter((x) => f[k][x]); if (n.length) out[k] = n; }
+    return Object.keys(out).length ? { change: out } : null;
+  }
+  view() {
+    const d = this.data, f = this.draft;
+    if (d.declaration === "none") return h("p", { class: "muted" }, "This repo declares no harness (it has no harness.json), so there is nothing to review. harness.py audit measures it and can start one.");
+    const kids = [];
+    if (d.pins.length) {
+      const pick = (n, which, other, label) => {
+        const b = h("button", { class: "btn sm", type: "button", "aria-pressed": String(!!f[which][n]), "aria-label": label + " " + n, onclick: () => { f[which][n] = !f[which][n]; if (f[which][n]) f[other][n] = false; this.draw(); } }, label);
+        return b;
+      };
+      kids.push(h("div", { class: "st-scroll" }, h("table", { class: "st-table" }, h("thead", null, h("tr", null, ["Library skill", "What changed", ""].map((t) => h("th", null, t)))),
+        h("tbody", null, d.pins.map((p) => h("tr", { "data-pin": p.name }, h("td", null, h("b", null, p.name)),
+          h("td", null, p.diff.length ? h("details", null, h("summary", null, p.diff.length + " line" + (p.diff.length === 1 ? "" : "s") + " of the skill moved"), h("pre", { class: "st-dry" }, p.diff.join("\n"))) : h("span", { class: "muted" }, "its library content moved")),
+          h("td", { class: "st-choice" }, pick(p.name, "approve", "decline", "Accept"), pick(p.name, "decline", "approve", "Decline"))))))));
+    } else kids.push(h("p", { class: "muted" }, "Nothing is waiting for your review."));
+    if (d.proposals.length) kids.push(h("details", null, h("summary", null, d.proposals.length + " audit proposal" + (d.proposals.length === 1 ? "" : "s") + ", for reading"), h("ul", null, d.proposals.map((x) => h("li", null, x)))));
+    return h("div", null, kids);
+  }
+}
+
+/* Context cleanup: trim skills and plugins from every window's system prompt. Nothing is ticked; unticked is kept. "Preview" is the
+   dry run (writes nothing); "Raise approval card" asks for the owner's approval, and the same request repeated after Apply it goes
+   through. An MCP server is a tick like a skill (nothing pre-ticked); a used one needs its own tick and is sent as forced. */
+const SYNC_CHOICES = [["keep", "Keep as is"], ["off", "Turn off"], ["on", "Turn back on"]];
+const fmt = (n) => (typeof n === "number" ? n.toLocaleString("en-US") : "?");
+const when = (iso) => { const d = new Date(iso); return isNaN(d) ? "" : d.toLocaleString(); };
+
+class Cleanup extends Section {
+  constructor() {
+    super("cleanup", "harness.py offer --measure · audit --json · sync --confirm", { title: "Context cleanup", hint: "Trim what loads into every window's system prompt. Nothing is ticked; unticked is kept. Changes take effect in the next window (a managed window picks them up at its next rotation).", note: "Preview shows a dry run first, then raises an approval card." });
+    this.dry = null; this.result = null;
+    this.save.textContent = "Preview";
+  }
+  fresh() { return { ticks: {}, mcp: {}, sync: { skills: "keep", plugins: "keep" } }; }
+  take(j) { this.pending = null; this.data = j.data; this.version = j.version; this.draft = this.fresh(); this.dry = null; this.result = j.result || this.result; this.save.textContent = "Preview"; }
+  ticked() { return Object.keys(this.draft.ticks).filter((k) => this.draft.ticks[k]).sort(); }
+  mcpTicked() { return Object.keys(this.draft.mcp).filter((k) => this.draft.mcp[k]).sort(); }
+  diff() {
+    const ticks = this.ticked(), sync = this.draft.sync, mcp = this.mcpTicked();
+    if (!ticks.length && !mcp.length && sync.skills === "keep" && sync.plugins === "keep") return null;
+    const used = new Set(this.data.mcp.servers.filter((s) => s.calls > 0).map((s) => s.name));
+    return { action: this.dry ? "apply" : "preview", ticks, sync, mcp, mcp_force: mcp.filter((n) => used.has(n)) };
+  }
+  edit(fn) { fn(); this.dry = null; this.pending = null; this.note = null; this.save.textContent = "Preview"; this.draw(); }
+  async submit() {
+    if (this.dry || this.busy) return super.submit();
+    const body = this.diff();
+    if (!body) return;
+    this.busy = true; this.draw();
+    const r = await api("POST", this.name, Object.assign({ expect: this.version }, body));
+    this.busy = false;
+    if (r.ok && r.json.preview) { this.dry = r.json.preview; this.result = null; this.note = null; this.save.textContent = "Raise approval card"; }
+    else if (r.status === 409 && r.json.current) { this.take(r.json.current); this.note = { bad: true, text: r.json.error + " The current listing is shown." }; }
+    else this.note = { bad: true, text: r.json.error || "Not previewed." };
+    this.draw();
+  }
+  /* Measure now: the board runs `claude -p "/context"` in this repo (up to 90 s) and the page shows the client's own token figures. */
+  async measure() {
+    if (this.busy) return;
+    this.busy = true; this.measuring = true; this.note = null; this.draw();
+    const r = await api("POST", this.name, { action: "measure" });
+    this.busy = false; this.measuring = false;
+    if (r.ok) {
+      this.data = r.json.data; this.version = r.json.version; this.dry = null; this.result = null; this.save.textContent = "Preview";
+      toast({ title: "Measured", body: "Skill listing as the client reports it.", kind: "action", icon: "checkc", life: 3500 });
+    } else this.note = { bad: true, text: r.json.error || "Not measured." };
+    this.draw();
+  }
+  view() {
+    const d = this.data, m = d.measure, f = this.draft, c = d.context, measured = !!c, unit = measured ? "tokens" : "chars";
+    const cost = (x) => (measured ? x.tokens : x.chars);
+    const saved = d.candidates.filter((x) => f.ticks[x.name]).reduce((a, x) => a + (cost(x) || 0), 0);
+    const used = measured ? c.skills_tokens : m.used_chars || 0, budget = measured ? 0 : m.budget_chars || 0, over = !measured && m.over_budget;
+    const after = Math.max(0, used - saved), scale = Math.max(used, budget, 1);
+    const kids = [];
+    if (this.result) kids.push(h("div", { class: "st-ok" }, h("b", null, "Applied. "), "Listing " + fmt(this.result.before) + " → " + fmt(this.result.after) + " chars (saved " + fmt(this.result.saved) + "). ",
+      "Takes effect in the next window. ", h("small", { class: "muted" }, this.result.verdict)));
+    /* Measured: only what the client reports (its Skills row is the listing after its own budget is applied, in tokens, so no budget or
+       headroom is derived from it). Estimated: characters against 1% of the window, the documented character budget. */
+    kids.push(h("div", { class: "st-kv" },
+      h("div", null, h("small", null, "Skill listing (" + (measured ? "measured " + when(c.at) : "estimated") + ")"), h("b", null, fmt(used) + " " + unit)),
+      measured ? h("div", null, h("small", null, "Share of the " + fmt(c.window) + " token window"), h("b", null, (used / c.window * 100).toFixed(1) + "%"))
+        : h("div", null, h("small", null, "Budget (1% of an estimated " + fmt(d.window.tokens) + " token window)"), h("b", null, fmt(budget) + " chars")),
+      measured ? null : h("div", null, h("small", null, "Headroom (estimated)"), h("b", { class: over ? "bad" : "" }, over ? "over by " + fmt(used - budget) : fmt(budget - used) + " left")),
+      h("div", null, h("small", null, "After ticked"), h("b", null, fmt(after) + " " + unit))));
+    if (budget > 0) kids.push(h("div", { class: "st-gauge" + (over ? " over" : ""), role: "img", "aria-label": "Skill listing " + fmt(used) + " of an estimated " + fmt(budget) + " char budget" + (over ? ", over" : "") },
+      after > 0 ? h("i", { style: { width: Math.max(1, Math.round(after / scale * 100)) + "%" } }) : null, h("b", { style: { left: Math.min(99, Math.round(budget / scale * 100)) + "%" }, title: "the budget" })));
+    kids.push(h("div", { class: "st-measure" },
+      h("button", { class: "btn", type: "button", disabled: this.busy, onclick: () => this.measure() }, this.measuring ? "Measuring… (up to 90 s)" : "Measure now"),
+      h("span", { class: "muted small" }, measured ? "Read from the client (claude -p \"/context\") on " + when(c.at) + " (" + (c.model || "model unknown") + "). Window " + fmt(c.window) + " tokens."
+        : "This is an estimate" + (d.window.source ? " (window: " + d.window.source + ")" : "") + ". Measure now runs claude -p \"/context\" in this repo and shows the client's own figures; it takes a few seconds.")));
+    if (!d.vouched) kids.push(h("p", { class: "muted" }, "No candidate is proposed: usage is not established" + (d.why_not.length ? " (" + d.why_not.join("; ") + ")" : "") + ". An unmeasured zero is not a zero."));
+    const ev = (text, full) => h("span", { class: "st-tag ev", title: full || text }, text);
+    if (d.candidates.length) kids.push(h("div", { class: "st-scroll" }, h("table", { class: "st-table" }, h("thead", null, h("tr", null, ["", "Candidate", "Kind", "Saves (" + unit + ")", "Evidence"].map((x) => h("th", null, x)))),
+      h("tbody", null, d.candidates.map((x) => {
+        const box = h("input", { type: "checkbox", "aria-label": "Turn off " + x.name, onchange: () => this.edit(() => { f.ticks[x.name] = box.checked; }) });
+        box.checked = !!f.ticks[x.name];
+        return h("tr", null, h("td", null, box), h("td", null, x.name, x.kind === "plugin" ? h("small", { class: "muted" }, " (" + x.skills + " skills)") : null),
+          h("td", null, x.kind), h("td", null, cost(x) == null ? "n/a" : (measured ? "" : "~") + fmt(cost(x))), h("td", null, ev("no use · " + (d.span_short || "in the logs"), "Never used: " + (d.span || ""))));
+      }), h("tr", null, h("td", null, h("input", { type: "checkbox", disabled: true, "aria-label": "gitos is protected" })), h("td", null, "gitos"), h("td", null, "skill"), h("td", null, "—"), h("td", null, ev("protected", "gitos is never offered for removal")))))));
+    else kids.push(h("p", { class: "muted" }, "No skill or plugin is a removal candidate in this repo right now."));
+    kids.push(h("h3", { class: "st-h" }, "MCP servers"), h("p", { class: "muted small" }, "Whole servers only (Claude Code cannot turn off single tools). Counts are a lower bound from the session logs. Ticking one turns the server off in this project only (backup first, after your approval). A deferred server saves little: only its names load."));
+    kids.push(d.mcp.servers.length ? h("div", { class: "st-scroll" }, h("table", { class: "st-table" }, h("thead", null, h("tr", null, ["", "Server", "Tools", "Calls in logs", "Loaded", "Evidence"].map((x) => h("th", null, x)))),
+      h("tbody", null, d.mcp.servers.map((s) => {
+        const box = h("input", { type: "checkbox", "aria-label": "Disable MCP server " + s.name, onchange: () => this.edit(() => { f.mcp[s.name] = box.checked; }) });
+        box.checked = !!f.mcp[s.name];
+        return h("tr", null, h("td", null, box), h("td", null, s.name), h("td", null, "≥" + s.tools), h("td", null, s.calls), h("td", null, d.mcp.deferred ? "deferred · small saving" : "upfront"),
+          h("td", null, s.calls > 0 ? ev("in use", "In use: not proposed. Tick it only to force it off.") : ev("no calls", "No calls in the session logs")));
+      }))))
+      : h("p", { class: "muted" }, "No live MCP server was found."));
+    kids.push(h("h3", { class: "st-h" }, "claude.ai sync"), h("p", { class: "muted small" }, "Skills and plugins you synced from claude.ai load into every window. Turning sync off stops that in this repo only; it is kept in this repo's local settings. A last resort: hide single items above first."));
+    for (const [k, label] of [["skills", "claude.ai skills"], ["plugins", "claude.ai plugins"]]) {
+      const s = d.sync[k];
+      kids.push(row(label, "now " + (s.on ? "loading" : "off") + (s.state ? " · " + s.state : ""),
+        sel(SYNC_CHOICES.map((x) => x[1]), SYNC_CHOICES.find((x) => x[0] === f.sync[k])[1], (v) => this.edit(() => { f.sync[k] = SYNC_CHOICES.find((x) => x[1] === v)[0]; }), label)));
+    }
+    if (this.dry) kids.push(h("div", null, h("h3", { class: "st-h" }, "Dry run — nothing is written yet"),
+      h("div", { class: "st-dry" }, this.dry.lines.join("\n") + "\n\n" + this.dry.verdict + "\nListing after: about " + fmt(this.dry.after_chars) + " chars (estimated). " + this.dry.backup + ".")));
+    return h("div", null, kids);
+  }
+}
+
+/* Board & read-only: what the board and the repo report for reference. Nothing here is edited from this page. */
+class Readonly extends Section {
+  constructor() {
+    super("readonly", "board.json · federation.py · model_optimization.py", { title: "Board & read-only", hint: "Shown for reference. Nothing here is edited from this page.", note: "Change these by hand or with the script that owns them." });
+    this.save.hidden = true; this.revert.hidden = true;
+  }
+  fresh() { return {}; }
+  diff() { return null; }
+  view() {
+    const d = this.data, b = d.board || {}, fed = d.federation || {}, cat = d.catalog || {}, s = d.session || {};
+    const code = (x) => h("code", null, x);
+    const kids = [row("Board address", "board/board.json · change by hand, then restart the board", b.error ? h("span", { class: "muted" }, b.error) : code(b.host + ":" + b.port))];
+    if (b.docker) kids.push(h("div", { class: "st-err" }, icon("alert"), h("span", null, h("b", null, "Docker is present: "), "a container can reach a board on 127.0.0.1 through its host gateway. Set \"host\": \"127.0.0.2\" in board/board.json and restart the board.")));
+    kids.push(row("Federation id", "minted when federation is turned on", fed.error ? h("span", { class: "muted" }, fed.error) : code(fed.id || "none (not federated)")));
+    kids.push(row("Model catalog", "the evidence behind the model mapping", cat.error ? h("span", { class: "muted" }, cat.error) : h("span", { class: "st-ro-text", title: cat.source || "" }, (cat.source || "no evidence recorded").split(" — ")[0].slice(0, 160), cat.models?.length ? " · models: " + cat.models.join(", ") : "")));
+    kids.push(row("Session record", "model-optimization-session.json · changes every session", s.error ? h("span", { class: "muted" }, s.error)
+      : s.recorded ? code([s.harness, s.model, s.effort, s.source ? "source: " + s.source : ""].filter(Boolean).join(" · ")) : h("span", { class: "muted" }, "no session recorded")));
+    return h("div", null, kids);
+  }
+}
+
+class ViewSettings extends HTMLElement {
+  connectedCallback() {
+    this.className = "page";
+    this.head = pageHead({ title: "Settings" });
+    this.head.update("Each save goes through the setting's own script.");
+    this.seg = h("gb-segmented", { class: "ph-tabs st-tabs", "aria-label": "Settings section" });
+    this.seg.options = SECTIONS; this.seg.value = SECTIONS[0].value;
+    this.seg.addEventListener("change", (e) => this.open(e.detail));
+    this.sections = { lenses: new Lenses(), models: new Models(), sessions: new Sessions(), windows: new Windows(), cleanup: new Cleanup(), federation: new Federation(), harness: new Harness(), readonly: new Readonly() };
+    this.holder = h("div");
+    this.append(this.head.el, h("div", { class: "page-body narrow" }, this.seg, this.holder));
+    this.addEventListener("settings-open", (e) => this.open(e.detail));
+    this.onHash = () => { const n = this.named(); if (n && n !== this.current) this.open(n, false); };
+    addEventListener("hashchange", this.onHash);
+    this.open(this.named() || "lenses", false);
+  }
+  disconnectedCallback() { removeEventListener("hashchange", this.onHash); }
+  /* `#/settings/<section>` names a section (a link to it works); an unknown name is the first section. */
+  named() { const m = /^#\/(?:r\/[a-z][a-z0-9-]*\/)?settings\/([a-z]+)/.exec(location.hash || ""); return m && this.sections[m[1]] ? m[1] : null; }
+  open(name, write = true) {
+    const s = this.sections[name];
+    this.current = name; this.seg.value = name;
+    if (write && !route.drawer) history.replaceState(null, "", hashOf("settings/" + name));
+    this.holder.replaceChildren(s.el);
+    requestAnimationFrame(() => this.seg.querySelector('[aria-checked="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" }));   // a tab out of view in a narrow strip
+    s.load();                                           // read on open: the owning script's current state
+  }
+}
+customElements.define("gb-view-settings", ViewSettings);

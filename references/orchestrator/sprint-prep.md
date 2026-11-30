@@ -35,6 +35,9 @@ asked for the sprint, the sprint launched by you in a visible PowerShell window.
    where the operator says an order never runs in a sprint; record it in the ledger in the same turn and commit by explicit
    path. Remove `sprint: ready` from an order whose state later makes it ineligible (a new decision card, a wait, new scope).
    A mark records that this check was done and the operator agreed; the sprint still re-checks every candidate when it takes it.
+5a. **Report the side assessor.** Say whether one is live (`python <SKILL_DIR>/scripts/side_assessor.py find <home>`). A sprint
+   without one raises its decisions as cards for the owner. Nothing here starts it, and a sprint launch does not either, except
+   the board's opt-in auto-start setting.
 6. **Launch.** End with one line per open order, `WO-N ready` or `WO-N excluded: <why>`. When the operator asked for a sprint in this
    window, launch it yourself, from the repo root, with the `--window` form:
    `python <SKILL_DIR>/scripts/gitos-sprint.py --window [--orders 253,254] --effort <e> --max-rotations <n>`. The driver runs every

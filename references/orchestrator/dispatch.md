@@ -44,6 +44,23 @@ order (live processes not to touch, a budget, the pinned Option). The adjudicati
    *Gate:* no edit begins until the plan is approved and the scope bound is stated; **anything
    concurrent in one checkout touches disjoint files.**
 
+## Assessor first
+
+When a side assessor is live (`python <SKILL_DIR>/scripts/side_assessor.py find <home>` prints its session name), these go to
+it **before** the owner: a sprint-tab decision, a plan sign-off for an order that needs one, steering a sprint's plan, and any
+call you doubt. Log the ask with `side_ask.py add`, message it (`references/roles/assessor.md` -> *Side mode*, shapes in
+`scripts/side_assessor.py`), keep working, and act on the ruling only after `side_assessor.py verify-ruling` says `OK` and
+you have written it into the order or slice it governs (record before acting). `OWNER`, `REFUSED`, no live assessor or an
+undelivered message becomes a card for the owner. **Decisions-tab (project-wide) decisions stay the owner's**: the assessor may
+only advise on them. <!-- rule:assessor-first-owner-decisions -->
+
+A ruled sprint-tab decision is posted as a settled card, not an open one: `board.py add-decision ... --tab sprint --settled-by
+side-assessor --asked-by NAME --ruling RL-ID`, then `close`. The owner overrides it with a sprint-tab note that names the ruling;
+read the notes and treat the note as the answer.
+
+**Name the family in every dispatch brief.** Implementers run no canary, so the brief carries the family prefix
+(`<id6>·<role>`, from the canary's first line) for any session name or message the worker makes.
+
 ## Verify the landing (work-loop step 4)
 
 4. **Verify the landing — accept or revise.** On return, read the diff yourself (`git diff` / grep /
@@ -52,6 +69,8 @@ order (live processes not to touch, a budget, the pinned Option). The adjudicati
    author Proposed fix scope) and **re-dispatch** the implementer to that one WO — repeat until the
    operator is satisfied; only then resolve it. A genuinely *new* direction is a follow-up work-order,
    not a revision. → *Dispatch + verify.*
+   Your own verify run of the tests follows the same rule: no `tail`, `head` or other filter on it, save a noisy runner's
+   output to a file and search it for failures, and read the exit code.
    `system_one.py scope <home> NNN` lists `forbidden` and `outside-scope` files by rule (always; no
    model); it never substitutes for reading every hunk.
    *Gate:* you do **not** proceed on the worker's word (an unread diff is not a verified one), and you

@@ -308,16 +308,17 @@ class GbOrderCard extends HTMLElement {
     this.tabIndex = 0; this.setAttribute("role", "button");
     const r = this.refs = {
       id: h("span", { class: "oc-id" }), sev: h("gb-sev"), pend: h("gb-badge", { state: "pending", compact: "" }), sp: h("span", { class: "spacer" }),
-      title: h("div", { class: "oc-title" }), strip: h("gb-strip"), note: h("div", { class: "oc-note" }),
+      title: h("div", { class: "oc-title" }), strip: h("gb-strip"), note: h("div", { class: "oc-note" }), act: h("div", { class: "oc-acts" }),
     };
     r.foot = h("div", { class: "oc-foot" }, r.strip);
     r.pend.hidden = true;
-    this.append(h("div", { class: "oc-top" }, r.id, r.sp, r.pend, r.sev), r.title, r.foot, r.note);
+    this.append(h("div", { class: "oc-top" }, r.id, r.sp, r.pend, r.sev), r.title, r.foot, r.note, r.act);
     this.addEventListener("click", () => this.#open());
-    this.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); this.#open(); } });
+    this.addEventListener("keydown", (e) => { if (e.target === this && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); this.#open(); } });
     if (this._order) this.render();
   }
   #open() { this.dispatchEvent(new CustomEvent("open-order", { detail: this._order.id, bubbles: true })); }
+  #ask(e, name) { e.stopPropagation(); this.dispatchEvent(new CustomEvent(name, { detail: this._order.id, bubbles: true })); }
   set order(o) { const prev = this._order; this._order = o; if (this.refs) this.render(prev); }
   get order() { return this._order; }
   render(prev) {
@@ -329,10 +330,19 @@ class GbOrderCard extends HTMLElement {
     r.strip.hidden = r.foot.hidden = !o.total;
     if (o.total) r.strip.set(o.slices.map((s) => s.state), o.awaiting ? "acceptance open" : `${o.done}/${o.total}`, `${o.done} of ${o.total} slices landed`);
     r.note.textContent = "";
-    if (o.parked && o.trigger) r.note.append(icon("park"), h("span", null, "Until: " + o.trigger));
+    if (o.awaiting && o.ledgerPending) r.note.append(icon("alert"), h("span", null, "Owed: " + o.ledgerPending));
+    else if (o.awaiting && o.asked) r.note.append(icon("history"), h("span", null, "Asked: waiting for the orchestrator"));
+    else if (o.parked && o.trigger) r.note.append(icon("park"), h("span", null, "Until: " + o.trigger));
     else if (o.waitsOn.length) r.note.append(icon("link"), h("span", null, "Waits on " + o.waitsOn.map((i) => "WO-" + i).join(", ")));
     else if (o.status === "ready" && o.approved) r.note.append(icon("check"), h("span", null, "Approved for dispatch"));
     r.note.hidden = !r.note.childNodes.length;
+    const asig = (o.acceptable ? "a" : "") + (o.sendable ? "s" : "");   // the buttons are rebuilt only when they change, so a focused one stays
+    if (r.act.dataset.sig !== asig) {
+      r.act.dataset.sig = asig;
+      r.act.replaceChildren(...(o.acceptable ? [h("button", { class: "btn sm primary", type: "button", "data-act": "accept", onclick: (e) => this.#ask(e, "accept-order") }, icon("check"), "Accept")] : []),
+        ...(o.sendable ? [h("button", { class: "btn sm", type: "button", "data-act": "send-back", onclick: (e) => this.#ask(e, "send-back-order") }, icon("history"), "Send back")] : []));
+    }
+    r.act.hidden = !asig;
     if (prev && (prev.status !== o.status || prev.done !== o.done || prev.sev !== o.sev)) flash(this, "flash-ring");
   }
 }
@@ -404,7 +414,7 @@ class GbDrawer extends HTMLElement {
     this.sheet = h("div", { class: "sheet", role: "dialog", "aria-modal": "true", tabindex: -1 }, this.body);
     this.append(this.backdrop, this.sheet);
     this.addEventListener("keydown", (e) => {
-      if (e.key === "Escape" && this.hasAttribute("open")) { e.stopPropagation(); this.close(true); }
+      if (e.key === "Escape" && this.hasAttribute("open") && !e.defaultPrevented) { e.stopPropagation(); this.close(true); }   // an Escape the menu took (it prevents the default) is not the drawer's
       if (e.key === "Tab" && this.hasAttribute("open")) {
         const f = [...this.sheet.querySelectorAll('a[href],button:not([disabled]),input,select,textarea,[tabindex="0"]')].filter((x) => x.offsetParent !== null);
         if (!f.length) return;
@@ -473,7 +483,8 @@ export function openMenu(anchor, items, { align = "end" } = {}) {
   };
   const cleanup = () => { document.removeEventListener("pointerdown", off, true); document.removeEventListener("keydown", key, true); };
   menuCleanup = cleanup;
-  setTimeout(() => { if (openMenuEl === m) { document.addEventListener("pointerdown", off, true); document.addEventListener("keydown", key, true); } }, 0);
+  document.addEventListener("keydown", key, true);   // at once: an Escape pressed before the next task (the click that opened the menu is still being handled) closes the menu, never the drawer under it
+  setTimeout(() => { if (openMenuEl === m) document.addEventListener("pointerdown", off, true); }, 0);
   return m;
 }
 

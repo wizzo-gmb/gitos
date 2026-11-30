@@ -38,6 +38,14 @@ offered, never forced. Rules:
   `codex`). There, list the same candidates as a numbered text list and take the answer in text,
   under the same rules. Do not describe the popup as universal.
 
+- **The board path (WO-174).** The same round is also on the owner board's Settings tab, Context cleanup panel
+  (`references/owner-board.md`): the same candidates, sync questions and rules (nothing pre-ticked, unticked kept, no answer
+  applies nothing, `gitos` never offered), applied through `harness.py sync --confirm` behind an approval card. MCP servers
+  are disabled through `harness.py mcp --disable NAME [--force-used NAME] --apply` (this project's `disabledMcpServers` in
+  `~/.claude.json`, backup first; an actively used server is refused unless forced); re-enabling is CLI only
+  (`harness.py mcp --enable NAME`). `harness.py set --adopted|--sync-skills|--sync-plugins on|off` flips the harness
+  switches. Changes take effect in the next window.
+
 - **A large round: the decisions page (WO-080).** The popup stays the default. Only when a round has
   more than 4 items (more than one popup holds) and the harness has a tool that publishes a private
   page (in Claude Code, the Artifact tool) may you put the round on one page; otherwise use several

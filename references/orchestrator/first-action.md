@@ -83,6 +83,8 @@ nothing means say nothing); none of these blocks starting work, except where a l
 8. **Federation intake** (step 8, only if `<home>/intake/` exists): the **count and the metadata lines
    `federation.py intake` prints, verbatim**. Another repo has filed a finding here and it is waiting on this
    repo's operator.
+8a. **Side assessor**: if `side_assessor.py find <home>` names a live one, say so in one word; a repo with one asks it first
+    (`references/orchestrator/dispatch.md`, *Assessor first*). Nothing here starts it.
 9. **Assessment** (below), only if the canary's `assessment-unanswered` advisory names a report: one line, the report's
    path. It does not block starting work.
 10. **RESUME** (step 9): every sprint state you folded (one line each), any sprint worktree left behind, what you verified, and

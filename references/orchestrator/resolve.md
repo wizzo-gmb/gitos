@@ -93,6 +93,13 @@ Read this when a landing is verified and you adjudicate its notes (work-loop ste
    `ls work-orders/resolved` the list and `git log` the timeline; a landing's footprint is `git show --name-only <sha>`,
    so there is no footprint log to write. The canary's `index-drift` check gates a board that differs from the files.
    An order held open for a live proof carries `pending: <what>` in its front matter; remove it when the proof lands.
+   **The owner's accept on the board.** An order whose work has landed waits on the board's Awaiting accept column, where
+   the owner can press Accept or Send back (`board.py actions` lists it as `accept`, or `send-back: <what to change>`). An
+   `accept` is the operator's acceptance for step 4's gate, bound to the order state the owner saw (read its `stale`
+   flag): resolve the order as above, then `board.py action-done ID`. A `send-back` is a `## Revisions` entry holding the
+   owner's text, then a re-dispatch of the implementer, then `action-done ID`. Close one you will not honour with
+   `action-done ID --rejected "<reason>"`; the owner reads the reason. An order with `pending:` has no Accept (it shows
+   what it is owed); the canary names one awaiting more than 3 days (`awaiting-stale`, advisory).
    **Sort each `### Durable facts` item** (judgment, one sentence in the adjudication): a code comment where the fact
    lives (most), the tool's reference doc, a brain page only if it passes the write test, or nowhere.
    Write a decision page on a non-trivial choice only when it passes the write test and the order does not already record the why,

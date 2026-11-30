@@ -1130,6 +1130,7 @@ def main(argv=None):
     parser.add_argument("--effort-source", choices=("harness", "operator"))
     parser.add_argument("--runtime", help="JSON evidence from current native harness, never settings to apply")
     parser.add_argument("--require", action="append", default=[], dest="required")
+    parser.add_argument("--json", action="store_true", help="status: print the configuration as one compact JSON line")
     args = parser.parse_args(argv)
     # The hook takes its repo from the announcement rather than from argv, so one committed
     # command string serves every repo and every checkout.
@@ -1216,7 +1217,8 @@ def main(argv=None):
                     save_json(home, SESSION_FILENAME, output["session"])
             else:
                 output = config
-        print(json.dumps(output, indent=2, ensure_ascii=False))
+        print(json.dumps(output) if args.json and args.command == "status"
+              else json.dumps(output, indent=2, ensure_ascii=False))
         return 3 if output.get("status") in ("blocked", "recommendation-only") else 0
     except (Invalid, OSError) as exc:
         print(f"model_optimization: {exc}", file=sys.stderr)

@@ -46,6 +46,24 @@ human report and in `--json`, but is not counted and does not change the exit co
 sprint's `land` until it is fixed. If a convention of the engine does not fit a healthy repo, file a work-order that teaches
 the canary the shape.
 
+**`unrouted-dispatch` (advisory).** Counts the `Agent` dispatches of the last 7 days that set no `model` or no `effort` (a `fork` is skipped), read from this repo's session logs: its own log folder, plus sessions started in a parent or child folder whose records show a `cwd` inside the repo (the rule `harness.py audit` uses). It reports the count, the latest three (session, time, description) and the remedy. It is the backstop for a session that did not load the repo's dispatch-guard hook, and is silent when there are none. The owner board's canary line shows the count beside the finding total.
+
+**`awaiting-stale` (advisory).** An open order that has landed (a `landed:` stamp, or every slice landed), owes nothing and has waited more than 3 days for the owner's accept, counted from the `landed:` commit date or the newest commit on its slice files. It names the order and the days and points at the board's *Awaiting accept* list. Informational.
+
+## The family line and the side assessor
+
+**The family line.** The report opens with `family <id6> · session names <id6>·<role> · message only <id6>·*`: every session of one repo carries the same prefix, so cross-session messaging can tell the owner's repos apart. `<id6>` is the first 6 characters of the federation id in `<home>/federation.json`. A repo without federation gets a stable id the canary mints once into `<home>/family.json` (`{"schema": 1, "id": "<32 hex>"}`, git-tracked, so a clone and every worktree read the one id; a linked worktree reads the main checkout's and never mints its own). The line is the one place a role reads the prefix (the first action, and a hook that re-prints it after compaction or `/clear`, take it from the canary); no resume file or brief copies it. A launcher takes the id from the same place: `canary.family_id(<home>)` (6 characters, or `None` when it can be neither read nor minted; `mint=False` only reads), and names its window `<id6>·<role>`. `--json` carries it as `family` (`id`, `id6`, `source`).
+
+**`session-name-family` (advisory).** A live managed window (`<home>/managed/LOCK-*`, the process still running) whose lock `name` does not start with `<id6>·`. A window outside the family cannot be told from another repo's when sessions message each other. A lock with no `name` is not judged.
+
+**Side assessor resume.** When `<home>/assessments/RESUME.md` exists, it is judged by the orchestrator RESUME's checks: `resume-oversized`, `resume-notes-over-cap` (under its `## Notes` heading), `resume-standing-rule` and `resume-rules-section`. Findings name the file. No file, nothing.
+
+**`resume-note-no-until` (advisory, both RESUMEs).** Each short-term note ends in a checkable `until` (`- <note> — until: WO-155 lands`, a date or an event; `until: later` is not one). No *until*, no note: at every checkpoint a note is kept, promoted or deleted, and an *until* is what lets the next checkpoint decide.
+
+**`side-resume-reframe` (advisory).** A goal source named in the side RESUME's `## Framing` section changed since it was framed, is gone, was framed with no fingerprint, or is listed in `<home>/goal-sources.json` and not framed. The Framing line shape is one bullet or table row per source, id first, the path (a backticked path or one containing `/`; `#anchor` allowed) and a fingerprint `fp:<12 hex>` = the first 12 hex characters of the sha256 of the file's bytes with CRLF read as LF (`canary.goal_fingerprint(path)`). A line with no readable path is not judged. The remedy is a first framing: the board's Re-frame, or a `reframe requested` line in the file, then new fingerprints.
+
+**`side-assessor-hand-run` (advisory).** The repo's own notes (`RESUME.md`, `HANDOFF.md`, the repo-root `CLAUDE.md`, the brain wiki) hold a hand-run side assessor pattern and no live engine side-mode assessor lock (`<home>/managed/LOCK-*`, role `assessor`, `"mode": "side"`) exists. The patterns, deliberately few: the words `assessor first`, and a session named for the assessor by hand (`--name …assessor`, `/rename …assessor`, `session named …assessor`). A line naming the engine's own scripts is skipped; work-orders and role briefs are not read. The remedy is the upgrade's migration step, so a repo never runs both.
+
 ## Honesty clause
 
 **Honesty clause.** The slipped agent is the least reliable detector of its own slip, so the

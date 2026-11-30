@@ -2,13 +2,16 @@
    (saved at once, with the note), or save a note alone. Each card is built once and patched in place when the state changes, so a
    note being typed, a scrolled list and the focus all survive every live update. An answer binds to the card hash the card shows
    now (the patched card), and the board refuses it with 409 when the card changed after that. */
-import { h, icon, setText, setAttr, reconcile, toast, fuzzy, highlight } from "../ui.js";
+import { h, icon, setText, setAttr, reconcile, toast, fuzzy, highlight, confirmDialog } from "../ui.js";
 import { store } from "../store.js";
 import { pageHead, queryParams, setQuery } from "../shared.js";
 
 const ID = /^\d{8}-\d{6}-\d{6}-[0-9a-f]{4}$/;
 const GROUPS = [["close", "Close or keep open"], ["decision", "Decisions"], ["action", "Your actions"], ["parked", "Parked work"]];
 const STATUS = [["needs", "Needs you"], ["answered", "Answered"], ["closed", "Closed"]];
+const SETTLED = ["settled", "Settled with the assessor"];     // the sprint tab only: cards the side assessor settled (closed, `settled_by`), with Override
+const SPRINT_TAB = "sprint";
+const isSettled = (c) => c.settled_by === "side-assessor" && c.status === "closed";
 const RECORDS = ["records", "Records"];     // the brain's decision records: listed on the first tab only, they belong to no card tab
 const RECORD_STATUS = [["active", "Active"], ["superseded", "Superseded"]];
 const groupOf = (c) => (GROUPS.some(([g]) => g === c.group) ? c.group : "decision");
@@ -145,7 +148,8 @@ class ViewDecisions extends HTMLElement {
       h("div", { class: "dc-note" }, this.freeNote, this.freeSave), h("div", { class: "dc-copy" }, this.copyBtn));
     this.cardsBody = h("div", { class: "dc-cards" }, h("div", { class: "toolbar" }, this.chips), this.list, this.empty, this.emptyOther, note);
     this.records = this.buildRecords();
-    this.append(this.head.el, h("div", { class: "page-body narrow" }, this.problems, this.cardsBody, this.records));
+    this.settledEl = h("section", { class: "card", "aria-label": SETTLED[1], "data-settled": "" });
+    this.append(this.head.el, h("div", { class: "page-body narrow" }, this.problems, this.cardsBody, this.records, this.settledEl));
     this.unsub = store.subscribe(() => this.render());
     this.render();
   }
@@ -160,7 +164,10 @@ class ViewDecisions extends HTMLElement {
     setQuery(p);
   }
   /* The sections of the segmented control: the card statuses, and Records on the first tab. */
-  sections() { return this.tab === store.state.tabs[0] ? [...STATUS, RECORDS] : STATUS; }
+  sections() {
+    if (this.tab === SPRINT_TAB) return [["needs", "For you"], ...STATUS.slice(1), SETTLED];
+    return this.tab === store.state.tabs[0] ? [...STATUS, RECORDS] : STATUS;
+  }
 
   buildRecords() {
     const search = h("input", { class: "input", type: "search", placeholder: "Search decision records", "aria-label": "Search decision records", value: this.rq, id: "work-search" });
@@ -215,11 +222,32 @@ class ViewDecisions extends HTMLElement {
     catch { toast({ title: "Copy failed", kind: "warn", icon: "alert", life: 4000 }); }
   }
 
+  /* The decisions the side assessor settled: one row each (ruling, what, who asked, when) with Override. An override is the owner's note on this tab,
+     naming the ruling; the orchestrator writes it into the order and the sprint follows it from its next step. */
+  renderSettled(cards) {
+    const rows = cards.map((c) => h("tr", { "data-ruling": c.ruling || "" },
+      h("td", null, h("b", null, c.ruling || "ruling")), h("td", null, c.title, h("br"), h("small", { class: "muted" }, c.closed ? c.closed.outcome : "")),
+      h("td", null, c.asked_by || ""), h("td", null, c.closed ? when(c.closed.at) : ""),
+      h("td", null, h("button", { class: "btn", type: "button", onclick: () => this.override(c) }, "Override"))));
+    this.settledEl.replaceChildren(cards.length
+      ? h("table", { class: "dc-t" }, h("thead", null, h("tr", null, ["Ruling", "On", "Asked by", "When", ""].map((x) => h("th", null, x)))), h("tbody", null, rows))
+      : h("p", { class: "muted" }, "Nothing settled with the assessor yet."));
+  }
+  async override(c) {
+    const got = await confirmDialog({ title: "Override this ruling?", body: "Your answer replaces the assessor's. The orchestrator writes it into the order file under the ruling and the sprint follows it from its next step.",
+      fields: [{ name: "text", label: "Your decision", type: "textarea", required: true }], confirm: "Override" });
+    if (!got) return;
+    try {
+      await store.post("/api/note", { note: `Override of ${c.ruling || "the assessor's ruling"} (${c.title}): ${got.text}`, tab: c.tab });
+      toast({ title: "Override saved for Claude", kind: "action", icon: "checkc", life: 3500 });
+    } catch (err) { toast({ title: "Not saved", body: err.message, kind: "warn", icon: "alert", life: 7000 }); }
+  }
+
   render() {
     const st = store.state;
     if (!st.tabs.includes(this.tab)) { this.tab = st.tabs[0]; this.head.title(tabLabel(this.tab)); }
     const inTab = st.cards.filter((c) => c.tab === this.tab);
-    const count = (k) => inTab.filter((c) => c.status === k).length;
+    const count = (k) => (k === SETTLED[0] ? inTab.filter(isSettled).length : inTab.filter((c) => c.status === k && !(k === "closed" && isSettled(c))).length);
     const answered = inTab.filter((c) => c.status !== "closed" && c.answer).length, locked = inTab.filter((c) => c.status !== "closed" && c.locked).length;
     this.head.update(`${count("needs")} need you, ${answered} answered, ${locked} locked` + (this.tab === st.tabs[0] ? `, ${st.records.length} record${st.records.length === 1 ? "" : "s"}` : ""));
 
@@ -233,11 +261,13 @@ class ViewDecisions extends HTMLElement {
     this.problems.hidden = !probs.length;
     setText(this.problems, probs.length ? `Problems in the board's files (tell Claude): ${probs.join("; ")}` : "");
 
-    const recs = this.sub === RECORDS[0];
+    const recs = this.sub === RECORDS[0], settled = this.sub === SETTLED[0];
+    this.settledEl.hidden = !settled;
+    if (settled) { this.cardsBody.hidden = true; this.records.hidden = true; this.renderSettled(inTab.filter(isSettled).reverse()); return; }
     this.cardsBody.hidden = recs; this.records.hidden = !recs;
     if (recs) { this.renderRecords(); return; }      // the cards stay as they are, notes being typed included
 
-    const view = inTab.filter((c) => c.status === this.sub), gcount = (g) => view.filter((c) => groupOf(c) === g).length;
+    const view = inTab.filter((c) => c.status === this.sub && !(this.sub === "closed" && isSettled(c))), gcount = (g) => view.filter((c) => groupOf(c) === g).length;
     const live = GROUPS.filter(([g]) => gcount(g) > 0);
     if (this.grp !== "all" && !live.some(([g]) => g === this.grp)) this.grp = "all";
     const chips = live.length < 2 ? [] : [["all", "All"], ...live];

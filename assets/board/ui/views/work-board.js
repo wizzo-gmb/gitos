@@ -2,10 +2,11 @@
 import { h, icon, setText, reconcile, reduced, fuzzy } from "../ui.js";
 import { store, SEV_RANK } from "../store.js";
 import { pageHead, WORK_TABS, workSummary, openOrder, route } from "../shared.js";
+import { requestAction } from "../actions.js";
 
 const COLUMNS = [
   { id: "active", title: "In progress", hint: "A worker has it now", empty: ["Nothing in progress", "Orders appear here the moment a worker starts one."] },
-  { id: "awaiting", title: "Awaiting accept", hint: "Merged, waiting for your accept", empty: ["Nothing to accept", "Merged orders wait here until the orchestrator resolves them."] },
+  { id: "awaiting", title: "Awaiting accept", hint: "Landed: accept it or send it back", empty: ["Nothing to accept", "An order whose work has landed waits here for you to accept it or send it back."] },
   { id: "ready", title: "Can start", hint: "Nothing blocks it", empty: ["Nothing waiting to start", "Every open order is moving or blocked."] },
   { id: "waiting", title: "Waiting", hint: "Blocked by another order", empty: ["Nothing is blocked", "Orders that wait on another show up here."] },
   { id: "held", title: "Held", hint: "Held by you", empty: ["Nothing held", "Hold an order from its drawer and it moves here."] },
@@ -33,6 +34,8 @@ class ViewBoard extends HTMLElement {
     }
     this.append(this.head.el, h("div", { class: "page-body board-body" }, h("div", { class: "toolbar" }, h("label", { class: "search grow" }, h("span", { class: "sr-only" }, "Filter cards"), icon("search"), search)), board));
     this.addEventListener("open-order", (e) => openOrder(e.detail));
+    this.addEventListener("accept-order", (e) => requestAction("accept", e.detail));
+    this.addEventListener("send-back-order", (e) => requestAction("send-back", e.detail));
     this.unsub = store.subscribe(() => this.render());
     this.render(true);
     this.onSel = () => this.select();

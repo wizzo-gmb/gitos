@@ -79,16 +79,18 @@ function derive(st) {
       else if (svms.some((s) => s.state === "ready")) status = "ready";
       else status = "waiting";
     } else status = waitsOn.length ? "waiting" : st.approved[id] === "started" ? "active" : "ready";
+    const asked = st.pending.some((p) => p.orderId === id && (p.kind === "accept" || p.kind === "send-back"));
     out.set(id, {
       id, title: o.title, short: o.short || o.title, sev: o.sev, hash: o.hash || "", status, parked: o.status === "parked", trigger: o.trigger || null,
       held: !!st.held[id], approved: !!st.approved[id], slices: svms, done, total,
       awaiting: status === "awaiting", waitsOn, evidence: o.evidence, origin: o.origin, path: o.path,
       ledgerPending: o.pending || null, notes: 0,
       pending: st.pending.filter((p) => p.orderId === id).length,
+      asked, acceptable: status === "awaiting" && !o.pending && !asked, sendable: status === "awaiting" && !asked,
     });
   }
   for (const r of st.resolved) {
-    out.set(r.id, { id: r.id, title: r.title, short: r.title, sev: r.sev, status: "landed", resolved: true, released: r.released, parked: false, trigger: null, held: false, approved: false, slices: [], done: 0, total: 0, awaiting: false, waitsOn: [], blocks: [], evidence: "", origin: "", path: r.path, ledgerPending: null, notes: 0, pending: 0 });
+    out.set(r.id, { id: r.id, title: r.title, short: r.title, sev: r.sev, status: "landed", resolved: true, released: r.released, parked: false, trigger: null, held: false, approved: false, slices: [], done: 0, total: 0, awaiting: false, waitsOn: [], blocks: [], evidence: "", origin: "", path: r.path, ledgerPending: null, notes: 0, pending: 0, asked: false, acceptable: false, sendable: false });
   }
   for (const o of out.values()) if (!o.resolved) o.blocks = blocks.get(o.id) || [];
   for (const s of slices.values()) s.blocks = blocks.get(s.key) || [];
@@ -247,6 +249,12 @@ export const STATUS_ORDER = ["active", "awaiting", "ready", "waiting", "held", "
 export const SEV_RANK = { critical: -1, high: 0, medium: 1, low: 2, unconfirmed: 3 };
 export const SEV_LABEL = { critical: "Critical", high: "High", medium: "Medium", low: "Low", unconfirmed: "Unconfirmed" };
 export const SPRINT_LABEL = { running: "Running", closing: "Stopping", gate: "Needs you", stopped: "Stopped", stale: "No driver" };
+
+/* Acceptance (WO-183): an awaiting order the owner can accept is one owed nothing (no `pending:` line) with no accept or send-back
+   already asked; one owed a proof shows what it owes instead. Send back is open to any awaiting order not already asked about. */
+export const canAccept = (o) => !!o && !!o.acceptable;
+export const canSendBack = (o) => !!o && !!o.sendable;
+export const acceptCount = () => store.orders().filter(canAccept).length;
 
 export function completionText(o) {
   if (!o.total) return "";

@@ -9,14 +9,16 @@ A missing file means off. Only a literal JSON `true` for `enabled` turns lenses 
 file means off and is reported. `global` names global-library lenses explicitly (no wildcard).
 `repo_off` names repo-layer lenses that stay inactive without being deleted. The active set is the
 repo-layer lenses not in `repo_off`, plus the selected global lenses; on a name collision the repo
-lens wins. The global library is `--global-dir`, else $GITOS_GLOBAL_LENS_DIR, else `<skill>/agents`.
+lens wins. The global library is `--global-dir`, else $GITOS_GLOBAL_LENS_DIR, else `<skill>/agents` beside this script,
+else (a checkout with no `agents/` beside the script) `<claude home>/skills/gitos/agents` (the installed skill).
 
-    lenses.py status [ROOT]
+    lenses.py status [ROOT] [--json]
     lenses.py enable | disable                [--root ROOT]
     lenses.py select | deselect NAME...       [--root ROOT] [--global-dir D]
     lenses.py repo-off | repo-on NAME...      [--root ROOT]
+    lenses.py import NAME...                  [--root ROOT] [--global-dir D]   copy a global lens into <home>/agents/
 
-Writes are atomic and keep unrelated keys. `select` refuses a name not in the global library.
+Writes are atomic and keep unrelated keys. `select` and `import` refuse a name not in the global library; `import` never overwrites a repo lens.
 `disable` keeps the lists.
 """
 from __future__ import annotations
@@ -37,8 +39,17 @@ def resolve_home(root) -> Path:
     return root / ".gitos" if (root / ".gitos").is_dir() else root
 
 
+def installed_global_dir() -> Path:
+    """The installed skill's lens library: `<claude home>/skills/gitos/agents` ($CLAUDE_CONFIG_DIR, else ~/.claude)."""
+    ch = os.environ.get("CLAUDE_CONFIG_DIR")
+    return (Path(ch) if ch else Path.home() / ".claude") / "skills" / "gitos" / "agents"
+
+
 def global_dir(override=None) -> Path:
-    return Path(override or os.environ.get(GLOBAL_LENS_ENV) or (Path(__file__).resolve().parents[1] / "agents"))
+    if override or os.environ.get(GLOBAL_LENS_ENV):
+        return Path(override or os.environ[GLOBAL_LENS_ENV])
+    beside = Path(__file__).resolve().parents[1] / "agents"
+    return beside if beside.is_dir() else installed_global_dir()
 
 
 def load(home) -> dict:
@@ -142,6 +153,37 @@ def edit_list(home, key: str, names, add: bool, global_dir_=None) -> None:
     _write(home, raw)
 
 
+def import_lenses(home, names, global_dir_=None) -> list:
+    """Copy each named global lens to `<home>/agents/NAME.md` (the repo layer, so it is the repo's own from then on). Refuses a
+    name that is not in the global library or that already exists in the repo, and writes nothing then. Returns the names copied."""
+    src = global_dir(global_dir_)
+    have, repo = set(lens_names(src)), set(lens_names(Path(home) / "agents"))
+    unknown = [n for n in names if n not in have]
+    if unknown:
+        raise ValueError(f"not in the global library: {', '.join(unknown)}")
+    clash = [n for n in names if n in repo]
+    if clash:
+        raise ValueError(f"already a lens of this repo: {', '.join(clash)}")
+    out = Path(home) / "agents"
+    out.mkdir(parents=True, exist_ok=True)
+    done = []
+    for n in dict.fromkeys(names):
+        data = (src / f"{n}.md").read_bytes()
+        fd, tmp = tempfile.mkstemp(prefix=".lens-", suffix=".tmp", dir=str(out))
+        try:
+            with os.fdopen(fd, "wb") as f:
+                f.write(data)
+            os.replace(tmp, out / f"{n}.md")
+        except BaseException:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
+        done.append(n)
+    return done
+
+
 def format_status(home, global_dir_=None) -> str:
     cfg = load(home)
     first = f"lenses: {cfg['state']}"
@@ -159,6 +201,15 @@ def format_status(home, global_dir_=None) -> str:
     return "\n".join(out)
 
 
+def status_json(home, global_dir_=None) -> dict:
+    """The status as data: {state, enabled, error, global, repo_off, active, inactive, global_dir, global_found}; each lens row is {name, layer}."""
+    cfg = load(home)
+    gd = global_dir(global_dir_)
+    return {"state": cfg["state"], "enabled": cfg["enabled"], "error": cfg["error"], "global": cfg["global"],
+            "repo_off": cfg["repo_off"], "active": active(home, global_dir_), "inactive": inactive(home, global_dir_),
+            "global_dir": str(gd), "global_found": gd.is_dir()}
+
+
 def main(argv=None) -> int:
     for s in (sys.stdout, sys.stderr):
         try:
@@ -170,7 +221,8 @@ def main(argv=None) -> int:
     st = sub.add_parser("status", help="show the setting and the active and inactive lenses")
     st.add_argument("root", nargs="?", default=".")
     st.add_argument("--global-dir")
-    for name in ("enable", "disable", "select", "deselect", "repo-off", "repo-on"):
+    st.add_argument("--json", action="store_true", help="print the status as one JSON object")
+    for name in ("enable", "disable", "select", "deselect", "repo-off", "repo-on", "import"):
         p = sub.add_parser(name)
         p.add_argument("--root", default=".")
         p.add_argument("--global-dir")
@@ -180,6 +232,9 @@ def main(argv=None) -> int:
     home = resolve_home(args.root)
     try:
         if args.cmd == "status":
+            if args.json:
+                print(json.dumps(status_json(home, args.global_dir), sort_keys=True))
+                return 0
             print(format_status(home, args.global_dir))
             return 0
         if not home.is_dir():
@@ -187,6 +242,8 @@ def main(argv=None) -> int:
             return 2
         if args.cmd in ("enable", "disable"):
             set_enabled(home, args.cmd == "enable")
+        elif args.cmd == "import":
+            import_lenses(home, args.names, args.global_dir)
         else:
             key = "global" if args.cmd in ("select", "deselect") else "repo_off"
             edit_list(home, key, args.names, args.cmd in ("select", "repo-off"), args.global_dir)

@@ -18,6 +18,32 @@ version exists in the range `(min_compatible_engine, target_version]`.
 
 ---
 
+## v79 — 2026-11-30
+breaking: no
+audit: test output (scripts/audit_tests.py)
+
+- Discipline (p): a test run prints failures and one closing line, its exit code is the verdict, and nobody truncates it; `audit_tests.py` reads a repo's test runners for a pass line per test or an exit that cannot fail (WO-185)
+- Side assessor: the managed assessor runs in side mode beside sprints, rules on asked questions over cross-session messages, records rulings, and gets a session-family prefix from the canary; upgrade step 4x moves a hand-run practice onto it (WO-180)
+- Lenses read the global library in the dev repo; Settings page polish (WO-177)
+- Sprint state ignores a trailing note after the last log line (WO-179)
+- Follow-ups of WO-177: docs for the new Settings features, `context-measure.json` ignored, unused harness keys dropped (WO-181)
+- Board sidebar: card tabs nest under Decisions (WO-182)
+- Board: an order awaiting acceptance gets owner Accept and Send back actions, an acceptance section in its drawer and a sidebar count; canary advisory `awaiting-stale` (WO-183)
+- Selftest prints failures only (WO-184)
+- Selftest gates: a fixture date that no longer ages into drain-stale, and browser waits that poll instead of sleeping (WO-186)
+- A sprint whose driver died without an end record reads as dead, not running (WO-187)
+
+---
+
+## v78 — 2026-11-29
+breaking: no
+
+- Managed orchestrator and assessor windows: rotation, "rotate now", quiet mode, saved defaults; the restore hook adds `startup` and `UserPromptSubmit` (WO-173)
+- The owner board's Settings tab: lenses, models, managed sessions and windows, context cleanup, federation, harness (WO-174)
+- Current model aliases and native-1M ids count as a 1M window; the default model is `opus` (WO-175)
+- Settings layout, model select, federation group picker; the board's scripts start with no console window (WO-176)
+- Canary advisory `unrouted-dispatch`: dispatches without model and effort, including sessions rooted outside the repo (WO-178)
+
 ## v77 — 2026-11-28
 breaking: no
 

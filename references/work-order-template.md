@@ -482,10 +482,13 @@ verbatim. Example:
 ## Acceptance
 
 - `upgrade` offers federation and never enables it; declining leaves the config untouched.
-- `python .gitos/tools/selftest.py` → 27/27 ALL PASS
+- `python .gitos/tools/selftest.py` → exit 0, closing line `27/27 passed`, and no other line when all pass
 - a case where the offer would gate an unattended step fails the new check (h)
 - `git diff --check` clean
 ```
+
+An order that creates or changes a repo's test runner carries the output rule of (p) in its Acceptance: failures only, one
+closing line, the exit code as the verdict.
 
 ---
 

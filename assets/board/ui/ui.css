@@ -335,6 +335,7 @@
   gb-order-card .oc-foot { display: flex; align-items: center; gap: var(--s-3); margin-top: var(--s-3); min-height: 20px; }
   gb-order-card .oc-note { font-size: var(--t-xs); color: var(--ink-3); margin-top: 6px; display: flex; gap: 6px; align-items: baseline; }
   gb-order-card .oc-note .ic { font-size: 13px; translate: 0 2px; }
+  gb-order-card .oc-acts { display: flex; flex-wrap: wrap; gap: var(--s-2); margin-top: var(--s-3); }
   gb-order-card .spacer { flex: 1; }
 
   /* ---- table */

@@ -156,6 +156,57 @@ width, and everything is reachable from the keyboard.
 - **Decisions**: open cards first, answerable in place; then answered cards with their answer and outcome; then the brain's
   decision records (title, description, date, status, superseded-by, from the page's front matter, never its body).
 - **Loose ends**: the count and the rows.
+- **Settings** (`#/settings`, key `t`): the repo's settings in one place; the board never writes a settings file, each save
+  calls the owning script (`lenses.py`, `model_optimization.py configure`, `federation.py`, `harness.py update`,
+  `gitos_supervisor.py defaults set`) and a refusal shows that script's own sentence. Each section is a tab with its own
+  address, `#/settings/<tab>` (`lenses`, `models`, `sessions`, `windows`, `cleanup`, `federation`, `harness`, `readonly`; an
+  unknown name is the first tab), so a link opens it. Sections: Lenses (a global lens saves
+  through `select`/`deselect`, a repo lens through `repo-on`/`repo-off`, and a global lens's **Use in this repo** copies it
+  into the repo's agents folder as `lenses.py import` does, never over a repo lens of that name), Model optimization, Managed sessions (sprint,
+  orchestrator and assessor rows of autocompact, effort and model, checked by the drivers' preflight; the row is
+  `<home>/managed-defaults.json`, a flag still wins and a run reads it once), Context cleanup, Federation, Harness.
+  The **Read-only** tab shows what is edited elsewhere: the model catalog, the federation `id`, the board host and port, the
+  session record. Harness saves only a library skill's Accept (`harness.py update --approve`) or Decline; the declared
+  switches (`adopted`, claude.ai sync) are set with `harness.py set`, never from the board. Saves of lenses, model optimization and
+  session defaults apply directly; a **Federation or Harness** change (and every Context cleanup apply) is a consent card
+  showing what it grants, and nothing is written until the owner approves it (one approval, one change).
+  Three rules: each section **reads its state from the owning script when opened** and the board keeps no copy; a save
+  **re-reads first** (a value changed underneath answers 409 and is shown, never overwritten) and **re-reads after**
+  (the panel shows what the script reports); a **failed read is shown** with save disabled. Every saved change appends a line
+  (setting, old, new, time, source `board`) to `data/settings-audit.jsonl`.
+- **Context cleanup** (inside Settings; the board form of `references/orchestrator/harness-removals.md`): the listing size
+  (`harness.py offer --measure --json`: characters against a budget of 1% of the window, an estimate), skills and plugins
+  ranked by budget reclaimed
+  (`audit --json`; a plugin is one row with its skill count; `gitos` is never offered), the two claude.ai sync questions
+  (Keep as is / Turn off / Turn back on) and the MCP servers with tool count and calls in this repo's session logs (a lower
+  bound). Nothing is pre-ticked, unticked is kept, no answer changes nothing. Apply is a dry run, then a card, then
+  `harness.py sync --confirm NAME ... --apply` (and `harness.py mcp --disable NAME --apply` for MCP: project
+  `disabledMcpServers` only, backup first, a used server refused unless ticked as forced), then a re-measure showing the
+  saving. Changes take effect in the next window (a managed window picks them up at its next rotation). Re-enabling an MCP
+  server is CLI only (`harness.py mcp --enable NAME`) or `/mcp`.
+  **Measure now** replaces the estimate with the client's own figures: the board runs `claude -p "/context"` in the repo
+  (stdin closed, up to 90 s; the same as `harness.py context`), records the skills tokens, model and window to
+  `<home>/context-measure.json` (machine-specific, git-ignored) and shows tokens from then on, each candidate's saving in the
+  tokens the client reports for it. The two numbers do not compare: the budget is characters at 1% of the window, while
+  `/context` reports tokens after the client has applied its own budget, so a measured listing is shown with its share of the
+  window and no budget or headroom. An unreadable or slow client changes nothing and says why.
+- **Managed windows** (inside Settings): each managed orchestrator / assessor window's state, with Rotate now (at the
+  end of its current turn), Quiet and Wake; each runs `compact_restore.py rotate|quiet`, logged to `data/settings-audit.jsonl`
+  (`references/managed.md`).
+- **Managed windows** (`#/managed`, under System): the family line (the first 6 characters of the federation id, else the
+  canary's `family.json`); a card per window (side assessor, orchestrator, sprint) with its state, where it last ran,
+  rotations, **Check** (a liveness check, no message), **Rotate now**, Stop; **Start** per window into a new console or into a terminal named by its
+  PID (a running window's Start is disabled, a stopped one pre-fills its last PID); what the side assessor works from (goal
+  sources, framed date) with **Re-frame** (writes `reframe requested <date> (owner)` into `assessments/RESUME.md` through
+  `side_assessor.py reframe`); its activity (open asks, last ruling, rulings today); the ask timings and the auto-start
+  switch (`managed/side-settings.json`, written by `side_ask.py write-settings`); and **Run assessment**, the one console the
+  board opens itself (an interactive `claude` at the repo root, owner click only, refused while a sprint runs). Every click
+  runs the owning script (`gitos_supervisor.py start|stop|ping|targets`, `side_ask.py`, `side_assessor.py`) behind the page
+  token and a version check, and leaves one line in `data/settings-audit.jsonl`; a refusal shows the script's own sentence.
+- **Sprint decisions** (the sprint tab of Decisions): **For you** (open cards) and **Settled with the assessor**: closed
+  cards carrying `settled_by: side-assessor`, posted by the orchestrator with
+  `add-decision --tab sprint --settled-by side-assessor --asked-by NAME --ruling RL-ID ...` and then `close`. Each row has
+  **Override**, which saves the owner's note on that tab naming the ruling; the orchestrator writes it into the order.
 
 The page is current without a reload. Its connection indicator says live or reconnecting, and a change in the ledger, a
 slice landing, a sprint starting or a new card shows within a second or two, as a diff: the changed row or node animates,
@@ -183,7 +234,11 @@ is still served. One watcher thread notices changes by file times and builds the
 ## Owner actions
 
 From an order's drawer, the menu or the palette the owner can: reprioritize (severity), park with a trigger, unpark, hold,
-release, approve for dispatch and add a note. Each opens the board's own confirm, which shows the action and the state the
+release, approve for dispatch and add a note. On an order whose work has landed (the Work board's Awaiting accept column, on
+its card and in its drawer) there are two more: **accept** (no value) and **send back** (a note saying what to change is
+required). Both are refused unless the order is awaiting, an order owed something (`pending:` in its front matter) cannot be
+accepted (the page shows "Owed: <what>" in place of Accept), and only one accept or send-back is open on an order at a time.
+Each opens the board's own confirm, which shows the action and the state the
 owner saw. **An action is a request.** `POST /api/action` records one line in `data/actions.jsonl` (id, order, kind, value,
 the state version and the order's `hash` the owner saw, the time); a record whose order hash no longer matches is marked
 `stale` and is still recorded, for the orchestrator to judge. **The board never edits a work-order file.** The order shows the
@@ -192,10 +247,13 @@ action as pending until the orchestrator closes it; then the page says "applied"
 The orchestrator's side is one rule, three commands:
 
 1. `board.py ensure` and `summary` count new actions (`new_actions`: open and not yet read), and the waiting view lists them.
+   `ensure` also says `· W awaiting your accept` when W orders wait on the owner (landed, no `pending:`, no accept or
+   send-back already asked); the sidebar's Board item carries the same count.
 2. `board.py actions [--json]` lists the open actions, each with the order, the kind, the value and whether it is stale, and
    marks them read.
 3. Apply each to the ledger as the orchestrator does any ledger change (severity in the order's front matter, a parked
-   order's trigger, and so on), commit it, then close it: `board.py action-done ID` when applied, `board.py action-done ID
+   order's trigger, and so on; `accept` is the operator's acceptance, see `references/orchestrator/resolve.md`; `send-back` is a
+   `## Revisions` entry plus a re-dispatch), commit it, then close it: `board.py action-done ID` when applied, `board.py action-done ID
    --rejected "<reason>"` when not (a stale one the order no longer fits, or one that contradicts the ledger). `hold`,
    `release` and `approve` have no ledger field: the board reads them from the actions closed as applied (a later release or
    park undoes a hold), so close those as applied once you will honour them.

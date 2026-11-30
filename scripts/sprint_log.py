@@ -261,14 +261,47 @@ def wait_stop(home: Path, sids: list, timeout: "float | None" = None, since: "da
         sleep(poll if deadline is None else max(0.0, min(poll, deadline - clock())))
 
 
-def state_of(records: list) -> str:
+DEAD_STATE = "dead: the driver is gone and wrote no end record"
+
+
+def driver_gone(home: Path, sid: str = "") -> bool:
+    """Whether the driver of sprint `sid` ("" the exclusive one) is known to be gone: the exclusive sprint has no live
+    `sprint/EXCLUSIVE` marker, a named sprint holds claims (`sprint/claims/*.json` naming it) and none is a live process. A named
+    sprint that holds no claim cannot be told from one between orders, so it is not gone. Read only."""
+    base = Path(home) / "sprint"
+    if not sid:
+        try:
+            return not compact_restore.record_alive(compact_restore.load_json(base / "EXCLUSIVE"))
+        except (OSError, ValueError):
+            return True
+    mine = []
+    try:
+        files = sorted((base / "claims").glob("*.json"))
+    except OSError:
+        return False
+    for f in files:
+        try:
+            rec = compact_restore.load_json(f)
+        except (OSError, ValueError):
+            continue
+        if isinstance(rec, dict) and rec.get("sprint") == sid:
+            mine.append(rec)
+    return bool(mine) and not any(compact_restore.record_alive(r) for r in mine)
+
+
+def state_of(records: list, home: "Path | None" = None, sid: str = "") -> str:
+    """The sprint's state from its log records. With `home` given, a log that reads as running is checked against the driver's
+    liveness (`driver_gone`): a driver that died without an end record reads `DEAD_STATE`, not running. Without `home` it is a
+    records-only reader."""
     if not records:
         return "no log yet"
-    last = records[-1]
+    last = next((r for r in reversed(records) if r["kind"] != "note"), records[-1])    # a note after the stop is not a restart
     if last["kind"] == "stop":
         return "stopped: " + last.get("msg", "")
     if last["kind"] == "error":
         return "stopped on an error: " + last.get("msg", "")
+    if home is not None and driver_gone(home, sid):
+        return DEAD_STATE
     return "running"
 
 

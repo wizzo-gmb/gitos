@@ -77,7 +77,8 @@ or bad output is an `errors` entry (the last good output stays). views/theme.css
 (references/owner-board.md) is that it asks for an owner action only through the kit's requestAction. There is no /local/ any more.
 
 Owner actions (WO-153/S5): the owner asks for a change to an order on the page (reprioritize, park with a trigger, unpark, hold,
-release, approve for dispatch, add a note); POST /api/action has the checks an answer has and appends one line to
+release, approve for dispatch, add a note, and on an order awaiting accept: accept it, or send it back with a note saying what to
+change; WO-183); POST /api/action has the checks an answer has and appends one line to
 data/actions.jsonl naming the order and the state the owner saw (its version and the order's hash). The board never writes a
 work-order file: the orchestrator reads the actions (`summary` counts the new ones, `actions` lists them and marks them read) and
 applies each to the ledger, then closes it with `action-done` (data/actions-done.jsonl; nothing is inferred from the ledger). The
@@ -99,8 +100,8 @@ lists of the owner's cards leave it out; the CLI and the driver still see it as 
 GET /api/events is a text/event-stream of that state (event `state`, the version as its id, honouring Last-Event-ID), a comment
 every 15 s, at most 16 open and a seventeenth gets 503. One watcher thread notices changes in the files the state is built from.
 The readers are found beside this file's repo (the engine's own checkout) or in the installed skill; with none, `errors` says so.
-`canary` is {total, at}: the engine's canary run in its own process every 5 minutes (the first a few seconds after the start), a
-failed run an `errors` entry.
+`canary` is {total, at, unrouted}: the engine's canary run in its own process every 5 minutes (the first a few seconds after the start), a
+failed run an `errors` entry. `unrouted` is the count of the canary's advisory `unrouted-dispatch` (Agent dispatches of the last 7 days with no model or effort), 0 when it has none.
 
 The page (WO-153/S3): <board dir>/ui/ is the app, an engine file set that scaffold copies beside this file and an upgrade replaces
 whole: index.html, app.js and the ES modules and style sheets it imports, views/<name>.js. GET / fills index.html (title, page
@@ -131,16 +132,17 @@ import socket
 import socketserver
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import unicodedata
 import urllib.request
 from urllib.parse import parse_qs
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-BOARD_VERSION = 9
+BOARD_VERSION = 23
 DEFAULT_HOST = "127.0.0.1"
 PORT_LO, PORT_HI = 8800, 8999
 BASE_TABS = ("decisions",)
@@ -150,7 +152,7 @@ KINDS = ("decision", "plan", "send")
 GO = {"plan": "apply", "send": "send"}
 MAX_BODY = 64 * 1024
 MAX_NOTE = 4000
-ACTION_KINDS = ("severity", "park", "unpark", "hold", "release", "approve", "note")
+ACTION_KINDS = ("severity", "park", "unpark", "hold", "release", "approve", "note", "accept", "send-back")
 ACTION_SEVERITY = ("critical", "high", "medium", "low")
 MAX_OPEN_ACTIONS = 200                               # open owner actions; the next is refused until the orchestrator closes some
 ACTIONS_DONE_SHOWN = 20                              # the newest closed actions the state lists (for the toast and the drawer)
@@ -568,9 +570,11 @@ def card_problem(c, fn: str, tab_set: tuple) -> "str | None":
     for k in ("title", "body"):
         if not isinstance(c.get(k), str) or not c[k].strip():
             return f"`{k}` is missing"
-    for k in ("details", "tech", "item", "to", "cc", "subject", "file", "ref", "where", "warning"):
+    for k in ("details", "tech", "item", "to", "cc", "subject", "file", "ref", "where", "warning", "settled_by", "asked_by", "ruling"):
         if k in c and not isinstance(c[k], str):
             return f"`{k}` is not text"
+    if "settled_by" in c and c["settled_by"] != "side-assessor":
+        return "`settled_by` is only ever `side-assessor`"
     if "source" in c and c["source"] != "inbox":
         return "`source` is only ever `inbox`"
     if not isinstance(c.get("created"), str) or not ISO_RE.fullmatch(c["created"]):
@@ -820,6 +824,39 @@ def action_flags(acts: list, order_ids: set) -> tuple:
     return sorted(held & order_ids), sorted(approved & order_ids)
 
 
+def awaiting_orders(st: dict) -> list:
+    """The orders waiting on the owner's acceptance, as the page derives them (store.js): open, not held, and landed (a `landed`
+    stamp, or at least one slice and every slice landed). One that is also owed something (`pending`) is still in the list: the
+    caller decides whether the owner can accept it."""
+    held = set(st.get("held", []))
+    out = []
+    for o in st.get("orders", []):
+        sl = o.get("slices", [])
+        if o.get("status") == "parked" or o["id"] in held:
+            continue
+        if o.get("landed") or (sl and all(x["state"] == "landed" for x in sl)):
+            out.append(o)
+    return out
+
+
+def awaiting_accept(tab: "str | None" = None) -> "int | None":
+    """How many orders wait on the owner's accept now (`ensure` prints it): awaiting, owed nothing (`pending:`) and with no accept
+    or send-back already asked and open. Read from the ledger like the page's state is; None when reading it raised."""
+    try:
+        rt = routes()
+        t = tab if tab in rt else None
+        home = repo_home(rt[t]) if t else home_dir()
+        if home is None or engine_scripts() is None:
+            return 0                                   # no ledger to read: the page's `errors` says why, and there is nothing to accept
+        st = build_orders(home, [])
+        acts = acts_of(read_actions([]), t)
+        st["held"], _ = action_flags(acts, {o["id"] for o in st["orders"]})
+        busy = {a["order"] for a in acts if not a["closed"] and a["kind"] in ("accept", "send-back")}
+        return sum(1 for o in awaiting_orders(st) if not o.get("pending") and o["id"] not in busy)
+    except Exception:
+        return None
+
+
 def action_view(acts: list) -> dict:
     """What the live state says of the actions: the open ones, and the newest closed ones (the page toasts when one closes)."""
     opened = [{k: a[k] for k in ("id", "order", "kind", "value", "at", "version", "hash", "stale", "read")} for a in acts if not a["closed"]]
@@ -832,7 +869,8 @@ def action_view(acts: list) -> dict:
 def action_line(a: dict) -> str:
     """One open action as the orchestrator reads it: the order, what is asked, the state the owner saw."""
     v = clean(a["value"] or "")
-    what = {"severity": f"severity -> {v}", "park": f"park until: {v}", "note": f"note: {v}"}.get(a["kind"], a["kind"])
+    what = {"severity": f"severity -> {v}", "park": f"park until: {v}", "note": f"note: {v}", "accept": "accept (the owner accepts the landed work)",
+            "send-back": f"send back: {v}"}.get(a["kind"], a["kind"])
     seen = f"saw state {a['hash'] or '-'} at {a['version'] or '-'}" + ("; the order had changed since" if a["stale"] else "")
     return f"{a['id']}  " + (f"[{a['tab']}] " if a.get("tab") else "") + f"WO-{a['order']}  {what}  ({seen})  {a['at']}"
 
@@ -1266,7 +1304,7 @@ CANARY_FIRST = 3         # seconds after the server starts before the first cana
 CANARY_EVERY = 300       # seconds between canary runs: it reads the whole home, so the state shows its last answer
 CANARY_LIMIT = 120       # seconds a canary run may take before it is stopped and reported
 CANARY_ON = os.environ.get("GITOS_BOARD_CANARY") != "0"   # a test that does not want the runs sets it off
-CANARY = {"total": None, "at": None, "error": None}   # the last run, replaced whole by the canary thread
+CANARY = {"total": None, "at": None, "unrouted": None, "error": None}   # the last run, replaced whole by the canary thread
 PROVIDER_LIMIT = 10      # seconds a provider may run before it is stopped and reported
 PROVIDER_MAX_OUT = 256 * 1024   # bytes of JSON a provider may print
 PROVIDER_EVERY = 5       # seconds between two sets of provider runs, whatever the watcher sees
@@ -1326,12 +1364,16 @@ def run_canary() -> None:
     try:
         if scripts is None or not (scripts / "canary.py").is_file():
             raise BoardError("the engine's canary.py was not found")
-        r = subprocess.run([sys.executable, "-I", str(scripts / "canary.py"), str(home_dir()), "--json"], capture_output=True,
-                           text=True, encoding="utf-8", errors="replace", timeout=CANARY_LIMIT, stdin=subprocess.DEVNULL)
-        total = json.loads(r.stdout)["total"]
+        r = subprocess.run([sys.executable, "-I", str(scripts / "canary.py"), str(home_dir()), "--json"],
+                           **no_window({"capture_output": True, "text": True, "encoding": "utf-8", "errors": "replace", "timeout": CANARY_LIMIT, "stdin": subprocess.DEVNULL}))
+        report = json.loads(r.stdout)
+        total = report["total"]
         if not isinstance(total, int) or isinstance(total, bool):
             raise ValueError("no finding count in its output")
-        CANARY.update(total=total, at=at, error=None)
+        items = report.get("dispatch")
+        unrouted = sum(it["count"] for it in items if isinstance(it, dict) and it.get("kind") == "unrouted-dispatch"
+                       and isinstance(it.get("count"), int)) if isinstance(items, list) else 0
+        CANARY.update(total=total, at=at, unrouted=unrouted, error=None)
     except subprocess.TimeoutExpired:
         CANARY.update(error=f"the canary did not finish in {CANARY_LIMIT} s")
     except Exception as e:
@@ -1384,6 +1426,14 @@ def provider_job(p):
         return None
 
 
+def no_window(kw: dict) -> dict:
+    """`kw` for a subprocess call, with CREATE_NO_WINDOW added to its creationflags on win32 (kept flags stay): a console child of
+    a windowless board otherwise flashes a terminal window. Every subprocess call the board makes goes through this."""
+    if sys.platform == "win32":
+        kw["creationflags"] = kw.get("creationflags", 0) | getattr(subprocess, "CREATE_NO_WINDOW", 0x8000000)
+    return kw
+
+
 def kill_provider_tree(p, job=None) -> None:
     """End provider `p` and everything it started: its job (Windows; `taskkill /T /F` when it has none) or its process group."""
     try:
@@ -1391,7 +1441,7 @@ def kill_provider_tree(p, job=None) -> None:
             if job:
                 _kernel32().TerminateJobObject(job, 1)
             else:
-                subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.pid)], capture_output=True, timeout=5)
+                subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.pid)], **no_window({"capture_output": True, "timeout": 5}))
         else:
             os.killpg(p.pid, 9)
     except (OSError, subprocess.SubprocessError, ValueError):
@@ -1419,7 +1469,7 @@ def run_provider(path: Path, home: Path, halt: "threading.Event | None" = None) 
     own = {"creationflags": 0x200} if sys.platform == "win32" else {"start_new_session": True}   # CREATE_NEW_PROCESS_GROUP
     try:
         p = subprocess.Popen([sys.executable, "-I", "-B", "-X", "utf8", str(path), str(home)], cwd=str(home),
-                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **own)
+                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **no_window(own))
     except OSError as e:
         return None, f"could not start: {e}"
     job = provider_job(p)
@@ -1636,7 +1686,7 @@ def work_state(home: "Path | None", cards: list, tab: "str | None" = None, missi
     errors: list = []
     out = {"orders": [], "links": [], "resolved": [], "engine": "", "counts": {"open": 0, "parked": 0, "resolved": 0},
            "sprints": [], "looseEnds": {"count": 0, "rows": []}, "records": [], "errors": errors,
-           "canary": {"total": CANARY["total"], "at": CANARY["at"]}, "actions": [], "actionsDone": [], "held": [], "approved": [],
+           "canary": {"total": CANARY["total"], "at": CANARY["at"], "unrouted": CANARY["unrouted"]}, "actions": [], "actionsDone": [], "held": [], "approved": [],
            "actionProblems": []}
     if tab is None:
         out.update(views=repo_views(), theme=theme_version(), ext=dict(PROVIDERS["ext"]))
@@ -2009,6 +2059,917 @@ def repo_file(rel: str) -> "tuple[bytes, str] | None":
         return None
 
 
+
+# ------------------------------------------------------------------ settings (WO-174)
+# The Settings tab reads each section from its owning script and writes only through that script's CLI; the board never
+# opens a settings file itself. A save re-reads first (a value changed underneath is refused with the current one), writes via
+# the script, re-reads after, and appends one audit line per changed field to data/settings-audit.jsonl.
+SETTINGS_LIMIT = 30      # seconds an owning script may run
+SETTINGS_MAX_OUT = 512 * 1024
+MEASURE_LIMIT = 90       # seconds `claude -p "/context"` may run
+CLAUDE_CMD = None        # the argv prefix that starts the client; None finds `claude` on PATH (a selftest sets a fake)
+SETTINGS_SECTIONS = ("lenses", "models", "sessions", "windows", "managed", "federation", "harness", "cleanup", "readonly")
+GROUP_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,39}")
+SKILL_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}")
+LENS_KEY_RE = re.compile(r"(repo|global):([A-Za-z0-9][A-Za-z0-9._-]{0,79})")
+CHOICE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+HARNESS_NAMES = ("claude", "codex")
+SESSION_ROLES = ("sprint", "orchestrator", "assessor")
+WINDOW_ROLES = ("orchestrator", "assessor")                 # the managed windows (WO-173): a sprint is not a window
+WINDOW_ACTIONS = ("rotate", "quiet", "wake")
+SESSION_KEYS = ("autocompact", "effort", "model")
+SESSION_VALUE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:\[\]/-]{0,79}")
+
+
+class SettingsRefused(Exception):
+    """A settings request the board refuses: an HTTP code, a message and extra fields for the reply."""
+    def __init__(self, code: int, msg: str, **extra):
+        super().__init__(msg)
+        self.code, self.msg, self.extra = code, msg, extra
+
+
+def owner_run(script: str, args: list, allow: tuple = (0,)) -> str:
+    """One owning script, in its own process, over this home's repo. Returns stdout; a failure raises SettingsRefused with the
+    script's own sentence."""
+    scripts = engine_scripts()
+    if scripts is None or not (scripts / script).is_file():
+        raise SettingsRefused(503, f"the engine's {script} was not found")
+    try:
+        r = subprocess.run([sys.executable, "-I", "-X", "utf8", str(scripts / script), *args], **no_window({"capture_output": True, "timeout": SETTINGS_LIMIT,
+                           "stdin": subprocess.DEVNULL, "cwd": str(home_dir().parent)}))   # -X utf8: a Windows console code page cannot print every character a setting holds
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise SettingsRefused(503, clean(f"{script} did not run: {type(e).__name__}: {e}")[:300])
+    out = r.stdout[:SETTINGS_MAX_OUT].decode("utf-8", "replace")
+    if r.returncode not in allow:
+        err = clean(r.stderr.decode("utf-8", "replace") or out)[:400]
+        raise SettingsRefused(422, err or f"{script} refused the change (exit {r.returncode})")
+    return out
+
+
+def settings_raw(section: str) -> tuple:
+    """(data, version) from the owning script's JSON; `version` hashes the script's own output, which is what a save compares.
+    A failed or unreadable read raises SettingsRefused (the panel shows it and disables save)."""
+    root = str(home_dir().parent)
+    if section == "lenses":
+        out = owner_run("lenses.py", ["status", root, "--json"])
+    elif section == "models":
+        out = owner_run("model_optimization.py", ["status", root, "--json"])
+    elif section == "readonly":
+        return settings_raw_readonly(root)
+    elif section in ("sessions", "windows", "managed", "federation", "harness", "cleanup"):
+        try:
+            return {"sessions": settings_raw_sessions, "windows": settings_raw_windows, "managed": settings_raw_managed, "federation": settings_raw_federation,
+                    "harness": settings_raw_harness, "cleanup": settings_raw_cleanup}[section](root)
+        except SettingsRefused as e:
+            raise SettingsRefused(503 if e.code == 422 else e.code, e.msg)    # a read that failed is shown, never an error of the request
+    else:
+        raise SettingsRefused(404, "no such settings section")
+    try:
+        data = json.loads(out)
+    except ValueError:
+        raise SettingsRefused(503, f"the {section} script printed something that is not JSON")
+    if not isinstance(data, dict):
+        raise SettingsRefused(503, f"the {section} script printed something that is not a JSON object")
+    if section == "lenses" and data.get("error"):
+        raise SettingsRefused(503, clean(data["error"])[:300])
+    return data, hashlib.sha256(out.strip().encode("utf-8")).hexdigest()[:16]
+
+
+def _json_of(out: str, what: str) -> dict:
+    try:
+        data = json.loads(out)
+    except ValueError:
+        raise SettingsRefused(503, f"{what} printed something that is not JSON")
+    if not isinstance(data, dict):
+        raise SettingsRefused(503, f"{what} printed something that is not a JSON object")
+    return data
+
+
+def _digest(x) -> str:
+    return hashlib.sha256(json.dumps(x, sort_keys=True, ensure_ascii=True, separators=(",", ":")).encode("ascii")).hexdigest()[:16]
+
+
+def settings_raw_readonly(root: str) -> tuple:
+    """What the Settings page shows for reference and never edits: the board's address (and the Docker note), the federation id, the model
+    catalog's evidence line and the model-optimization session record. Each part that cannot be read says why; none fails the others."""
+    parts = {}
+    try:
+        cfg = load_config()
+        parts["board"] = {"host": host_of(cfg), "port": cfg["port"], "docker": bool(docker_warning(cfg)), "file": "board/board.json"}
+    except BoardError as e:
+        parts["board"] = {"error": clean(str(e))[:200]}
+    try:
+        fed = settings_raw_federation(root)[0]
+        parts["federation"] = {"federated": fed["federated"], "id": (fed["config"] or {}).get("id")}
+    except SettingsRefused as e:
+        parts["federation"] = {"error": clean(e.msg)[:200]}
+    try:
+        mo = _json_of(owner_run("model_optimization.py", ["status", root, "--json"]), "model_optimization.py status")
+        hs = mo.get("harnesses") or {}
+        cat = (hs.get("claude") or {}).get("catalog") or {}
+        parts["catalog"] = {"enabled": bool(mo.get("enabled")), "source": clean(str(cat.get("source", "")))[:300],
+                            "models": sorted(m for m in (cat.get("models") or {}) if isinstance(m, str))[:20],
+                            "harnesses": sorted(h for h in hs if isinstance(h, str))[:5]}
+    except SettingsRefused as e:
+        parts["catalog"] = {"error": clean(e.msg)[:200]}
+    try:
+        mod = engine("model_optimization.py")
+        sess = mod.load_session(home_dir())
+        cur = (sess or {}).get("current") or {}
+        parts["session"] = {"recorded": bool(sess), "harness": (sess or {}).get("harness"), "model": cur.get("model"), "effort": cur.get("effort"),
+                            "source": cur.get("model_source") or cur.get("source")}
+    except Exception as e:
+        parts["session"] = {"recorded": False, "error": clean(f"{type(e).__name__}: {e}")[:200]}
+    return parts, _digest(parts)
+
+
+def settings_raw_federation(root: str) -> tuple:
+    """Federation from `federation.py status --json`. The version hashes only the config (the status also carries ages that change
+    by the second); of the fleet listing only its group names are sent (`known_groups`, for the groups picker)."""
+    st = _json_of(owner_run("federation.py", ["status", root, "--home", str(home_dir()), "--json"]), "federation.py status")
+    cfg = st.get("config") if isinstance(st.get("config"), dict) else None
+    if st.get("federated") and cfg is None:
+        raise SettingsRefused(503, "federation.py status reported no configuration for a federated repo")
+    cfg = {k: cfg.get(k) for k in ("id", "name", "groups", "consultable", "accept_proposals")} if cfg else None
+    fleet = (st.get("fleet") or {}).get("groups") if isinstance(st.get("fleet"), dict) else None
+    known = {g for g in (fleet if isinstance(fleet, dict) else ()) if isinstance(g, str) and GROUP_RE.fullmatch(g)}
+    data = {"federated": bool(st.get("federated")), "config": cfg, "registered": bool((st.get("tenant") or {}).get("registered")),
+            "intake_pending": st.get("intake_pending"),
+            "known_groups": sorted(known)[:200]}   # the registry's groups, display only (this repo's own are in config)
+    return data, _digest({"federated": data["federated"], "config": cfg})
+
+
+def settings_raw_harness(root: str) -> tuple:
+    """Harness from `harness.py set --json` (the declared switches), `update --json` (pins awaiting review) and `audit --json`
+    (the proposals, display only). A repo with no harness.json is shown as such, with saving off."""
+    home = str(home_dir())
+    st = _json_of(owner_run("harness.py", ["set", "--home", home, "--json"], allow=(0, 2)), "harness.py set")
+    if st.get("error"):
+        if st.get("declaration") == "none" and str(st["error"]).startswith("no harness.json"):
+            return {"declaration": "none", "adopted": False, "sync_skills": None, "sync_plugins": None, "pins": [], "proposals": []}, _digest("none")
+        raise SettingsRefused(503, clean(str(st["error"]))[:300])
+    up = _json_of(owner_run("harness.py", ["update", "--home", home, "--json"]), "harness.py update")
+    pins = [{"name": n, "diff": [clean(x)[:200] for x in (d or [])[:40]]} for n, d in sorted((up.get("diffs") or {}).items())
+            if isinstance(n, str) and SKILL_NAME_RE.fullmatch(n)]
+    au = _json_of(owner_run("harness.py", ["audit", "--home", home, "--json"]), "harness.py audit")
+    proposals = [clean(x)[:300] for x in (au.get("proposals") or []) if isinstance(x, str)][:30]
+    data = {k: st.get(k) for k in ("declaration", "adopted", "sync_skills", "sync_plugins")}
+    data.update(pins=pins, proposals=proposals)
+    return data, _digest({"a": data["adopted"], "s": data["sync_skills"], "p": data["sync_plugins"], "d": data["declaration"], "pins": pins})
+
+
+CLEANUP_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:@-]{0,119}")     # a candidate is a skill or `plugin@marketplace`
+CLEANUP_SYNC = {"skills": ("syncClaudeAiSkills", "--accept-sync-skills", "--restore-sync-skills"),
+                "plugins": ("syncClaudeAiPlugins", "--accept-sync-plugins", "--restore-sync-plugins")}
+
+
+def settings_raw_cleanup(root: str) -> tuple:
+    """Context cleanup from `harness.py offer --measure --json` (the gauge) and `audit --json` (candidates ranked by budget reclaimed,
+    the two claude.ai sync switches, the MCP servers). Nothing here is ticked; `gitos` is never a candidate (the audit's protected
+    list says so and the apply step refuses it again)."""
+    home = str(home_dir())
+    off = _json_of(owner_run("harness.py", ["offer", "--measure", "--json", "--home", home]), "harness.py offer")
+    au = _json_of(owner_run("harness.py", ["audit", "--home", home, "--json"], allow=(0, 2)), "harness.py audit")
+    if au.get("declaration_error"):
+        raise SettingsRefused(503, clean(str(au["declaration_error"]))[:300])
+    ms = off.get("measure") if isinstance(off.get("measure"), dict) else {}
+    if not ms.get("measured"):
+        raise SettingsRefused(503, "the listing could not be measured: " + clean(str(ms.get("reason", "no reason given")))[:200])
+    rm = au.get("removal") if isinstance(au.get("removal"), dict) else {}
+    cands = []
+    for c in rm.get("candidates") or []:
+        n = c.get("name")
+        if not isinstance(n, str) or not CLEANUP_NAME_RE.fullmatch(n) or n.split("@")[0].split(":")[-1].lower() == "gitos":
+            continue
+        cands.append({"name": n, "kind": "plugin" if c.get("mechanism") == "enabledPlugins" else "skill", "chars": int(c.get("desc_chars") or 0),
+                      "skills": c.get("skill_count"), "synced": n.endswith("@synced")})
+    cands.sort(key=lambda c: (-c["chars"], c["name"]))
+    sync = {}
+    for k, (flag, _a, _r) in CLEANUP_SYNC.items():
+        s = (au.get("claude_ai_sync") or {}).get(flag) or {}
+        sync[k] = {"on": bool(s.get("on")), "local_false": bool(s.get("local_false")), "state": clean(str(s.get("state", "")))[:120]}
+    td = au.get("tool_definitions") or {}
+    servers = [{"name": clean(str(s.get("name")))[:80], "tools": int(s.get("tools") or 0), "calls": int(s.get("calls") or 0)}
+               for s in td.get("servers") or [] if isinstance(s, dict)][:40]
+    ctx = ms.get("context") if isinstance(ms.get("context"), dict) else None
+    if ctx:                                       # the client's own token count: a candidate's saving is the tokens /context reports for it
+        per = ctx.get("skills") or {}
+        for c in cands:
+            toks = [v for k, v in per.items() if (k == c["name"] if c["kind"] == "skill" else k.startswith(c["name"].split("@")[0] + ":"))]
+            c["tokens"] = sum(toks) if toks else None
+        ctx = {k: ctx.get(k) for k in ("at", "model", "window", "used_tokens", "skills_tokens")}
+    span = clean(str(rm.get("span", "")))[:400]
+    data = {"measure": {k: ms.get(k) for k in ("used_chars", "used_source", "budget_chars", "headroom", "over_budget", "listed")},
+            "context": ctx, "window": {"tokens": ms.get("context_window"), "source": clean(str(ms.get("window_source", "")))[:80]},
+            "candidates": cands, "protected": ["gitos"], "span": span, "span_short": span.split(";")[0],
+            "vouched": bool(rm.get("vouched")),
+            "why_not": [clean(str(x))[:200] for x in rm.get("why_not") or []][:5], "sync": sync,
+            "mcp": {"servers": servers, "lower_bound": int(td.get("lower_bound") or 0), "deferred": (au.get("tool_search") or {}).get("mode") in ("deferring", "auto")},
+            "declaration": au.get("declaration")}
+    return data, _digest({"c": [(c["name"], c["chars"]) for c in cands], "s": {k: (v["on"], v["local_false"]) for k, v in sync.items()},
+                          "u": data["measure"]["used_chars"], "d": data["declaration"], "m": [(s["name"], s["calls"]) for s in servers],
+                          "x": (ctx or {}).get("at")})
+
+
+def settings_raw_sessions(root: str) -> tuple:
+    """Managed sessions from `gitos_supervisor.py defaults status --json`: the saved rows, the built-ins, and per role the driver's
+    own preflight dry run on the effective values (the Check column). The version hashes the saved rows only, so a mapping change
+    between open and save shows as a flag, not as a stale page."""
+    st = _json_of(owner_run("gitos_supervisor.py", ["defaults", "status", "--home", str(home_dir()), "--json"], allow=(0, 2)), "gitos_supervisor.py defaults status")
+    if st.get("error"):
+        raise SettingsRefused(503, clean(str(st["error"]))[:300])
+    return st, _digest(st.get("rows") or {})
+
+
+def settings_raw_windows(root: str) -> tuple:
+    """The managed orchestrator and assessor windows from `compact_restore.py windows` (read from the drivers' lock, quiet and rotation
+    files). The version hashes what a button acts on (running, quiet, a rotation pending or under way), so a click on a page that is out
+    of date is refused and shows the window as it is now."""
+    st = _json_of(owner_run("compact_restore.py", ["windows", "--home", str(home_dir())]), "compact_restore.py windows")
+    wins = st.get("windows")
+    if not isinstance(wins, dict) or sorted(wins) != sorted(WINDOW_ROLES):
+        raise SettingsRefused(503, "compact_restore.py windows did not name both managed windows")
+    return st, _digest({r: [bool(w.get(k)) for k in ("running", "quiet", "pending", "rotating")] for r, w in sorted(wins.items())})
+
+
+def settings_sessions_flags() -> tuple:
+    """(the saved managed-session rows that no longer pass the driver's preflight, why they could not be checked): what a change to the
+    model-optimization mapping did to them. A failed read is reported, never a pass."""
+    try:
+        data, _version = settings_raw("sessions")
+    except SettingsRefused as e:
+        return [], clean(e.msg)[:200]
+    return [{"role": r, "problems": [clean(x)[:300] for x in data["checks"][r]["problems"]]} for r in SESSION_ROLES
+            if r in (data.get("rows") or {}) and not data["checks"][r]["ok"]], ""
+
+
+def settings_read(section: str) -> dict:
+    """{section, data, version} for the page. The model catalog's evidence text is large and read-only, so it is not sent. The
+    model-optimization section also carries `defaults_flags`: the saved managed-session defaults the mapping now refuses."""
+    data, version = settings_raw(section)
+    out = {"section": section, "data": data, "version": version}
+    if section == "models":
+        for m in (data.get("harnesses") or {}).values():
+            if isinstance(m, dict) and isinstance(m.get("catalog"), dict):
+                m["catalog"] = {k: v for k, v in m["catalog"].items() if k != "source"}
+        out["defaults_flags"], out["defaults_flags_error"] = settings_sessions_flags()
+    return out
+
+
+def settings_audit(setting: str, old, new, client: dict) -> None:
+    append_jsonl("settings-audit.jsonl", dict({"setting": setting, "old": old, "new": new, "at": iso(now_dt()), "source": "board"},
+                                              **client))
+
+
+def settings_save_lenses(body: dict, client: dict) -> dict:
+    root = str(home_dir().parent)
+    cur, version = settings_raw("lenses")
+    if body.get("expect") != version:
+        raise SettingsRefused(409, "lenses changed since you opened them; nothing was saved", current=settings_read("lenses"))
+    enabled, lenses, imports = body.get("enabled"), body.get("lenses", {}), body.get("import", [])
+    if (enabled is not None and not isinstance(enabled, bool)) or not isinstance(lenses, dict):
+        raise SettingsRefused(400, "enabled must be true or false and lenses an object of lens: on/off")
+    if not isinstance(imports, list) or len(imports) > 40 or not all(isinstance(n, str) and SKILL_NAME_RE.fullmatch(n) for n in imports):
+        raise SettingsRefused(400, "import is a list of global lens names")
+    # a lens is on by its setting, not by whether lenses are enabled at all: a global lens is on when selected, a repo lens unless in repo_off
+    rows = {f"{r['layer']}:{r['name']}": (r["name"] in cur.get("global", []) if r["layer"] == "global" else r["name"] not in cur.get("repo_off", []))
+            for r in cur.get("active", []) + cur.get("inactive", [])}
+    steps, audit = [], []
+    here = {r["name"] for r in cur.get("active", []) + cur.get("inactive", []) if r["layer"] == "repo"}
+    library = {r["name"] for r in cur.get("active", []) + cur.get("inactive", []) if r["layer"] == "global"}
+    for n in dict.fromkeys(imports):                  # "Use in this repo": the script copies the global lens into this repo's agents/
+        if n not in library:
+            raise SettingsRefused(404, f"not in the global library: {clean(n)[:60]}")
+        if n in here:
+            raise SettingsRefused(409, f"{clean(n)[:60]} is already a lens of this repo")
+        steps.append(["import", "--root", root, n])
+        audit.append((f"lenses.import.{n}", "global library only", "copied into this repo"))
+    for key, want in lenses.items():
+        if not isinstance(key, str) or not LENS_KEY_RE.fullmatch(key) or not isinstance(want, bool):
+            raise SettingsRefused(400, "a lens is named layer:name and set to true or false")
+        if key not in rows:
+            raise SettingsRefused(404, f"no such lens: {key}")
+        if rows[key] != want:
+            layer, name = key.split(":", 1)
+            # a global lens is selected by name; a repo lens is switched off by name (repo_off)
+            cmd = ("select" if want else "deselect") if layer == "global" else ("repo-on" if want else "repo-off")
+            steps.append([cmd, "--root", root, name])
+            audit.append((f"lenses.{key}", rows[key], want))
+    if enabled is not None and enabled != cur.get("enabled"):
+        steps.insert(0, ["enable" if enabled else "disable", "--root", root])
+        audit.insert(0, ("lenses.enabled", cur.get("enabled"), enabled))
+    for st in steps:
+        owner_run("lenses.py", st)
+    new = settings_read("lenses")                     # after: what the script reports, not what was typed
+    for a in audit:
+        settings_audit(*a, client)
+    return new
+
+
+def settings_save_models(body: dict, client: dict) -> dict:
+    root = str(home_dir().parent)
+    cur, version = settings_raw("models")
+    if body.get("expect") != version:
+        raise SettingsRefused(409, "model optimization changed since you opened it; nothing was saved", current=settings_read("models"))
+    enabled, harness, choices = body.get("enabled"), body.get("harness"), body.get("choices", {})
+    if enabled is not None and not isinstance(enabled, bool):
+        raise SettingsRefused(400, "enabled must be true or false")
+    if not isinstance(choices, dict):
+        raise SettingsRefused(400, "choices must be an object")
+    audit, mapping = [], None
+    if choices:
+        if harness not in HARNESS_NAMES or not isinstance((cur.get("harnesses") or {}).get(harness), dict):
+            raise SettingsRefused(400, "name a harness that is configured")
+        mapping = json.loads(json.dumps(cur["harnesses"][harness]))
+        for name, want in choices.items():
+            if not isinstance(name, str) or not CHOICE_RE.fullmatch(name) or name not in mapping.get("choices", {}) \
+                    or not isinstance(want, dict) or set(want) - {"model", "effort"} \
+                    or not all(isinstance(v, str) and v for v in want.values()):
+                raise SettingsRefused(400, f"not a choice of the {harness} mapping, or not a model and effort: {clean(name)[:40]}")
+            for k, v in want.items():
+                if mapping["choices"][name].get(k) != v:
+                    audit.append((f"models.{harness}.choices.{name}.{k}", mapping["choices"][name].get(k), v))
+                    mapping["choices"][name][k] = v
+    if enabled is not None and enabled != cur.get("enabled"):
+        audit.insert(0, ("models.enabled", cur.get("enabled"), enabled))
+    if mapping is not None and any(a[0].startswith("models." + str(harness)) for a in audit):
+        with tempfile.TemporaryDirectory(prefix="gitos_board_models_") as tmp:
+            f = Path(tmp) / "mapping.json"
+            f.write_text(json.dumps(mapping), encoding="utf-8")
+            owner_run("model_optimization.py", ["configure", root, "--harness", harness, "--file", str(f)])
+    if enabled is not None and enabled != cur.get("enabled"):
+        owner_run("model_optimization.py", ["enable" if enabled else "disable", root])
+    new = settings_read("models")
+    for a in audit:
+        settings_audit(*a, client)
+    return new
+
+
+def settings_save_sessions(body: dict, client: dict) -> dict:
+    """Managed-session defaults save directly (no card). The change goes to `gitos_supervisor.py defaults set`, which runs the driver's
+    own preflight on every row and writes only when nothing is refused; a refusal comes back with the driver's sentences."""
+    cur, version = settings_raw("sessions")
+    if body.get("expect") != version:
+        raise SettingsRefused(409, "the managed-session defaults changed since you opened them; nothing was saved", current=settings_read("sessions"))
+    rows = body.get("rows")
+    if not isinstance(rows, dict) or not rows:
+        raise SettingsRefused(400, "rows must name the roles that changed")
+    change, audit = {}, []
+    for role, edit in rows.items():
+        if role not in SESSION_ROLES or not isinstance(edit, dict) or not edit:
+            raise SettingsRefused(400, "a row is one of sprint, orchestrator, assessor, with the settings that changed")
+        for key, value in edit.items():
+            if key not in SESSION_KEYS or not (value is None or (isinstance(value, str) and SESSION_VALUE_RE.fullmatch(value.strip()))):
+                raise SettingsRefused(400, f"{clean(str(key))[:30]} must be autocompact, effort or model, set to text or null (built-in)")
+            old = ((cur.get("rows") or {}).get(role) or {}).get(key)
+            change.setdefault(role, {})[key] = value.strip() if isinstance(value, str) else None
+            audit.append((f"sessions.{role}.{key}", old if old is not None else "built-in", value.strip() if isinstance(value, str) else "built-in"))
+    with tempfile.TemporaryDirectory(prefix="gitos_board_sessions_") as tmp:
+        f = Path(tmp) / "change.json"
+        f.write_text(json.dumps(change), encoding="utf-8")
+        res = _json_of(owner_run("gitos_supervisor.py", ["defaults", "set", "--home", str(home_dir()), "--file", str(f), "--json"], allow=(0, 2)),
+                       "gitos_supervisor.py defaults set")
+    if res.get("error") or not res.get("ok"):
+        probs = res.get("problems") or {}
+        text = " ".join(f"{r}: {clean(str(x))[:300]}" for r, xs in probs.items() for x in xs) or clean(str(res.get("error", "")))[:300]
+        raise SettingsRefused(422, "Not saved. " + text, problems=probs)
+    new = settings_read("sessions")                    # after: what the script reports, not what was typed
+    shown = (new["data"].get("rows") or {})
+    for name, old, want in audit:
+        _s, role, key = name.split(".")
+        got = (shown.get(role) or {}).get(key, "built-in")
+        if got != old:
+            settings_audit(name, old, got, client)
+    return new
+
+
+def settings_save_windows(body: dict, client: dict) -> dict:
+    """One button on a managed window: `rotate` (Rotate now: the window rotates at its next turn end), `quiet` or `wake`. Each is the owning
+    script's own command (`compact_restore.py rotate|quiet ROLE ...`), run as a subprocess: the board never writes a marker file itself. The
+    script refuses a window that is not running and the refusal is shown; a done action leaves one audit line."""
+    cur, version = settings_raw("windows")
+    if body.get("expect") != version:
+        raise SettingsRefused(409, "the managed windows changed since you opened them; nothing was done", current=settings_read("windows"))
+    role, action = body.get("role"), body.get("action")
+    if role not in WINDOW_ROLES or action not in WINDOW_ACTIONS:
+        raise SettingsRefused(400, "role is orchestrator or assessor, action is rotate, quiet or wake")
+    was = cur["windows"][role]
+    home = str(home_dir())
+    if action == "rotate":
+        owner_run("compact_restore.py", ["rotate", role, "--home", home])
+        audit = (f"windows.{role}.rotate", "running", "rotate requested for the next turn end")
+    else:
+        owner_run("compact_restore.py", ["quiet", role, "on" if action == "quiet" else "off", "--home", home])
+        audit = (f"windows.{role}.quiet", "quiet" if was.get("quiet") else "awake", "quiet" if action == "quiet" else "awake")
+    new = settings_read("windows")                     # after: what the script reports, not what was asked
+    if action == "rotate" and not (new["data"]["windows"][role].get("pending") or new["data"]["windows"][role].get("rotating")):
+        raise SettingsRefused(503, "the rotation was not marked pending: the window's files do not show it", current=new)
+    if audit[1] != audit[2]:
+        settings_audit(*audit, client)
+    return new
+
+
+# ------------------------------------------------------------------ managed windows (WO-180 S6)
+# The Managed windows page: the family line, a card per window (side assessor, orchestrator, sprint), what the side assessor works from and
+# has done, the ask timings, Start/Stop into a new console or a terminal PID, and Run assessment. Every read and every change goes through
+# the owning script (gitos_supervisor.py start|stop|ping|targets, side_ask.py, side_assessor.py, compact_restore.py); the board writes no
+# managed file. The one thing the board starts itself is the assessment console, on the owner's click.
+MANAGED_ROLES = ("side-assessor", "orchestrator", "sprint")     # Start: the windows with a card
+MANAGED_STOP_ROLES = ("side-assessor", "assessor", "orchestrator")   # Stop names the running mode: `assessor` is the assessment-mode window
+MANAGED_TARGETS = ("console", "pid")
+MANAGED_ACTIONS = ("start", "stop", "ping", "reframe", "assess", "settings")
+MANAGED_PING_ROLES = ("side-assessor", "orchestrator")
+SIDE_KEYS = ("resend_min", "card_min", "idle_min", "auto_start", "model")
+SIDE_MODEL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:\[\]/-]{0,79}")
+PID_MIN, PID_MAX = 5, 4194304
+SUPERVISOR_WAIT = "15"            # s the supervisor may wait to see the window (the owning script's own bound; SETTINGS_LIMIT is 30)
+LAUNCH_CONSOLE = None             # a selftest sets a fake callable(argv, cwd); None opens a visible console on Windows
+ASSESS_PROMPT = ("Assess this project: follow the gitos assessor brief in assessment mode, write the whole-direction report under "
+                 "assessments/ and put one card on Decisions. Do not start unless no sprint is running.")
+
+
+def _read_json_file(path: Path) -> dict:
+    try:
+        d = json.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return {}
+    return d if isinstance(d, dict) else {}
+
+
+def managed_family(home: Path) -> dict:
+    """{id, source}: the first 6 characters of the family id, read as the canary names it (federation.json, else family.json); read only."""
+    for name in ("federation.json", "family.json"):
+        v = _read_json_file(home / name).get("id")
+        if isinstance(v, str) and len(v) >= 6:
+            return {"id": v[:6], "source": name}
+    return {"id": "", "source": ""}
+
+
+def managed_targets(home: Path) -> dict:
+    """{role: {target, pid}}: where each window last ran, from `gitos_supervisor.py targets --home H --json` (the record is
+    managed/start-targets.json). A read that fails is an empty answer: the page then pre-fills nothing."""
+    try:
+        res = _json_of(owner_run("gitos_supervisor.py", ["targets", "--home", str(home), "--json"], allow=(0, 1, 2)), "gitos_supervisor.py targets")
+    except SettingsRefused:
+        return {}
+    rows = res.get("targets") if isinstance(res.get("targets"), dict) else res
+    out = {}
+    for role, v in rows.items():
+        pid = v.get("pid") if isinstance(v, dict) else v
+        if isinstance(pid, int) and not isinstance(pid, bool):
+            out[str(role)] = {"target": v.get("target") if isinstance(v, dict) else "pid", "pid": pid}
+    return out
+
+
+def managed_activity(home: Path) -> dict:
+    rows = json.loads(owner_run("side_ask.py", ["list", str(home), "--json"]) or "[]")
+    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    ruled = sorted((r for r in rows if r.get("ruling")), key=lambda r: str(r["ruling"]))
+    last = ruled[-1] if ruled else None
+    keep = lambda r: {k: clean(str(r.get(k, "")))[:120] for k in ("id", "kind", "ref", "state", "from", "sent_at", "at", "resends")}
+    return {"open": [keep(r) for r in rows if r.get("state") in ("sent", "pushback", "need")],
+            "rulings_today": sum(1 for r in ruled if str(r["ruling"]).startswith("RL-" + today)),
+            "carded_today": sum(1 for r in rows if r.get("state") == "carded" and str(r.get("at", "")).startswith(today)),
+            "last": {k: clean(str(last.get(k, "")))[:120] for k in ("ruling", "word", "ref", "from", "at")} if last else None,
+            "record": f"assessments/rulings/{today[:7]}.md"}
+
+
+def settings_raw_managed(root: str) -> tuple:
+    """Everything the Managed windows page shows. The version hashes what a button acts on (which windows run, the sprints, the open asks,
+    the saved settings, a waiting re-frame), so a click on a page that is out of date is refused and shows the page as it is now."""
+    home = home_dir()
+    wins, wversion = settings_raw_windows(root)
+    assessor = wins["windows"]["assessor"]
+    mode = _read_json_file(home / "managed" / "LOCK-assessor").get("mode") if assessor.get("running") else ""
+    try:
+        live = sorted(live_sprints(home))
+    except Exception:                                    # a sprint read that fails must not hide the windows
+        live = []
+    try:
+        cfg = _json_of(owner_run("side_ask.py", ["settings-full", str(home)]), "side_ask.py settings-full")
+        fr = _json_of(owner_run("side_assessor.py", ["framing", str(home)]), "side_assessor.py framing")
+        activity = managed_activity(home)
+    except (ValueError, KeyError) as e:
+        raise SettingsRefused(503, clean(f"the side assessor's scripts printed something unreadable ({type(e).__name__})")[:200])
+    data = {"family": managed_family(home), "windows": wins["windows"], "windows_version": wversion,
+            "side": dict(assessor, mode=mode if mode in ("side", "assessment") else "side", running=bool(assessor.get("running") and mode == "side")),
+            "assessment_running": bool(assessor.get("running") and mode != "side"),
+            "sprints_live": live, "targets": managed_targets(home), "framing": fr, "activity": activity, "settings": cfg}
+    return data, _digest({"w": wversion, "m": mode, "l": live, "o": [a["id"] + a["state"] for a in activity["open"]], "s": cfg, "r": fr.get("reframe")})
+
+
+def _supervisor(args: list) -> dict:
+    """One `gitos_supervisor.py` call that answers JSON `{ok, problems[], note|how}`. A refusal comes back as the script's own sentences."""
+    res = _json_of(owner_run("gitos_supervisor.py", args + ["--home", str(home_dir()), "--json"], allow=(0, 1, 2)), "gitos_supervisor.py " + args[0])
+    if res.get("ok") is not True:
+        probs = [clean(str(x))[:300] for x in res.get("problems") or []] or [clean(str(res.get("error") or res.get("note") or "refused"))[:300]]
+        raise SettingsRefused(422, "Not done. " + " ".join(probs))
+    return res
+
+
+def launch_console(argv: list, cwd: str) -> None:
+    """Open a visible console running argv (the one deliberate window the board opens)."""
+    if LAUNCH_CONSOLE is not None:
+        return LAUNCH_CONSOLE(argv, cwd)
+    if sys.platform != "win32":
+        raise SettingsRefused(503, "a visible console can be opened only on Windows; start the assessment in a terminal instead")
+    subprocess.Popen(argv, **no_window({"cwd": cwd, "creationflags": subprocess.CREATE_NEW_CONSOLE, "close_fds": True}))   # NO_WINDOW is ignored beside NEW_CONSOLE
+
+
+def settings_save_managed(body: dict, client: dict) -> dict:
+    """One owner click on the Managed windows page: start, stop, ping (Check), reframe, assess or settings. Checked against the page's
+    version first; the work is the owning script's. A done click leaves one audit line."""
+    cur, version = settings_raw("managed")
+    if body.get("expect") != version:
+        raise SettingsRefused(409, "the managed page changed since you opened it; nothing was done", current=settings_read("managed"))
+    action, role = body.get("action"), body.get("role")
+    if action not in MANAGED_ACTIONS:
+        raise SettingsRefused(400, "action is start, stop, ping, reframe, assess or settings")
+    home = str(home_dir())
+    running = {"side-assessor": cur["side"]["running"], "assessor": cur["assessment_running"], "orchestrator": cur["windows"]["orchestrator"]["running"],
+               "sprint": bool(cur["sprints_live"])}
+    note = ""
+    if action == "start":
+        target, pid = body.get("target", "console"), body.get("pid")
+        if role not in MANAGED_ROLES or target not in MANAGED_TARGETS:
+            raise SettingsRefused(400, "role is side-assessor, orchestrator or sprint; target is console or pid")
+        if running[role] and role != "sprint":
+            raise SettingsRefused(409, "that window is running; stop it on its card first")
+        args = ["start", role, "--target", target, "--wait", "0" if role == "sprint" else SUPERVISOR_WAIT]   # a sprint writes no lock to wait for
+        if target == "pid":
+            if not isinstance(pid, int) or isinstance(pid, bool) or not PID_MIN <= pid <= PID_MAX:
+                raise SettingsRefused(400, "enter the terminal's PID (a whole number)")
+            args += ["--pid", str(pid)]
+        res = _supervisor(args)
+        note = clean(str(res.get("note") or res.get("how") or "started"))[:200]
+        audit = (f"managed.{role}.start", "stopped", f"{target}" + (f" {pid}" if target == "pid" else ""))
+    elif action == "stop":
+        if role not in MANAGED_STOP_ROLES:
+            raise SettingsRefused(400, "role is side-assessor, assessor or orchestrator")
+        if not running[role]:
+            raise SettingsRefused(409, "that window is not running (a side assessor and an assessment window are different: stop the one that runs)")
+        res = _supervisor(["stop", role, "--wait", SUPERVISOR_WAIT])
+        note = clean(str(res.get("note") or res.get("how") or "stopped"))[:200]
+        audit = (f"managed.{role}.stop", "running", "stopped")
+    elif action == "ping":
+        if role not in MANAGED_PING_ROLES or not running[role]:
+            raise SettingsRefused(409, "a test message goes to a running side assessor or orchestrator")
+        res = _supervisor(["ping", role, "--wait", SUPERVISOR_WAIT])        # a liveness check
+        note = clean(str(res.get("note") or res.get("how") or "sent"))[:200]
+        audit = None
+    elif action == "reframe":
+        note = clean(owner_run("side_assessor.py", ["reframe", home]).strip())[:200]
+        audit = ("managed.side-assessor.reframe", "-", "requested")
+    elif action == "assess":
+        if cur["sprints_live"]:
+            raise SettingsRefused(409, "a sprint is running: an assessment reads a moving repo, so run it after the sprint stops")
+        if cur["assessment_running"] or cur["side"]["running"]:
+            raise SettingsRefused(409, "an assessor window is already running; stop it first")
+        claude = CLAUDE_CMD or ([shutil.which("claude")] if shutil.which("claude") else None)
+        if not claude:
+            raise SettingsRefused(503, "the claude client was not found on PATH")
+        launch_console(list(claude) + [ASSESS_PROMPT], str(home_dir().parent))
+        note, audit = "a console is open at the repo root", ("managed.assessment", "-", "console opened")
+    else:
+        values = body.get("values")
+        if not isinstance(values, dict) or not values or any(k not in SIDE_KEYS for k in values):
+            raise SettingsRefused(400, "values names the settings that changed: " + ", ".join(SIDE_KEYS))
+        change = {}
+        for k, v in values.items():
+            if k == "auto_start":
+                ok = isinstance(v, bool)
+            elif k == "model":
+                v = v.strip() if isinstance(v, str) else v
+                ok = v == "" or (isinstance(v, str) and SIDE_MODEL_RE.fullmatch(v) is not None)
+                v = v or None
+            else:
+                ok = isinstance(v, (int, float)) and not isinstance(v, bool) and 0 < v <= 10080
+            if not ok:
+                raise SettingsRefused(400, f"{k} is not a valid value")
+            change[k] = v
+        with tempfile.TemporaryDirectory(prefix="gitos_board_side_") as tmp:
+            f = Path(tmp) / "change.json"
+            f.write_text(json.dumps(change), encoding="utf-8")
+            owner_run("side_ask.py", ["write-settings", home, "--file", str(f)])
+        new = settings_read("managed")
+        for k, v in change.items():
+            old, got = cur["settings"].get(k), new["data"]["settings"].get(k)
+            if old != got:
+                settings_audit(f"managed.side.{k}", old, got, client)
+        return new
+    new = settings_read("managed")
+    if audit:
+        settings_audit(*audit, client)
+    new["note"] = note
+    return new
+
+
+def settings_consent(section: str, version: str, change: dict, lines: list, grants: list) -> dict:
+    """The consent gate for a change to what other repos may do here or what the harness installs. The request (section, the state
+    it was made against, the change) is bound to a plan card by its hash. Returns the claimed card once the owner chose Apply it
+    on exactly that card (claim() closes it, so one approval is one change); otherwise makes or finds the card and raises
+    SettingsRefused(202) naming it. Nothing is applied until this returns a card."""
+    text = "\n".join(["Change to this repo's " + section + " settings:", *["  - " + x for x in lines], "", "What it grants or changes:",
+                      *["  - " + x for x in grants], "", "Exact request (the card binds this and nothing else):",
+                      json.dumps({"section": section, "expect": version, "change": change}, sort_keys=True, indent=2)]) + "\n"
+    with tempfile.TemporaryDirectory(prefix="gitos_board_plan_") as tmp:
+        f = Path(tmp) / "change.txt"
+        f.write_text(text, encoding="utf-8")
+        sha, stored, _ = store_bytes("plans", str(f))
+    item = f"settings:{section}:{sha[:16]}"
+    with file_lock():
+        done = claim("plan", "item", item, "apply", f"settings change applied ({section})")
+        if done is not None:
+            return done
+        card = next((c for c in reversed(state()["cards"]) if c["kind"] == "plan" and c.get("item") == item and c["status"] != "closed"
+                     and c.get("source") != "inbox"), None)
+        if card is not None and card["answer"] and card["answer"]["option"] != "apply":
+            consume(card["id"], f"owner chose {card['answer']['option']}: settings change not applied ({section})")
+            raise SettingsRefused(403, f"You answered {card['answer']['option']!r} on the card; nothing was applied. Save again to ask afresh.")
+        if card is None:
+            card = new_card(BASE_TABS[0], "plan", f"Settings: change {section}",
+                            "Nothing changes until you pick Apply it, and then only exactly this change.",
+                            [{"value": "apply", "label": "Apply it"}, {"value": "change", "label": "Change it (say how in the note)"},
+                             {"value": "skip", "label": "Skip"}],
+                            details=text, extra={"sha256": sha, "file": str(stored), "item": item, "table": [[g[:60], 1, "granted"] for g in grants[:8]]})
+            for c in state()["cards"]:                     # an older, unanswered request for this section is replaced by the new one
+                if c["id"] != card["id"] and c["kind"] == "plan" and str(c.get("item", "")).startswith(f"settings:{section}:") and c["status"] != "closed":
+                    consume(c["id"], f"replaced by {card['id']}")
+        raise SettingsRefused(202, "This change needs your approval. Answer the card on the Decisions tab, then save again.",
+                              pending=True, card=card["id"], grants=grants, lines=lines)
+
+
+def _on(b) -> str:
+    return "on" if b else "off"
+
+
+def settings_save_federation(body: dict, client: dict) -> dict:
+    root = str(home_dir().parent)
+    cur, version = settings_raw("federation")
+    if body.get("expect") != version:
+        raise SettingsRefused(409, "federation changed since you opened it; nothing was saved", current=settings_read("federation"))
+    ch = body.get("change")
+    if not isinstance(ch, dict) or not ch or set(ch) - {"federated", "groups", "consultable", "accept_proposals"}:
+        raise SettingsRefused(400, "a change names federated, groups, consultable or accept_proposals (the id is read-only)")
+    for k in ("federated", "consultable", "accept_proposals"):
+        if k in ch and not isinstance(ch[k], bool):
+            raise SettingsRefused(400, f"{k} must be true or false")
+    if "groups" in ch and (not isinstance(ch["groups"], list) or not ch["groups"] or len(ch["groups"]) > 20
+                           or not all(isinstance(g, str) and GROUP_RE.fullmatch(g) for g in ch["groups"])):
+        raise SettingsRefused(400, "groups is a list of 1-20 names (a-z 0-9 . _ -)")
+    was, want = cur["federated"], ch.get("federated", cur["federated"])
+    old = cur["config"] or {}
+    flags = {k: ch[k] for k in ("groups", "consultable", "accept_proposals") if k in ch}
+    if "groups" in flags:
+        flags["groups"] = sorted(set(flags["groups"]))
+    audit, lines, grants = [], [], []
+    if was and not want:
+        if flags:
+            raise SettingsRefused(400, "turning federation off takes no other change")
+        step = "disable"
+        audit.append(("federation.enabled", True, False))
+        lines.append("Turn federation off for this repo")
+        grants.append("Removes this repo from the machine registry; other repos can no longer see, consult or file into it. Turning it on again mints a NEW id.")
+    else:
+        if not was and not want:
+            raise SettingsRefused(400, "this repo is not federated; turn federation on first")
+        step = "set" if was else "enable"
+        if not was:
+            audit.append(("federation.enabled", False, True))
+            lines.append("Turn federation on for this repo")
+            grants.append("Opts this repo in: a new id is minted and the repo becomes visible to other repos in its groups once its next heartbeat registers it.")
+        for k, v in flags.items():
+            o = old.get(k)
+            if was and o == v:
+                continue
+            audit.append((f"federation.{k}", o, v))
+            lines.append(f"{k}: {o if o is not None else 'unset'} -> {v}")
+            if k == "groups":
+                grants.append("Repos that share one of these groups can see this repo in the registry: " + ", ".join(v) + ".")
+            elif k == "consultable":
+                grants.append("Other repos in a shared group MAY consult this repo (ask it questions and read its answers)." if v else "Other repos can no longer consult this repo.")
+            else:
+                grants.append("Other repos in a shared group MAY file proposals into this repo's intake (you still accept or decline each one)." if v else "Other repos can no longer file proposals into this repo.")
+        if was and not audit:
+            raise SettingsRefused(400, "nothing changed")
+    settings_consent("federation", version, {k: (flags[k] if k in flags else ch[k]) for k in sorted(ch)}, lines, grants)
+    args = [step, root, "--home", str(home_dir())]
+    if step != "disable":
+        if "groups" in flags:
+            args += ["--groups", ",".join(flags["groups"])]
+        for k, flag in (("consultable", "--consultable"), ("accept_proposals", "--accept-proposals")):
+            if k in flags:
+                args += [flag, _on(flags[k])]
+    owner_run("federation.py", args + ["--json"])
+    new = settings_read("federation")
+    for a in audit:
+        settings_audit(*a, client)
+    return new
+
+
+def settings_save_harness(body: dict, client: dict) -> dict:
+    cur, version = settings_raw("harness")
+    if body.get("expect") != version:
+        raise SettingsRefused(409, "the harness settings changed since you opened them; nothing was saved", current=settings_read("harness"))
+    ch = body.get("change")
+    if not isinstance(ch, dict) or not ch or set(ch) - {"approve", "decline"}:
+        raise SettingsRefused(400, "a change names approve or decline")
+    if cur["declaration"] == "none":
+        raise SettingsRefused(409, "this repo has no harness.json; there is nothing to change")
+    pins = {p["name"] for p in cur["pins"]}
+    for k in ("approve", "decline"):
+        if k in ch and (not isinstance(ch[k], list) or not ch[k] or not all(isinstance(n, str) and n in pins for n in ch[k])):
+            raise SettingsRefused(404, f"{k} names skills whose library content is awaiting review")
+    if set(ch.get("approve", [])) & set(ch.get("decline", [])):
+        raise SettingsRefused(400, "a skill cannot be approved and declined at once")
+    audit, lines, grants = [], [], []
+    for n in ch.get("approve", []):
+        audit.append((f"harness.pin.{n}", "review", "approved"))
+        lines.append(f"approve the library content of skill {n}")
+        grants.append(f"Moves the pin of skill {n} to the library's current content: that content is what the repo's declaration then trusts.")
+    declines = ch.get("decline", [])
+    if not audit and not declines:
+        raise SettingsRefused(400, "nothing changed")
+    if audit:                                           # a decline writes nothing; anything else waits for the card
+        settings_consent("harness", version, {k: ch[k] for k in sorted(ch)}, lines, grants)
+    home = str(home_dir())
+    if ch.get("approve"):
+        owner_run("harness.py", ["update", "--home", home, *sum((["--approve", n] for n in ch["approve"]), []), "--apply", "--json"])
+    new = settings_read("harness")
+    for a in audit:
+        settings_audit(*a, client)
+    for n in declines:
+        settings_audit(f"harness.pin.{n}", "review", "declined", client)
+    return new
+
+
+def _sync_json(out: str) -> tuple:
+    """(verdict line, plan dict) from `harness.py sync --json`, which prints its verdict before the JSON object."""
+    i = 0 if out.startswith("{") else out.find("\n{") + 1
+    if i <= 0 and not out.startswith("{"):
+        raise SettingsRefused(503, "harness.py sync printed something that is not JSON")
+    obj = _json_of(out[i:], "harness.py sync")
+    return clean(out[:i]).strip(), obj
+
+
+def cleanup_sync_args(home: str, ticks: list, sync: dict, apply: bool) -> list:
+    args = ["sync", "--home", home]
+    for n in ticks:
+        args += ["--confirm", n]
+    for k, v in sorted(sync.items()):
+        if v != "keep":
+            args.append(CLEANUP_SYNC[k][1 if v == "off" else 2])
+    return args + (["--apply"] if apply else []) + ["--json"]
+
+
+def cleanup_mcp_args(home: str, mcp: list, force: list, apply: bool) -> list:
+    args = ["mcp", "--home", home]
+    for n in mcp:
+        args += ["--disable", n]
+    for n in force:
+        args += ["--force-used", n]
+    return args + (["--apply"] if apply else []) + ["--json"]
+
+
+def cleanup_mcp_run(home: str, mcp: list, force: list, apply: bool) -> dict:
+    """`harness.py mcp` as the owning path: its dry run is where a used server is refused (exit 2, its own sentence)."""
+    out = _json_of(owner_run("harness.py", cleanup_mcp_args(home, mcp, force, apply), allow=(0, 2)), "harness.py mcp")
+    plan = out.get("plan") if isinstance(out.get("plan"), dict) else {}
+    if plan.get("refused"):
+        raise SettingsRefused(422, clean(str(plan["refused"]))[:400])
+    return out
+
+
+def cleanup_mcp_lines(out: dict) -> list:
+    plan = out.get("plan") or {}
+    return [clean(f"~/.claude.json disabledMcpServers (this project): {plan.get('before')} -> {plan.get('after')}")[:300]] +            [clean(f"disable MCP server {n}" + (f" (USED {plan['used'][n]}x in this repo's logs; you ticked it)" if n in (plan.get("forced") or []) else ""))[:240] for n in plan.get("disable") or []]
+
+
+def cleanup_plan_lines(plan: dict) -> list:
+    lines = [f"settings.local.json {k}: {json.dumps(v, ensure_ascii=False)[:200]}" for k, v in (plan.get("local") or {}).items() if v]
+    lines += [f"~/.claude.json disabledMcpServers {'+=' if k == 'disable_mcp' else '-='} {plan[k]}" for k in ("disable_mcp", "enable_mcp") if plan.get(k)]
+    lines += [f"copy skill {c.get('name')}" for c in plan.get("copies") or []] + [f"pin skill {n}" for n, _ in plan.get("pins") or []]
+    return [clean(x)[:240] for x in lines]
+
+
+def claude_argv() -> list:
+    """The argv that starts the client (no shell). A missing client is a refusal that names it."""
+    if CLAUDE_CMD:
+        return list(CLAUDE_CMD)
+    exe = shutil.which("claude")
+    if not exe:
+        raise SettingsRefused(503, "the claude client was not found on PATH, so /context cannot be measured here")
+    return [exe]
+
+
+def cleanup_measure(client: dict) -> dict:
+    """"Measure now": run `claude -p "/context"` headless in the repo root (an argv list, no shell, so `/context` is not rewritten into a
+    path; no window; stdin closed; a time limit), hand its output to `harness.py context`, which parses and records it, and show what
+    the client reported. A parse failure is the refusal, with the reason; the estimate stays shown."""
+    argv = claude_argv() + ["-p", "/context"]
+    try:
+        r = subprocess.run(argv, **no_window({"capture_output": True, "timeout": MEASURE_LIMIT, "stdin": subprocess.DEVNULL, "cwd": str(home_dir().parent)}))
+    except subprocess.TimeoutExpired:
+        raise SettingsRefused(504, f"/context did not answer within {MEASURE_LIMIT} seconds; the estimate is shown")
+    except OSError as e:
+        raise SettingsRefused(503, clean(f"/context did not run: {type(e).__name__}: {e}")[:300])
+    out = r.stdout[:SETTINGS_MAX_OUT].decode("utf-8", "replace")
+    if r.returncode != 0 or not out.strip():
+        raise SettingsRefused(422, clean(r.stderr.decode("utf-8", "replace") or out)[:300] or f"/context exited with {r.returncode} and printed nothing")
+    try:
+        old = (settings_raw("cleanup")[0].get("context") or {}).get("skills_tokens")
+    except SettingsRefused:
+        old = None                                    # the estimate may be what failed: measuring is still allowed
+    with tempfile.TemporaryDirectory(prefix="gitos_board_ctx_") as tmp:
+        f = Path(tmp) / "context.txt"
+        f.write_text(out, encoding="utf-8")
+        res = _json_of(owner_run("harness.py", ["context", "--home", str(home_dir()), "--file", str(f), "--json"], allow=(0, 2)), "harness.py context")
+    if not res.get("ok"):
+        raise SettingsRefused(422, "The /context output could not be read: " + clean(str(res.get("error", "no reason given")))[:200] + ". The estimate is shown.")
+    new = settings_read("cleanup")
+    settings_audit("cleanup.context_measure", old if old is not None else "estimated", (new["data"].get("context") or {}).get("skills_tokens"), client)
+    return new
+
+
+def settings_save_cleanup(body: dict, client: dict) -> dict:
+    """Two steps, one request shape. action `preview` is the dry run (`harness.py sync --confirm ... --json`, writes nothing) and
+    answers with what would change; `apply` runs that same dry run, waits for the approval card, then `sync ... --apply`,
+    re-measures and records the saving. Unticked is kept; an empty tick set and `keep` answers change nothing (a 400)."""
+    home = str(home_dir())
+    if body.get("action") == "measure":
+        return cleanup_measure(client)
+    cur, version = settings_raw("cleanup")
+    if body.get("expect") != version:
+        raise SettingsRefused(409, "the context listing changed since you opened it; nothing was applied", current=settings_read("cleanup"))
+    action, ticks, sync = body.get("action"), body.get("ticks", []), body.get("sync", {})
+    mcp, force = body.get("mcp", []), body.get("mcp_force", [])
+    if action not in ("preview", "apply"):
+        raise SettingsRefused(400, "action is preview or apply")
+    if not isinstance(ticks, list) or len(ticks) > 200 or not all(isinstance(n, str) for n in ticks) or len(set(ticks)) != len(ticks):
+        raise SettingsRefused(400, "ticks is a list of distinct candidate names")
+    for what, v in (("mcp", mcp), ("mcp_force", force)):
+        if not isinstance(v, list) or len(v) > 40 or not all(isinstance(n, str) for n in v) or len(set(v)) != len(v):
+            raise SettingsRefused(400, f"{what} is a list of distinct MCP server names")
+    if set(force) - set(mcp):
+        raise SettingsRefused(400, "mcp_force names a server that is not ticked")
+    live = {s["name"]: s for s in cur["mcp"]["servers"]}
+    for n in mcp:
+        if n not in live:
+            raise SettingsRefused(404, f"not a live MCP server in the current audit: {clean(n)[:60]}")
+    if not isinstance(sync, dict) or set(sync) - set(CLEANUP_SYNC) or any(v not in ("keep", "off", "on") for v in sync.values()):
+        raise SettingsRefused(400, "sync answers name skills and plugins, each keep, off or on")
+    sync = {k: sync.get(k, "keep") for k in CLEANUP_SYNC}
+    by = {c["name"]: c for c in cur["candidates"]}
+    for n in ticks:
+        if n.split("@")[0].split(":")[-1].lower() == "gitos":
+            raise SettingsRefused(403, "gitos is protected and is never a candidate")
+        if n not in by:
+            raise SettingsRefused(404, f"not a removal candidate in the current audit: {clean(n)[:60]}")
+    for k, v in sync.items():
+        if v == "off" and not cur["sync"][k]["on"]:
+            raise SettingsRefused(400, f"claude.ai {k} sync is already off here ({cur['sync'][k]['state']})")
+        if v == "on" and not cur["sync"][k]["local_false"]:
+            raise SettingsRefused(400, f"claude.ai {k} sync is not turned off by this repo's settings.local.json, so there is nothing to turn back on here")
+    if not ticks and not mcp and all(v == "keep" for v in sync.values()):
+        raise SettingsRefused(400, "nothing is ticked and both sync answers are Keep as is: nothing would change")
+    do_sync = bool(ticks) or any(v != "keep" for v in sync.values())     # `sync` with nothing confirmed would materialise the declaration: never run it for an MCP-only change
+    verdict, plan = _sync_json(owner_run("harness.py", cleanup_sync_args(home, sorted(ticks), sync, False))) if do_sync else ("", {})   # the dry run: also where the script's own refusals surface
+    if plan.get("refused") or plan.get("error"):
+        raise SettingsRefused(422, clean(str(plan.get("refused") or plan.get("error")))[:300])
+    mdry = cleanup_mcp_run(home, sorted(mcp), sorted(force), False) if mcp else {}
+    lines = cleanup_plan_lines(plan) + (cleanup_mcp_lines(mdry) if mcp else [])
+    if not lines:
+        raise SettingsRefused(400, "the dry run found nothing to change")
+    reclaimed = sum(by[n]["chars"] for n in ticks)
+    if action == "preview":
+        return {"preview": {"verdict": verdict, "reclaimed": reclaimed, "lines": lines, "used_chars": cur["measure"]["used_chars"],
+                            "after_chars": max(0, int(cur["measure"]["used_chars"] or 0) - reclaimed), "backup": "a timestamped backup of the touched settings is made first",
+                            "mcp": sorted(mcp), "mcp_forced": sorted(force)}}
+    grants = [f"Turns off {by[n]['kind']} {n} in THIS repo only ({by[n]['chars']} listing chars; a plugin goes whole, with its {by[n]['skills']} skills)." for n in sorted(ticks)]
+    grants += [f"Turns claude.ai {k} sync {'off' if v == 'off' else 'back on'} for this repo's settings.local.json." for k, v in sorted(sync.items()) if v != "keep"]
+    grants += [f"Disables MCP server {n} in THIS repo only (~/.claude.json, this project's disabledMcpServers; a backup is made first; a deferred server saves little)."
+               + (f" It IS USED: {live[n]['calls']} call(s) in this repo's session logs, and you ticked it anyway." if n in force else "") for n in sorted(mcp)]
+    grants.append("Takes effect in the next window: the system prompt is built when a session starts (a managed window picks it up at its next rotation).")
+    settings_consent("cleanup", version, {"ticks": sorted(ticks), "sync": {k: v for k, v in sorted(sync.items()) if v != "keep"}, "mcp": sorted(mcp), "mcp_force": sorted(force)},
+                     lines + ([verdict] if verdict else []), grants)
+    mres = cleanup_mcp_run(home, sorted(mcp), sorted(force), True) if mcp else {}
+    _v, res = _sync_json(owner_run("harness.py", cleanup_sync_args(home, sorted(ticks), sync, True))) if do_sync else ("", {})
+    new = settings_read("cleanup")
+    before, after = cur["measure"]["used_chars"], new["data"]["measure"]["used_chars"]
+    for n in sorted(ticks):
+        settings_audit(f"cleanup.{by[n]['kind']}.{n}", "on", "off", client)
+    for k, v in sorted(sync.items()):
+        if v != "keep":
+            settings_audit(f"cleanup.sync_{k}", "on" if cur["sync"][k]["on"] else "off", "off" if v == "off" else "on", client)
+    for n in sorted(mcp):
+        settings_audit(f"cleanup.mcp.{n}", "on (used, ticked anyway)" if n in force else "on", "off", client)
+    settings_audit("cleanup.listing_chars", before, after, client)
+    new["result"] = {"before": before, "after": after, "saved": (before - after) if isinstance(before, int) and isinstance(after, int) else None,
+                     "verdict": verdict, "lines": lines, "wrote": [clean(str(x))[:200] for x in (res.get("wrote") or []) + (mres.get("wrote") or [])][:20],
+                     "backup": clean("; ".join(str(b) for b in (res.get("backup"), mres.get("backup")) if b))[:300], "takes_effect": "next window"}
+    return new
+
+
 class Handler(BaseHTTPRequestHandler):
     token = ""
     host = DEFAULT_HOST
@@ -2076,6 +3037,14 @@ class Handler(BaseHTTPRequestHandler):
             if got is None:
                 return self._err(404, "not found")
             return self._send(200, got[0], got[1])
+        if path.startswith("/api/settings/"):
+            section = path[len("/api/settings/"):]
+            if section not in SETTINGS_SECTIONS:
+                return self._err(404, "no such settings section")
+            try:
+                return self._send(200, json.dumps(settings_read(section)))
+            except SettingsRefused as e:
+                return self._err(e.code, e.msg)
         if path == "/api/identity":
             return self._send(200, json.dumps({"board_id": self.board_id, "home": str(home_dir())}))
         return self._err(404, "not found")
@@ -2197,6 +3166,23 @@ class Handler(BaseHTTPRequestHandler):
             except BoardError as e:
                 return self._err(503, str(e))
             return self._send(200, '{"ok":true}')
+        if path.startswith("/api/settings/"):
+            saver = {"lenses": settings_save_lenses, "models": settings_save_models, "federation": settings_save_federation,
+                                                       "harness": settings_save_harness, "cleanup": settings_save_cleanup,
+                                                       "sessions": settings_save_sessions, "windows": settings_save_windows, "managed": settings_save_managed}.get(path[len("/api/settings/"):])
+            if saver is None:
+                return self._err(404, "no such settings section")
+            try:
+                if saver is settings_save_cleanup and body.get("action") == "measure":
+                    return self._send(200, json.dumps(saver(body, client)))     # up to 90 s in the client: never under the lock that holds the owner's answers
+                if saver is settings_save_managed and body.get("action") in ("start", "stop", "ping"):
+                    return self._send(200, json.dumps(saver(body, client)))     # waits up to 15 s for the window
+                with file_lock():                          # re-read, write through the script, re-read: one step
+                    return self._send(200, json.dumps(saver(body, client)))
+            except SettingsRefused as e:
+                return self._send(e.code, json.dumps(dict({"error": e.msg}, **e.extra)))
+            except BoardError as e:
+                return self._err(503, str(e))
         return self._err(404, "not found")
 
     def _action(self, body: dict, client: dict):
@@ -2209,17 +3195,17 @@ class Handler(BaseHTTPRequestHandler):
         tab = body.get("tab")
         if tab is not None and (not isinstance(tab, str) or tab not in routes()):
             return self._err(404, "no such repo tab")
-        o = next((x for x in json.loads(self.live.kid(tab).refresh()[1] if tab else self.live.refresh()[1]).get("orders", [])
-                  if x.get("id") == order), None)
+        st = json.loads(self.live.kid(tab).refresh()[1] if tab else self.live.refresh()[1])
+        o = next((x for x in st.get("orders", []) if x.get("id") == order), None)
         if o is None:
             return self._err(404, "no such order")
         value = body.get("value")
         if kind == "severity":
             if value not in ACTION_SEVERITY:
                 return self._err(400, "not a severity")
-        elif kind in ("park", "note"):
+        elif kind in ("park", "note", "send-back"):
             if not isinstance(value, str) or not value.strip():
-                return self._err(400, "a park or a note needs text")
+                return self._err(400, "a park, a note or a send-back needs text")
             value = value.strip()[:MAX_NOTE]
         elif value is not None:
             return self._err(400, "this action takes no value")
@@ -2227,12 +3213,19 @@ class Handler(BaseHTTPRequestHandler):
             return self._err(409, "the order is not open")
         if kind == "unpark" and o.get("status") != "parked":
             return self._err(409, "the order is not parked")
+        if kind in ("accept", "send-back") and order not in {x["id"] for x in awaiting_orders(st)}:
+            return self._err(409, "the order is not awaiting accept")
+        if kind == "accept" and o.get("pending"):
+            return self._err(409, "the order is owed something first (its pending: line); it cannot be accepted yet")
         version, seen = body.get("version"), body.get("order_hash")
         if not isinstance(version, str) or not VERSION_RE.fullmatch(version) or not isinstance(seen, str) or not HASH16_RE.fullmatch(seen):
             return self._err(400, "the action must name the state the owner saw")
         with file_lock():
             if sum(1 for a in acts_of(read_actions([]), tab) if not a["closed"]) >= MAX_OPEN_ACTIONS:
                 return self._err(429, "too many open actions; the orchestrator has to close some")
+            if kind in ("accept", "send-back") and any(a["order"] == order and not a["closed"] and a["kind"] in ("accept", "send-back")
+                                                       for a in acts_of(read_actions([]), tab)):
+                return self._err(409, "an accept or a send-back on this order is already waiting for the orchestrator")
             dt = now_dt()
             aid = dt.strftime("%Y%m%d-%H%M%S-%f") + "-" + secrets.token_hex(2)
             append_jsonl("actions.jsonl", dict({"id": aid, "order": order, "kind": kind, "value": value, "version": version,
@@ -2339,7 +3332,25 @@ def start_detached() -> None:
     else:
         kw["start_new_session"] = True
     with open(DATA / "serve.log", "ab") as log:
-        subprocess.Popen([sys.executable, str(HERE / "board.py"), "serve"], stdout=log, stderr=log, **kw)
+        subprocess.Popen([sys.executable, str(HERE / "board.py"), "serve"], stdout=log, stderr=log, **no_window(kw))
+
+
+def ensure_line(cfg: dict, tab: "str | None" = None) -> str:
+    """The one line `ensure` prints: the board's address and its counts (one tab's with --tab)."""
+    c = counts(tab)
+    line = (f"board: {url(cfg, tab)} · {c['open']} open · {c['new_answers']} new answers · {c['new_notes']} new notes")
+    if c["new_actions"]:
+        line += f" · {c['new_actions']} new action{'s' if c['new_actions'] != 1 else ''}"
+    if c["acted"]:
+        line += f" · {len(c['acted'])} waiting to be acted on"
+    w = awaiting_accept(tab)
+    if w is None:
+        line += " · awaiting-accept count unreadable"
+    elif w:
+        line += f" · {w} awaiting your accept"
+    if c["problems"]:
+        line += f" · {len(c['problems'])} problem(s) in its files"
+    return line
 
 
 def cmd_ensure(tab: "str | None" = None) -> int:
@@ -2368,15 +3379,7 @@ def cmd_ensure(tab: "str | None" = None) -> int:
         print(f"board: port {cfg['port']} answers for another board (not this home's board_id); "
               f"this board was not started")
         return 1
-    c = counts(tab)
-    line = (f"board: {url(cfg, tab)} · {c['open']} open · {c['new_answers']} new answers · {c['new_notes']} new notes")
-    if c["new_actions"]:
-        line += f" · {c['new_actions']} new action{'s' if c['new_actions'] != 1 else ''}"
-    if c["acted"]:
-        line += f" · {len(c['acted'])} waiting to be acted on"
-    if c["problems"]:
-        line += f" · {len(c['problems'])} problem(s) in its files"
-    print(line)
+    print(ensure_line(cfg, tab))
     warning = docker_warning(cfg)
     if warning:
         print(warning, file=sys.stderr)
@@ -2405,9 +3408,10 @@ TAB_COMMANDS = ("ensure", "add-decision", "add-plan", "add-send", "list", "answe
 
 
 def card_flags(rest: list) -> dict:
-    """The shared card flags: --ref, --where, --group."""
+    """The shared card flags: --ref, --where, --group, and for a decision settled with the side assessor --settled-by side-assessor,
+    --asked-by NAME and --ruling RL-ID (the card is then closed at once with `close`; the Sprint decisions view lists it as settled)."""
     out = {}
-    for flag, key in (("--ref", "ref"), ("--where", "where"), ("--group", "group")):
+    for flag, key in (("--ref", "ref"), ("--where", "where"), ("--group", "group"), ("--settled-by", "settled_by"), ("--asked-by", "asked_by"), ("--ruling", "ruling")):
         val = take(rest, flag)
         if val is not None:
             out[key] = val

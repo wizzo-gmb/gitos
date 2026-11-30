@@ -277,10 +277,11 @@ when an env var turns updates off. Never edit `known_marketplaces.json`.
 
 **4i. Post-compaction restore hook.**
 Run `python <SKILL_DIR>/scripts/compact_restore.py install <repo-root>` (scaffold lays the same
-entry). It registers a `SessionStart` hook matched on `compact|clear|resume` and a `Stop` hook in the repo's
+entry). It registers a `SessionStart` hook matched on `compact|clear|resume|startup`, a `Stop` hook and a `UserPromptSubmit` hook
+(the managed windows' "rotate now" and "quiet") in the repo's
 `.claude/settings.json`, beside whatever is already there, and is idempotent. A repo holding the older
-`compact` or `compact|clear` entry has that entry's matcher widened in place (one entry, firing once per event) and
-the `Stop` entry added. The canary's `restore` category reports it missing in a scaffolded repo; this
+`compact`, `compact|clear` or `compact|clear|resume` entry has that entry's matcher widened in place (one entry, firing once per event) and
+the `Stop` and `UserPromptSubmit` entries added. The canary's `restore` category reports it missing in a scaffolded repo; this
 step is the fix. Claude Code only, and `disableAllHooks` switches it off.
 
 **4j. Worktree leftovers.**
@@ -350,6 +351,20 @@ keeps it; scaffold names a file that differs from the engine's as a local edit a
 `agent-no-turn-cap` reports a `gitos-*` definition with no positive `maxTurns` (an older copy, or a hand edit that dropped
 it): add the key by hand.
 
+**4x. Side assessor: move a hand-run practice onto the engine's (v79).**
+The managed assessor now runs in side mode beside sprints (`gitos-assessor.py`; `--assessment` keeps the old behaviour). A repo
+that already runs the role by hand must not run both. Detect it by the canary's advisory `side-assessor-hand-run`, which scans
+`RESUME.md`, `HANDOFF.md`, the root `CLAUDE.md` and `brain/wiki/**/*.md` with the patterns in `scripts/canary.py`
+(`SIDE_HAND_RUN_RES`): the rule "assessor first", and `--name` / `/rename` / "session named|called" followed by a name containing
+`assessor`; lines naming the engine's own scripts are skipped. Read those patterns, do not copy them into this step. Post ONE
+board card listing the proposed edits (each file and line, and the replacement: point the rule at the side assessor, drop the
+hand-made session name), and apply only the edits the owner approves. Until they are gone, or a live side assessor lock exists,
+the advisory stays. Nothing here edits a repo's files without the card.
+Family prefix: sessions of one repo are named `<id6>·<role>`. The id is `federation.json`'s, else the canary mints
+`<home>/family.json` once (git-tracked, never in a linked worktree); the canary's report opens with the family line. Managed
+windows now launch with `--name <id6>·<role>` and `crossSessionInbound: accept`, so cross-session messages are delivered; a
+hand-started window should match the name, or be replaced by the managed one.
+
 **4t. Follow-ups on orders.**
 An order takes no `## Carried loose ends` boxes any more (v57). `drain accept ID --work-order NNN --slice NAME` writes
 a `proposed` slice with `origin:` set to the items (a single-file order becomes a folder); without `--slice` the
@@ -417,6 +432,11 @@ after the data migrations and the home tools, and skip it when step 3 found the 
      conventions the repo uses. The suite's wall time is not measured: ask the operator for it if it is not known.
      Each area with files over the limit is one finding (split them by area or concern); fixtures over 1 MB are
      one finding (slim them, or keep a named one that needs its size).
+   - *Test output* (`audit: test output (scripts/audit_tests.py)`, v79). The same `audit_tests.py` run reads the repo's test
+     runners (its "runners" lines). Each `RUNNER NOISY` (a pass line per test) and `RUNNER EXIT` (no non-zero exit) is one
+     finding: a proposed order to bring that runner under (p). `RUNNER NOT DECIDABLE` (a script, an npm test script) is
+     decided by running the suite once with its output saved to a file and reading the file and the exit code. `runners: none
+     found` is reported as that and asks which runner the repo uses, never as clean.
    - *Owner board route* (`audit: owner board route (references/upgrade.md step 4s)`). A repo that already has
      `<home>/board/` and no `board-route.json` is asked 4s's question now: own board (nothing changes) or a hub. A repo
      with no board gets 4s's whole step anyway.

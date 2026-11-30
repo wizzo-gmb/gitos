@@ -19,7 +19,8 @@ model-optimization mapping. Where this file and another step file differ, this f
   disjoint files, state the scope bound and match the lenses. Steps 5, 6, 7 and 8 are unchanged: every note adjudicated in
   writing, commit by explicit path, canary green before resolving, no advance on an unverified diff.
 - **A question is a card and a stop.** The operator is not in the window. Never ask in chat, with a popup, or with an
-  Artifact. When you need an answer, put the card on the board (*Ask on the board*) and stop (*Stop triggers*).
+  Artifact. When you need an answer, put the card on the board (*Ask on the board*) and stop (*Stop triggers*). The exception is a
+  sprint-tab decision while a side assessor is live: that goes to it first and is no stop (*Asking the side assessor*).
 - **Commits only.** Commit and merge a worktree branch locally. **Never push**, and never run an outward or shared-state action:
   a push or tag push, `federation file`, a deploy, a migration, a data regeneration, a release (`VERSION` bump, sync, publish),
   a send, or anything else that leaves this working tree and `.git`. An order or a note that calls for one is a stop, not a
@@ -69,6 +70,47 @@ own terminal, on disjoint orders. Differences from the above:
 - **The stuck cap is yours.** The driver ends a sprint that rotates twice with none of its own orders, branches or workers moving
   (`stuck`); another sprint's progress does not count for it.
 
+## Asking the side assessor
+
+The side assessor is a managed window that rules, inside the goal's directives, on what it is asked, so a decision does not wait for the
+operator. Your start prompt gives your session name (the reply-to of every ask) and says the ledger's home is `$GITOS_SPRINT_HOME`.
+
+**What you ask.** A sprint-tab decision that would stop you (`operator-decision`): a call you doubt, a plan that needs signing before a
+worker edits, a blocker only a ruling clears, a steer. **What you never ask:** a project-wide decision (the board's Decisions tab: goal,
+alignment, preparing sprints), an outward or irreversible action, anything about the brain, a standing rule, a role or a goal source. Those
+stay the operator's: a card and a stop, as before.
+
+**How you ask.** You do not pause: ask, then take the next eligible order.
+
+1. `python <skill>/scripts/side_assessor.py find $GITOS_SPRINT_HOME`. `none: <reason>` (no live side assessor, or two) means no ask: raise
+   the card and stop as before.
+2. Write the question into the order or slice under `## For the assessor's read (open points)` (the finding, lettered options, your
+   recommendation) and commit it there: the owner reads it in that place if the ask is carded.
+3. `python <skill>/scripts/side_ask.py add $GITOS_SPRINT_HOME --kind K --ref WO-N[/SN] --from NAME --reply-to NAME` (K is `sign-plan`,
+   `rule`, `clear-blocker`, `parked-decision` or `steer`; NAME is your session name), then SendMessage the `GITOS-ASK` message to the name
+   `find` printed (shapes: the docstring of `side_assessor.py`). A send that fails: `add ... --not-sent`, and the driver cards it at once.
+4. The order now **waits**: it is ineligible while an ask of yours on it is open (`side_ask.py list $GITOS_SPRINT_HOME --state sent`, also
+   `pushback` and `need`). Put it in STATE.md under *In flight*.
+
+**What comes back,** at every step 8 and whenever a message arrives:
+
+- `GITOS-RULING`: `side_ask.py mark ID ruled --ruling RL-.. --word WORD`, then `side_assessor.py verify-ruling $GITOS_SPRINT_HOME FILE`.
+  `OK`: write the ruling into the order or slice under `## Assessor rulings (<date>; these bind the worker)` with "Decision made: RL-..
+  closes this question", commit it there, then `mark ID recorded --recorded-in PATH`. `OWNER: <reason>`, a `REFUSED` or `OWNER` word, or a
+  second disagreement: a card and the stop `operator-decision`. You may push back once (`mark ID pushback`, then a `GITOS-PUSHBACK`).
+- `NEED <fact>`: `mark ID need --word "NEED <fact>"`, send the fact, then `mark ID answered`. The ask stays open.
+- `side_ask.py due`: a `resend` row is yours (send the same message again, then `mark ID resent`; once per ask). A `card` row is the
+  driver's: it posts the card and marks the ask. When its time ran out the ask reads `ruled` with the word `UNRULED`: go on on your own
+  judgment where nothing in the question is outward, irreversible or operator-only, write under `## Assessor rulings`: "UNRULED AK-..:
+  no ruling after N min, carded for the owner; went on with: <what>", commit, `mark ID recorded`. The owner's answer to that card
+  (`board.py answer-for $(cat <sprint dir>/ask-card-AK-...id) --tab sprint`, the id the driver wrote) wins: read it at step 8 and fix
+  forward if it differs.
+
+**Idle.** When the only orders left are waiting on an open ask, do not write `no-open-order`. Checkpoint, write `<sprint dir>/IDLE` (one
+line, the ask ids), and end your turn with the marker line. A ruling wakes you: delete `IDLE` first, then act on it. The driver ends the
+sprint with `operator-decision` when `IDLE` and your log have both been quiet for `idle_min` (10 minutes unless the board's Managed windows
+setting says otherwise). Whenever the sprint ends, the driver turns each of your asks still without a ruling into a sprint-tab card.
+
 ## Self-acceptance (step 4)
 
 Accept an order only when **all four** hold, each checked by you, not read from the worker's report: (1) the diff matches the
@@ -91,16 +133,16 @@ A sprint works only **sprint-eligible** orders. Check an order before you take i
 2. It is a candidate: your start prompt lists the candidate orders (the operator's `--orders` list, else the open orders marked
    `sprint: ready`). An order not on that list is never taken.
 3. Its Part-0 probe is done with GO recorded, or the probe is read-only and a worker can run it without the operator.
-4. No operator decision is open on it: no unanswered board card with its `--ref`, no `waiting:` question, and no "operator
-   decides" or Option left unpinned in the order.
+4. No operator decision is open on it: no unanswered board card with its `--ref`, no `waiting:` question, no open ask of yours on it
+   (*Asking the side assessor*), and no "operator decides" or Option left unpinned in the order.
 5. Its scope and acceptance need no action a sprint may not take: none of the outward or shared-state actions listed under
    *What changes*, and none of the actions this repo's own rules make operator-only (its standing rules in the brain, its
    production contract if it has one).
 6. Its front matter does not carry `sprint: no`.
 
 An ineligible order is **skipped, not a stop**: log `note` with `skipped WO-N: <the failed criterion>`
-(`sprint_log.py add note MESSAGE --ref WO-N`) and take the next order. When no eligible order remains, the sprint ends
-`no-open-order`, and its STOP reason says how many orders were skipped. A criterion that turns false *during* an order (the
+(`sprint_log.py add note MESSAGE --ref WO-N`) and take the next order. When no eligible order remains and none waits on an open ask, the sprint ends
+`no-open-order`, and its STOP reason says how many orders were skipped; with only waiting orders left you idle instead. A criterion that turns false *during* an order (the
 work reveals an action a sprint may not take, or a decision only the operator can make) is not a skip: it is the stop
 `outward-action` or `operator-decision`.
 
@@ -110,7 +152,7 @@ A trigger is one of the ids below. Each stops the sprint after the exit sequence
 
 | Id | When |
 |---|---|
-| `operator-decision` | a decision only the operator can make, or an answer you need |
+| `operator-decision` | a decision only the operator can make, or an answer you need. A sprint-tab decision goes to the side assessor first when `find` names one and is then no stop; the stop stands for an owner-class decision, no live side assessor, a `REFUSED` or `OWNER` ruling, a second disagreement, and the driver's idle stop |
 | `outward-action` | the work needs a push or any outward or irreversible action (*What changes*) |
 | `implementer-blocker` | an implementer hands back blocked, or without the order done and no revision can unblock it |
 | `part0-no-go` | an order's Part-0 probe is NO-GO |
@@ -169,6 +211,8 @@ Run first action as written (`first-action.md`), with these differences:
   System One alone (nothing foreign becomes an order here).
 - Log progress with `python <skill>/scripts/sprint_log.py add KIND MESSAGE --ref WO-N`, where KIND is `start` when you begin an order, `done` when you resolve it, or `note`, and MESSAGE is one short line. The driver sets `GITOS_SPRINT_HOME`, so the log finds the home from any directory, a worktree included.
 - No git repository: stop (`operator-decision`), do not `git init`.
+- Read your asks: `side_ask.py list $GITOS_SPRINT_HOME` (those `from` your session name). A rotation keeps the name, so the asks of the
+  session before you are yours: send nothing again that the ledger shows sent.
 - Verify the claims of STATE.md (and of RESUME, as far as they still hold) as usual; a dead worker is dispatched again from its order, notes and diff (`dispatch.md`).
 - Then take the first open order that is sprint-eligible (*Which orders a sprint takes*) and that the dispatch rules allow, in board order, honouring the order's own sequencing notes and
   folder orders' `slice.py next`.

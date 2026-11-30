@@ -466,6 +466,8 @@ unverifiable assertions spawned a read-only sweep with neither component set.
   lists no other effort (see *Mapping + ceiling*). Any other missing effort is still
   refused, and an unrouted dispatch always is.
 
+**Where the gate does not run.** Claude Code loads project hooks from the folder the session is rooted at. A session opened at a parent folder never loads this repo's `.claude/settings.json`, so the gate is silent there. Open Claude Code with the repo root as its folder; the canary's advisory `unrouted-dispatch` is the backstop that counts the dispatches that slipped through.
+
 **The mapping floor.** With optimization enabled, the guard also refuses, with no receipt and no opt-in, a pair that no choice of the repo's Claude mapping uses, and a worker that is not legitimate under the mapping's ceiling (lead) pair, by the same `worker_refusal` rule `select` applies. It judges against the recorded ceiling, not the live lead, which it cannot observe. With optimization off, or no Claude mapping, only the presence floor above applies.
 
 **Precedence is honoured, not fought.** A per-invocation `model`/`effort` argument

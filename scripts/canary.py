@@ -34,6 +34,8 @@ cover:
                              the parallel-sprint advisories under `<home>/sprint/`: `sprint-claim-stale`, `merge-lock-stale`,
                              `sprint-exclusive-stale`, `sprint-state-unfolded`, `sprint-worktree-left`, `sprint-workers-left`,
                              `sprint-file-unreadable`)
+  - unrouted dispatches    (advisory `unrouted-dispatch`: Agent dispatches of the last 7 days in this repo's session logs
+                             with no `model` or no `effort`; the backstop where the dispatch-guard hook does not run)
   - owner board (optional)  (<home>/board/ files vs the CLAUDE.md block line and the RESUME section that
                              point at them: a pointer with no board, or a board nothing points at; a repo
                              routed to a hub (<home>/board-route.json): the route, the hub's files, its tab and
@@ -1600,11 +1602,12 @@ RESUME_NOTES_HEADING_RE = re.compile(r"^#{1,6}\s+Notes\s*\(short-term\)", re.IGN
 RESUME_NOTES_CAP = 10           # the short-term notes a RESUME may carry (assets/RESUME.md.tmpl)
 
 
-def resume_note_count(text: str) -> int:
-    """Bullets under the `## Notes (short-term)` heading (to the next heading; fences and comments skipped). Shared with the selftest."""
-    n = 0
+def resume_note_lines(text: str, heading_re=RESUME_NOTES_HEADING_RE) -> list[tuple[int, str]]:
+    """The bullets under the notes heading (to the next heading; fences and comments skipped) -> [(line number, the note: its first
+    line and any indented continuation lines)]. Shared with the selftest."""
+    out: list[tuple[int, str]] = []
     in_fence = in_comment = in_notes = False
-    for raw in text.splitlines():
+    for n, raw in enumerate(text.splitlines(), 1):
         if FENCE.match(raw):
             in_fence = not in_fence
             continue
@@ -1618,11 +1621,42 @@ def resume_note_count(text: str) -> int:
             in_comment = "-->" not in line
             continue
         if line.startswith("#"):
-            in_notes = bool(RESUME_NOTES_HEADING_RE.match(line))
+            in_notes = bool(heading_re.match(line))
             continue
-        if in_notes and RESUME_BULLET_RE.match(raw):
-            n += 1
-    return n
+        if not in_notes:
+            continue
+        if RESUME_BULLET_RE.match(raw):
+            out.append((n, line))
+        elif line and out and raw[:1] in (" ", "	"):
+            out[-1] = (out[-1][0], out[-1][1] + " " + line)
+    return out
+
+
+def resume_note_count(text: str, heading_re=RESUME_NOTES_HEADING_RE) -> int:
+    """Bullets under the `## Notes (short-term)` heading. Shared with the selftest."""
+    return len(resume_note_lines(text, heading_re))
+
+
+RESUME_UNTIL_RE = re.compile(r"\buntil\b\s*:?\s*(.*)$", re.IGNORECASE)
+RESUME_UNTIL_VAGUE = {"later", "tbd", "soon", "eventually", "someday", "unknown", "?", "n/a"}
+
+
+def note_ends_in_until(note: str) -> bool:
+    """A note ends in a checkable `until`: the last `until` is followed by an event or a date (not `later` and the like)."""
+    hits = list(re.finditer(r"\buntil\b", note, re.IGNORECASE))
+    if not hits:
+        return False
+    tail = RESUME_UNTIL_RE.search(note, hits[-1].start()).group(1).strip().rstrip(".)").strip().lower()
+    return bool(tail) and tail not in RESUME_UNTIL_VAGUE
+
+
+def resume_note_until_items(text: str, label: str, heading_re=RESUME_NOTES_HEADING_RE) -> list[dict]:
+    """`resume-note-no-until`: each note of a RESUME ends in an `until` (assets/RESUME.md.tmpl: no *until*, no note). Advisory: an older RESUME must not block resolution."""
+    return [{"kind": "resume-note-no-until", "advisory": True, "line": n, "text": note[:RESUME_LINE_CAP],
+             "finding": f"{label}:{n} is a short-term note that does not end in an `until` -> write `- <note> - until: <event or date>` "
+                        f"(a checkable event: \"until: WO-155 lands\", not \"until: later\") or delete the note: at the checkpoint it is kept, "
+                        f"promoted to the brain or made work"}
+            for n, note in resume_note_lines(text, heading_re) if not note_ends_in_until(note)]
 
 
 def resume_rules_section_lines(text: str) -> list[tuple[int, str]]:
@@ -2018,20 +2052,28 @@ def check_resume(home: Path) -> tuple[list[dict], str | None]:
     if stale is not None:
         items.append(stale)
 
+    items.extend(resume_text_items(text, RESUME_FILENAME))
+    return items, None
+
+
+def resume_text_items(text: str, label: str, heading_re=RESUME_NOTES_HEADING_RE) -> list[dict]:
+    """The checks of a RESUME's TEXT (size, note cap, each note ends in an `until`, standing rules): the orchestrator's `<home>/RESUME.md`
+    and the side assessor's `<home>/assessments/RESUME.md` are judged by the same rules. `label` names the file in a finding."""
+    items: list[dict] = []
     # 1b. size — the target existed only as prose; a resume past it is no longer a pointer file
     n_lines = len(text.splitlines())
     if n_lines > RESUME_LINE_LIMIT:
         items.append({"kind": "resume-oversized", "lines": n_lines,
-                      "finding": f"{RESUME_FILENAME} is {n_lines} lines, over the "
+                      "finding": f"{label} is {n_lines} lines, over the "
                                  f"{RESUME_LINE_LIMIT}-line limit -> it is replaced wholesale at "
                                  f"every checkpoint, so keep volatile state and pointers only and "
                                  f"move anything durable to the brain or the ledger"})
 
     # 1c. the short-term notes — a cap, so the restore hook's reprint stays small
-    n_notes = resume_note_count(text)
+    n_notes = resume_note_count(text, heading_re)
     if n_notes > RESUME_NOTES_CAP:
         items.append({"kind": "resume-notes-over-cap", "notes": n_notes,
-                      "finding": f"{RESUME_FILENAME} carries {n_notes} short-term notes, over the "
+                      "finding": f"{label} carries {n_notes} short-term notes, over the "
                                  f"cap of {RESUME_NOTES_CAP} -> flush at the checkpoint: delete what "
                                  f"is met, promote what lasts, make work of what is work"})
 
@@ -2042,7 +2084,7 @@ def check_resume(home: Path) -> tuple[list[dict], str | None]:
     rule_lines = resume_rule_lines(text)
     for n, line in rule_lines:
         items.append({"kind": "resume-standing-rule", "line": n, "text": line,
-                      "finding": f"{RESUME_FILENAME}:{n} states a standing rule rather than "
+                      "finding": f"{label}:{n} states a standing rule rather than "
                                  f"pointing at one -> this file is replaced wholesale at every "
                                  f"checkpoint, so the rule would be destroyed by the next "
                                  f"rotation; move it to the brain and point at it from here"})
@@ -2053,10 +2095,293 @@ def check_resume(home: Path) -> tuple[list[dict], str | None]:
         if n in seen_lines:
             continue
         items.append({"kind": "resume-rules-section", "line": n, "text": line,
-                      "finding": f"{RESUME_FILENAME}:{n} sits in a rules section but is not a "
+                      "finding": f"{label}:{n} sits in a rules section but is not a "
                                  f"pointer -> a rules section here holds pointers only; move "
                                  f"the content to the brain and point at it from here"})
-    return items, None
+    items.extend(resume_note_until_items(text, label, heading_re))
+    return items
+
+
+# ------------------------------------------------------- the family and the side assessor (WO-180/S5)
+# The FAMILY: every session of one repo shares a prefix, so cross-session messaging can tell repos apart. Its single source is
+# here: the first 6 characters of the federation id in `<home>/federation.json`; a repo without federation gets a stable id
+# this tool mints ONCE into `<home>/family.json` (`{"schema": 1, "id": "<32 hex>"}`, git-tracked: a clone and every worktree
+# read the one id). Launchers and the briefs import `family_id` / `family_info`; nothing keeps a second copy.
+FAMILY_FILENAME = "family.json"
+FAMILY_LEN = 6
+FAMILY_SEP = "·"
+FAMILY_ID_RE = re.compile(r"[0-9a-f]{6,64}")
+SIDE_ASSESSMENTS_DIR = "assessments"
+SIDE_NOTES_HEADING_RE = re.compile(r"^#{1,6}\s+Notes\b", re.IGNORECASE)
+SIDE_FRAMING_HEADING_RE = re.compile(r"^#{1,6}\s+Framing\b", re.IGNORECASE)
+SIDE_GOAL_SOURCES = "goal-sources.json"
+SIDE_FP_RE = re.compile(r"\bfp\s*[:=]\s*`?([0-9a-f]{8,64})`?", re.IGNORECASE)
+SIDE_FP_LEN = 12
+SIDE_PATH_RE = re.compile(r"`([^`]+)`|(\S*[/\\]\S*|\S+\.(?:md|json|txt|yaml|yml|toml))")
+# What a hand-run side assessor looks like in a repo's own notes (kept small on purpose): the rule "assessor first", and a session
+# named for the assessor by hand. A line pointing at the engine's own script is the engine describing itself and is skipped.
+SIDE_HAND_RUN_RES = (
+    re.compile(r"\bassessor[ -]first\b", re.IGNORECASE),
+    re.compile(r"(?:--name|/rename|\bsessions?\s+(?:named|called))[ =]+[\"'`]?\S*assessor", re.IGNORECASE),
+)
+SIDE_ENGINE_LINE_RE = re.compile(r"side_assessor\.py|side_ask\.py|gitos-assessor\.py")
+SIDE_SCAN_FILES = 400
+SIDE_SCAN_BYTES = 200_000
+
+
+def _family_id_in(path: Path) -> "str | None":
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return None
+    v = doc.get("id") if isinstance(doc, dict) else None
+    return v.strip().lower() if isinstance(v, str) and FAMILY_ID_RE.fullmatch(v.strip().lower()) else None
+
+
+def _main_home(home: Path) -> "Path | None":
+    """The same-named home of the main checkout when `home` sits in a linked worktree, else None."""
+    root = home.parent
+    try:
+        pointer = (root / ".git").read_text(encoding="utf-8").strip() if (root / ".git").is_file() else ""
+        if not pointer.startswith("gitdir:"):
+            return None
+        gitdir = Path(pointer.split(":", 1)[1].strip())
+        gitdir = gitdir if gitdir.is_absolute() else (root / gitdir)
+        return gitdir.resolve().parents[1].parent / home.name
+    except (OSError, IndexError):
+        return None
+
+
+def family_info(home: Path, mint: bool = True) -> dict:
+    """The family of a repo: `{"id": full id | None, "id6": first 6 | None, "source": ...}`. Order: the federation id; `family.json`;
+    the same two in the main checkout (a linked worktree never mints: its copy would differ from the main one); else, when `mint`,
+    a new id written ONCE to `<home>/family.json`. Unreadable and unwritable -> id None (the report says so, nothing is invented)."""
+    home = Path(home)
+    main = _main_home(home)
+    for where, h in (("this home", home), ("the main checkout", main)):
+        if h is None:
+            continue
+        for name in ("federation.json", FAMILY_FILENAME):
+            fid = _family_id_in(h / name)
+            if fid:
+                return {"id": fid, "id6": fid[:FAMILY_LEN], "source": f"{name} in {where}"}
+    if mint and main is None:
+        import uuid
+        fid = uuid.uuid4().hex
+        try:
+            with open(home / FAMILY_FILENAME, "x", encoding="utf-8") as fh:
+                fh.write(json.dumps({"schema": 1, "id": fid}, indent=2) + "\n")
+            return {"id": fid, "id6": fid[:FAMILY_LEN], "source": f"{FAMILY_FILENAME} (minted now)"}
+        except FileExistsError:
+            fid = _family_id_in(home / FAMILY_FILENAME)
+            if fid:
+                return {"id": fid, "id6": fid[:FAMILY_LEN], "source": FAMILY_FILENAME}
+        except OSError:
+            pass
+    return {"id": None, "id6": None, "source": None}
+
+
+def family_id(home: Path, mint: bool = True) -> "str | None":
+    """The 6-character family id of a repo (the one source launchers import), or None when it can be neither read nor minted."""
+    return family_info(home, mint)["id6"]
+
+
+def family_line(info: dict) -> str:
+    i = info.get("id6")
+    if not i:
+        return "family unknown here (no federation id, no family.json, and none could be written) -> run the canary in the main checkout once"
+    return f"family {i} {FAMILY_SEP} session names {i}{FAMILY_SEP}<role> {FAMILY_SEP} message only {i}{FAMILY_SEP}*"
+
+
+def goal_fingerprint(path: "str | Path") -> "str | None":
+    """The fingerprint of a goal source as recorded in the side assessor's Framing (`fp:<hex>`): the first 12 hex characters of the
+    sha256 of the file's bytes with CRLF read as LF (a checkout's line ending is not a change). None for a file that cannot be read."""
+    import hashlib
+    try:
+        data = Path(path).read_bytes()
+    except OSError:
+        return None
+    return hashlib.sha256(data.replace(b"\r\n", b"\n")).hexdigest()[:SIDE_FP_LEN]
+
+
+def _goal_source_paths(home: Path) -> dict:
+    """`<home>/goal-sources.json` -> {id: path text}: a list of `{id, path}`, `{sources: [...]}` or `{id: path}`. Unreadable -> {}."""
+    try:
+        doc = json.loads((home / SIDE_GOAL_SOURCES).read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return {}
+    if isinstance(doc, dict) and isinstance(doc.get("sources"), list):
+        doc = doc["sources"]
+    out: dict = {}
+    if isinstance(doc, list):
+        for e in doc:
+            if isinstance(e, dict) and isinstance(e.get("id"), str) and isinstance(e.get("path"), str):
+                out[e["id"]] = e["path"]
+    elif isinstance(doc, dict):
+        out = {k: v for k, v in doc.items() if isinstance(k, str) and isinstance(v, str)}
+    return out
+
+
+def framing_sources(text: str) -> list[dict]:
+    """The Framing section of the side RESUME -> [{line, id, path text | None, fp | None}], one per bullet or table row, id first."""
+    out: list[dict] = []
+    in_fence = in_comment = in_framing = False
+    for n, raw in enumerate(text.splitlines(), 1):
+        if FENCE.match(raw):
+            in_fence = not in_fence
+            continue
+        line = raw.strip()
+        if in_fence:
+            continue
+        if in_comment:
+            in_comment = "-->" not in line
+            continue
+        if line.startswith("<!--"):
+            in_comment = "-->" not in line
+            continue
+        if line.startswith("#"):
+            in_framing = bool(SIDE_FRAMING_HEADING_RE.match(line))
+            continue
+        if not in_framing or not (RESUME_BULLET_RE.match(raw) or line.startswith("|")) or set(line) <= set("|-: "):
+            continue
+        body = re.sub(r"^(?:[-*+]|\d+[.)])\s+", "", line).strip("| ")
+        first = re.split(r"\s*\|\s*|\s+", body, maxsplit=1)[0].strip("`*_:")
+        if not first or first.lower() in ("id", "source", "framed", "stale"):
+            continue
+        fp = SIDE_FP_RE.search(body)
+        rest = SIDE_FP_RE.sub(" ", body[len(first):])
+        m = SIDE_PATH_RE.search(rest)
+        path = (m.group(1) or m.group(2)).strip("`,;()|") if m else None
+        out.append({"line": n, "id": first, "path": path, "fp": fp.group(1).lower() if fp else None})
+    return out
+
+
+def side_reframe_items(home: Path, text: str) -> list[dict]:
+    """`side-resume-reframe` (advisory): a goal source its Framing lists (or goal-sources.json lists and the Framing lacks) changed since
+    framing (the recorded `fp:` differs from the file's now), is gone, or was recorded without a fingerprint. Every one of them is a
+    reason for the assessor to frame again before it rules; a Framing line with no readable path is not judged."""
+    if not any(SIDE_FRAMING_HEADING_RE.match(ln.strip()) for ln in text.splitlines()):
+        return []
+    root = home.parent.resolve()
+    declared = _goal_source_paths(home)
+    items: list[dict] = []
+    framed = set()
+
+    def item(why: str, sid: str, line: "int | None") -> dict:
+        at = f"assessments/RESUME.md:{line}" if line else "goal-sources.json"
+        return {"kind": "side-resume-reframe", "advisory": True, "source": sid, "file": "assessments/RESUME.md",
+                "finding": f"goal source `{sid}` ({at}) {why} -> the side assessor frames again before its next ruling "
+                           f"(the board's Re-frame, or a `reframe requested` line in assessments/RESUME.md) and records `fp:<hex>` "
+                           f"from `canary.goal_fingerprint(<path>)` on each Framing line"}
+
+    for src in framing_sources(text):
+        framed.add(src["id"])
+        target = src["path"] or declared.get(src["id"])
+        if not target:
+            continue
+        rel = target.split("#", 1)[0]
+        found = next((c for c in (root / rel, home / rel) if c.is_file() and c.resolve().is_relative_to(root)), None)
+        if found is None:
+            items.append(item(f"points at `{rel}`, which is not a readable file in this repo", src["id"], src["line"]))
+        elif src["fp"] is None:
+            items.append(item("is framed with no fingerprint, so a change to it cannot be seen", src["id"], src["line"]))
+        elif goal_fingerprint(found) != src["fp"][:SIDE_FP_LEN]:
+            items.append(item(f"changed since it was framed (fp {src['fp'][:SIDE_FP_LEN]} then, {goal_fingerprint(found)} now)",
+                              src["id"], src["line"]))
+    for sid in sorted(set(declared) - framed):
+        items.append(item("is listed in goal-sources.json but not in the Framing", sid, None))
+    return items
+
+
+def check_side_resume(home: Path) -> list[dict]:
+    """`<home>/assessments/RESUME.md` (the side assessor's resume), when it exists: the orchestrator RESUME's text checks (oversized, notes
+    cap, each note ends in an `until`, standing rule stated instead of pointed at) plus `side-resume-reframe`. No file -> nothing."""
+    path = home / SIDE_ASSESSMENTS_DIR / RESUME_FILENAME
+    label = f"{SIDE_ASSESSMENTS_DIR}/{RESUME_FILENAME}"
+    if not path.is_file():
+        return []
+    text = _read(path)
+    if text is None:
+        return [{"kind": "resume-unreadable", "file": label,
+                 "finding": f"{label} exists but could not be read -> the side assessor rebuilds it from the goal sources; delete it so it frames again"}]
+    items = resume_text_items(text, label, SIDE_NOTES_HEADING_RE)
+    for it in items:
+        it["file"] = label
+    return items + side_reframe_items(home, text)
+
+
+def _managed_locks(home: Path) -> list[dict]:
+    out = []
+    folder = home / "managed"
+    for p in sorted(folder.glob("LOCK-*")) if folder.is_dir() else []:
+        if p.suffix in (".retire", ".takeover") or p.name.endswith(".gitos-lock"):
+            continue
+        try:
+            rec = json.loads(p.read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(rec, dict):
+            rec["_file"] = p.name
+            out.append(rec)
+    return out
+
+
+def _hand_run_hits(home: Path) -> list[tuple[str, int]]:
+    """(file, line) of the first hand-run pattern in each of the repo's own notes: RESUME, HANDOFF, the brain wiki and the repo-root CLAUDE.md.
+    Work-orders, the role briefs and the engine's tools are not read (they carry the engine's own words)."""
+    files = [home / "RESUME.md", home / "HANDOFF.md", home.parent / "CLAUDE.md"]
+    wiki = home / "brain" / "wiki"
+    if wiki.is_dir():
+        files.extend(sorted(wiki.rglob("*.md"))[:SIDE_SCAN_FILES])
+    hits: list[tuple[str, int]] = []
+    for f in files:
+        try:
+            if not f.is_file() or f.stat().st_size > SIDE_SCAN_BYTES:
+                continue
+            lines = f.read_text(encoding="utf-8-sig", errors="replace").splitlines()
+        except OSError:
+            continue
+        for n, ln in enumerate(lines, 1):
+            if not SIDE_ENGINE_LINE_RE.search(ln) and any(rx.search(ln) for rx in SIDE_HAND_RUN_RES):
+                try:
+                    rel = f.relative_to(home.parent).as_posix()
+                except ValueError:
+                    rel = f.name
+                hits.append((rel, n))
+                break
+    return hits
+
+
+def check_side(home: Path, skill_dir: "Path | None" = None) -> tuple[list[dict], bool]:
+    """-> (items, applicable). `session-name-family` (advisory): a live managed window whose lock `name` lacks the family prefix.
+    `side-assessor-hand-run` (advisory): the repo's own notes run the side assessor by hand (SIDE_HAND_RUN_RES) while no live engine
+    side-mode assessor lock exists. Applicable (the category shows) when the home has `managed/` or `assessments/` or a finding.
+    Liveness is compact_restore.record_alive; without that module neither finding can be judged and none is made."""
+    items: list[dict] = []
+    cm = compact_module(skill_dir)
+    live = [r for r in _managed_locks(home) if cm is not None and cm.record_alive(r)]
+    prefix = family_id(home, mint=False)
+    if prefix:
+        for r in live:
+            name = r.get("name")
+            if isinstance(name, str) and name and not name.startswith(prefix + FAMILY_SEP):
+                items.append({"kind": "session-name-family", "advisory": True, "name": name, "lock": r["_file"],
+                              "finding": f"the live window `{name}` ({r['_file']}) is not named with the family prefix -> start it as "
+                                         f"`{prefix}{FAMILY_SEP}<role>` (a managed launcher passes --name); a window outside the family "
+                                         f"cannot be told from another repo's when sessions message each other"})
+    side_live = any(str(r.get("role", "")).startswith("assessor") and r.get("mode") == "side" for r in live)
+    if cm is not None and not side_live:
+        hits = _hand_run_hits(home)
+        if hits:
+            shown = "; ".join(f"{f}:{n}" for f, n in hits[:3])
+            items.append({"kind": "side-assessor-hand-run", "advisory": True, "where": [f"{f}:{n}" for f, n in hits],
+                          "finding": f"this repo runs the side assessor by hand ({shown}) and no engine side assessor is running -> move it onto the "
+                                     f"engine's (`gitos-assessor.py`, then remove the hand-run rule or session name; `/gitos upgrade` step 4w "
+                                     f"does it as one card) so the repo never runs both"})
+    applicable = bool(items) or (home / "managed").is_dir() or (home / SIDE_ASSESSMENTS_DIR).is_dir()
+    return items, applicable
+
+
 RULES_CORE_NAME = "standing-rules.md"
 RULES_CORE_MAX = 10 * 1000        # the core page every session reads: about 10 KB
 RULES_TOPIC_MAX = 12 * 1000       # a topic page: about 12 KB
@@ -2255,6 +2580,93 @@ def check_agent_turn_cap(root: Path) -> list[dict]:
                                      f"and Claude Code ignores an unrecognised key without saying so -> add `maxTurns: <n>` "
                                      f"between the `---` lines, spelt exactly so (the engine's own definition carries the value)"})
     return items
+
+
+UNROUTED_DAYS = 7
+UNROUTED_SHOW = 3
+
+
+def _projects_dir() -> Path:
+    env = os.environ.get("CLAUDE_CONFIG_DIR")
+    return (Path(env) if env else Path.home() / ".claude") / "projects"
+
+
+def _cwd_in_root(line: str, rootn: str) -> bool:
+    m = re.search(r'"cwd"\s*:\s*("(?:[^"\\]|\\.)*")', line)
+    if not m:
+        return False
+    try:
+        c = json.loads(m.group(1)).replace("\\", "/").rstrip("/").lower()
+    except ValueError:
+        return False
+    return c == rootn or c.startswith(rootn + "/")
+
+
+def unrouted_dispatches(root: Path, projects: "Path | None" = None, now: "datetime | None" = None) -> list[dict]:
+    """The `Agent` dispatches of the last UNROUTED_DAYS days in this repo's session logs that lack `model` or `effort`
+    (a `fork` is skipped), newest first: [{session, at, description, missing}]. Reads `<projects>/<repo slug>/*.jsonl` and
+    `*/subagents/*.jsonl`; a bad line or unreadable file is skipped. Read-only."""
+    projects = projects or _projects_dir()
+    now = now or datetime.now(timezone.utc)
+    slug = re.sub(r"[^A-Za-z0-9]", "-", str(root)).lower()
+    want = {slug} | {re.sub(r"[^A-Za-z0-9]", "-", str(a)).lower() for a in root.parents if str(a) != a.anchor}
+    rootn = str(root).replace("\\", "/").rstrip("/").lower()
+    out: list[dict] = []
+    try:
+        dirs = [d for d in projects.iterdir() if d.is_dir() and (d.name.lower() in want or d.name.lower().startswith(slug + "-"))]
+    except OSError:
+        return out
+    cutoff = now.timestamp() - UNROUTED_DAYS * 86400
+    for d in dirs:
+        for f in sorted(list(d.glob("*.jsonl")) + list(d.glob("*/subagents/*.jsonl"))):
+            try:
+                if f.stat().st_mtime < cutoff:
+                    continue
+                lines = f.read_text(encoding="utf-8", errors="replace").splitlines()
+            except OSError:
+                continue
+            if d.name.lower() != slug and not any(_cwd_in_root(ln, rootn) for ln in lines if '"cwd"' in ln):
+                continue                  # a session started in a parent or child folder counts only once its cwd is in this repo
+            sess = f.parent.parent.name if f.parent.name == "subagents" else f.stem
+            for ln in lines:
+                if '"tool_use"' not in ln:
+                    continue
+                try:
+                    o = json.loads(ln)
+                except ValueError:
+                    continue
+                ts = _parse_stamp(o.get("timestamp")) if isinstance(o, dict) else None
+                if ts is None or ts.timestamp() < cutoff:
+                    continue
+                msg = o.get("message")
+                content = msg.get("content") if isinstance(msg, dict) else None
+                for blk in content if isinstance(content, list) else []:
+                    if not (isinstance(blk, dict) and blk.get("type") == "tool_use" and blk.get("name") in ("Agent", "Task")):
+                        continue
+                    inp = blk.get("input")
+                    if not isinstance(inp, dict) or inp.get("subagent_type") == "fork":
+                        continue
+                    missing = [k for k in ("model", "effort") if not inp.get(k)]
+                    if missing:
+                        out.append({"session": sess, "at": ts.strftime("%Y-%m-%d %H:%M"),
+                                    "description": str(inp.get("description") or "")[:60], "missing": missing, "_ts": ts.timestamp()})
+    out.sort(key=lambda x: x["_ts"], reverse=True)
+    for x in out:
+        del x["_ts"]
+    return out
+
+
+def check_unrouted_dispatch(root: Path, projects: "Path | None" = None, now: "datetime | None" = None) -> list[dict]:
+    """Advisory `unrouted-dispatch`: Agent dispatches in the last 7 days that set no `model` or no `effort`. The backstop for
+    a session that did not load the project's dispatch-guard hook (one rooted in a parent folder does not). One item with the
+    count and the latest few; nothing when there are none. Never gating."""
+    found = unrouted_dispatches(root, projects, now)
+    if not found:
+        return []
+    latest = "; ".join(f"{x['session'][:8]} {x['at']} {x['description'] or '(no description)'}" for x in found[:UNROUTED_SHOW])
+    return [{"kind": "unrouted-dispatch", "advisory": True, "count": len(found), "latest": found[:UNROUTED_SHOW],
+             "finding": f"{len(found)} Agent dispatch(es) in the last {UNROUTED_DAYS} days in this repo's session logs set no model or "
+                        f"no effort (latest: {latest}) -> the project dispatch-guard hook did not stop them; open Claude Code with the repo root as its folder (a session rooted elsewhere does not load the repo's hooks) and route every dispatch with both `model` and `effort` (references/model-optimization.md)"}]
 
 
 def _matcher_covers(matcher: object, source: str) -> bool:
@@ -2823,6 +3235,24 @@ def _slice_age_days(home: Path, path: Path, today: date) -> "int | None":
     return (today - datetime.fromtimestamp(int(out), timezone.utc).date()).days
 
 
+AWAITING_STALE_DAYS = 3        # an order awaiting the owner's accept longer than this is named (advisory `awaiting-stale`)
+
+
+def _commit_age_days(home: Path, rev: str, today: date) -> "int | None":
+    """Days since commit `rev` (a `landed:` stamp); None when it is no commit of this repo or git says nothing."""
+    if not re.fullmatch(r"[0-9A-Za-z]{4,64}", rev or ""):
+        return None
+    try:
+        cp = subprocess.run(["git", "-C", str(home), "show", "-s", "--format=%ct", rev + "^{commit}", "--"],
+                            capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    out = cp.stdout.strip()
+    if cp.returncode != 0 or not out.isdigit():
+        return None
+    return (today - datetime.fromtimestamp(int(out), timezone.utc).date()).days
+
+
 def _pending_text(meta: dict) -> str:
     """The order's `pending:` front-matter value as one line ("" when absent); read here so an older ledger_index copy works."""
     v = meta.get("pending")
@@ -2836,7 +3266,9 @@ def check_slices(home: Path, skill_dir: "Path | None", today: "date | None" = No
     `slice-depends-dangling` (a `depends_on` naming no slice), `slice-depends-cycle`. Advisory: `order-ready-to-close` (an
     open order whose slices are all landed or dropped and that does not wait on `pending:`), `sprint-mark-unknown` (gating: an open
     order whose `sprint:` value is neither `ready` nor `no`), `order-pending` (an open order whose front
-    matter says `pending: <what it waits on>`, listed once with the text; WO-125), `slice-stale` (in-progress, no commit touching the file for
+    matter says `pending: <what it waits on>`, listed once with the text; WO-125), `awaiting-stale` (an open order that has landed,
+    by a `landed:` stamp or every slice landed, owes nothing and has waited more than AWAITING_STALE_DAYS for the owner's accept, from the
+    `landed:` commit date, or from the newest commit on its slice files; WO-183), `slice-stale` (in-progress, no commit touching the file for
     SLICE_STALE_DAYS), `order-oversized` and `slice-oversized` (order.md or a slice over its per-file limit), `order-split-advice` (an open
     order with SPLIT_ADVICE_SLICES or more slices). Read-only; nothing to check without ledger_index.py."""
     today = today or date.today()
@@ -2914,6 +3346,23 @@ def check_slices(home: Path, skill_dir: "Path | None", today: "date | None" = No
                           "file": f.relative_to(home).as_posix(), "pending": text,
                           "finding": f"WO-{nnn} is waiting on: {text} -> remove `pending:` from its front matter when "
                                      "that lands (until then it is not advised as closable)"})
+    for nnn, f in li._orders(home / "work-orders"):          # awaiting the owner's accept: landed (a stamp, or every slice landed), owed nothing
+        meta = li.parse_front_matter(_read(f) or "")[0]
+        if li.is_parked(meta) or pending.get(nnn):
+            continue
+        mine = [v for v in slices.values() if v["nnn"] == nnn]
+        stamp = str(meta.get("landed", "") or "").strip()
+        if stamp:
+            age = _commit_age_days(home, stamp, today)
+        elif mine and all(v["status"] == "landed" for v in mine):
+            ages = [a for a in (_slice_age_days(home, v["path"], today) for v in mine) if a is not None]
+            age = min(ages) if ages else None
+        else:
+            continue
+        if age is not None and age > AWAITING_STALE_DAYS:
+            items.append({"kind": "awaiting-stale", "advisory": True, "wo": f"WO-{nnn}", "file": f.relative_to(home).as_posix(), "days": age,
+                          "finding": f"WO-{nnn} has landed and has waited {age} days for the owner's accept -> accept it or send it back "
+                                     "on the board (Work, Awaiting accept), or ask the owner; informational"})
     for nnn, folder, resolved in orders:
         if resolved:
             continue
@@ -3071,7 +3520,7 @@ def check_loose_ends(home: Path, today: "date | None" = None) -> tuple[list[dict
 # its own tab. Such a home keeps no board of its own and both pointers name the hub. `board-exposed` is advisory: a
 # board on 127.0.0.1 with Docker on the machine is the machine's fact, not a fault of the repo, and gating on it would
 # redden every board there (the descoping trap this file warns of for federation).
-OPTIONAL_CATEGORIES = OPTIONAL_CATEGORIES + ("board",)
+OPTIONAL_CATEGORIES = OPTIONAL_CATEGORIES + ("board", "side")
 BOARD_DIRNAME = "board"
 BOARD_FILES = ("board.py", "board.json")
 BOARD_CLAUDE_TOKEN = "board/board.py ensure"
@@ -3456,6 +3905,7 @@ def run(home: Path, skill_dir: Path | None, today: date, stale_days: int = 90,
     rs_items, rs_reason = check_resume(home)
     r["resume"].extend(rs_items)
     r["resume"].extend(check_rules_pages(home))
+    r["resume"].extend(check_side_resume(home))
     if rs_reason is None:
         checked.add("resume")
     else:
@@ -3497,7 +3947,7 @@ def run(home: Path, skill_dir: Path | None, today: date, stale_days: int = 90,
     # unscaffolded home never had the gate laid, so it gets no key and no line at all.
     if claude.is_file() and CLAUDE_ANCHOR_START in (_read(claude) or ""):
         d_items, d_reason = check_dispatch_gate(home.parent, skill_dir)
-        r["dispatch"] = d_items + check_agent_turn_cap(home.parent)
+        r["dispatch"] = d_items + check_agent_turn_cap(home.parent) + check_unrouted_dispatch(home.parent)
         if d_reason is None:
             checked.add("dispatch")
         else:
@@ -3508,6 +3958,13 @@ def run(home: Path, skill_dir: Path | None, today: date, stale_days: int = 90,
             checked.add("restore")
         else:
             skip("restore", c_reason)
+
+    # the family line, and the side assessor's findings (optional: only a home with managed windows or assessments)
+    r["family"] = family_info(home)
+    s_items, s_applicable = check_side(home, skill_dir)
+    if s_applicable:
+        r["side"] = s_items
+        checked.add("side")
 
     # owner board: optional, absent for a home that has neither the board nor a pointer to one.
     b_items, b_applicable = check_board(home)
@@ -3637,6 +4094,8 @@ def print_report(r: dict) -> None:
     r = _emit_federation(r, machine=False)
     v = r["installed_version"]
     suffix = f"(installed VERSION {v})" if v is not None else "(no skill install found)"
+    if "family" in r:
+        print(family_line(r["family"]))
     print(f"canary - {r['home']}  {suffix}\n")
     sections = [
         ("Ledger <-> files (INDEX vs work-orders/)", "ledger"),
@@ -3667,6 +4126,8 @@ def print_report(r: dict) -> None:
         sections.append(("Post-compaction restore hook (repo .claude/settings.json)", "restore"))
     if "board" in r:
         sections.append(("Owner board (<home>/board/ and its two pointers)", "board"))
+    if "side" in r:
+        sections.append(("Side assessor and session family (managed windows, hand-run practice)", "side"))
     skips: dict[str, list[dict]] = {}
     for s in r["skipped"]:
         skips.setdefault(s["check"].split(":")[0], []).append(s)

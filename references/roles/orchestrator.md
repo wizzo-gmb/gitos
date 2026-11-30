@@ -153,6 +153,12 @@ Open the file at the moment its situation starts; each file is one moment.
 | A first-action step needs its detail; the order and wording of the first-action report; an assessment, or an assessor's message | `orchestrator/first-action.md` |
 | A federated repo: the heartbeat, `intake/`, a consult of another repo | `orchestrator/federation.md` |
 
+## Quiet mode (managed window)
+
+`references/managed.md`. **Entry:** the operator says "quiet" or "start the work", or you launch a sprint: run
+`python <skill>/scripts/compact_restore.py quiet orchestrator on`. Replies are then the marker line only (`[gitos · orchestrator · <focus> · quiet]`); what the operator
+must see goes to a board card. **Exit:** the operator's next message clears it (the hook does, this window only).
+
 ## Role boundary
 
 | You DO | You DO NOT |

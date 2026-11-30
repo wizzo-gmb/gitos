@@ -404,6 +404,7 @@ BOARD_UI_SRC = ASSETS / "board" / "ui"
 BOARD_VERSION_RE = re.compile(rb"(?m)^BOARD_VERSION = (\d+)\s*$")
 BOARD_IGNORE_COMMENT = "# The owner board's data (answers, notes, cards) stays on this machine; board.py and board.json are tracked."
 ARCHIVE_IGNORE_COMMENT = "# A worktree's kept files (worktree-archive/) stay on this machine: copies of work that never reached the repo."
+CONTEXT_IGNORE_COMMENT = "# The /context measurement (context-measure.json) is this machine's: the client, model and window it recorded."
 
 
 def board_module():
@@ -565,7 +566,7 @@ def ensure_home_ignored(root: Path, home_label: str, subs: list[tuple[str, str]]
     for sub, comment in subs:
         line = f"{home_label}/{sub}"
         try:
-            cp = subprocess.run(["git", "-C", str(root), "check-ignore", "-q", f"{line}x"],
+            cp = subprocess.run(["git", "-C", str(root), "check-ignore", "-q", f"{line}x" if line.endswith("/") else line],
                                 capture_output=True, text=True)
             if cp.returncode == 0:
                 out.append((line, False))
@@ -722,6 +723,11 @@ def starter_gitignore(home_label: str, brain_on: bool) -> str:
         "",
         ARCHIVE_IGNORE_COMMENT,
         f"{home_label}/worktree-archive/",
+    ]
+    lines += [
+        "",
+        CONTEXT_IGNORE_COMMENT,
+        f"{home_label}/context-measure.json",
     ]
     return "\n".join(lines) + "\n"
 
@@ -1163,6 +1169,7 @@ def main() -> int:
         # The board's answers (no board in a hub) and a worktree's kept files, one helper for both.
         subs = [] if hub_mode else [("board/data/", BOARD_IGNORE_COMMENT)]
         subs.append(("worktree-archive/", ARCHIVE_IGNORE_COMMENT))
+        subs.append(("context-measure.json", CONTEXT_IGNORE_COMMENT))
         for line, appended in ensure_home_ignored(root, home_label, subs):
             print(f"OK   appended `{line}` to .gitignore" if appended else f"SKIP .gitignore already ignores {line}")
 

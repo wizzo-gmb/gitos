@@ -95,9 +95,22 @@ never edits code and never dispatches; asked for fixes, it hands its work-orders
 **Assessor**
 The read-only judge of direction: asks whether, given the goal, the project is doing the right work and what it is
 fooling itself about (the diagnostic asks what is broken). Started only by the operator in a fresh window, never
-dispatched; refuses while a sprint runs or `sprint/STATE.md` is unfolded. Reads the goal, the work and the claims, asks the
+dispatched; in this (assessment) mode it refuses while a sprint runs or `sprint/STATE.md` is unfolded. Reads the goal, the work and the claims, asks the
 live orchestrator by direct message (an answer is a claim), and writes one *assessment*. Edits nothing else, writes no
 work-order; its one allowed dispatch is a read-only helper for an earlier assessment's follow-through, only when needed.
+
+**Side assessor**
+The assessor's managed default mode: a read-only window beside the orchestrator and sprints that rules on what it is asked
+(sprint-tab decisions, plan sign-off, steering, doubtful calls) and never volunteers a direction report. Project-wide
+Decisions-tab decisions stay the owner's. It rotates through `<home>/assessments/RESUME.md`. (`references/roles/assessor.md`)
+
+**Ruling**
+A side assessor's answer to an ask: a word (`SIGNED`, `RULED x`, `REFUSED`, `OWNER`), what it serves, what it checked and its
+bounds. Recorded in `<home>/assessments/rulings/<YYYY-MM>.md` and copied by the asker into the order or slice it governs.
+
+**Family prefix**
+The first 6 characters of the repo's family id (`<id6>`); every managed window is named `<id6>·<role>` and sessions message only
+`<id6>·*`. The canary prints it in its first line.
 
 **Assessment**
 The assessor's durable report, `<home>/assessments/<YYYY-MM-DD>-<slug>/report.md`: focus, findings with evidence, numbered

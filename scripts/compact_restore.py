@@ -11,6 +11,22 @@ once `<home>/sprint/STOP` or `ROTATE` exists. A named sprint (the driver also se
 turn end, and that `hookSpecificOutput.additionalContext` from a `Stop` hook continues the conversation
 (https://code.claude.com/docs/en/hooks, Stop).
 
+A managed window (the driver sets GITOS_MANAGED_ROLE and GITOS_MANAGED_PID; `gitos-orchestrator.py`, `gitos-assessor.py`) is an interactive session the operator
+works in: its second compaction only marks a rotation pending (`<home>/managed/ROTATE-PENDING-<role>`), and at the next `Stop` (the
+turn is over, the session idle) the hook asks once for a notice line, the resume checkpoint and `<home>/managed/ROTATE-<role>`; the
+driver then closes the idle session and starts a fresh one. That check runs before the `Stop` hook's orchestrator-marker gate.
+Its restore prints the role's own resume file (`MANAGED_RESUME`), never another role's.
+The driver also sets GITOS_MANAGED_MODE (`side` or `assessment` for the assessor): in a side-assessor window every start, compaction and
+clear also prints the open asks of `managed/side-asks.jsonl` (`side_ask.py`) and points at `assessments/RESUME.md`. Every start, compaction and
+clear of every gitos window prints the canary's family line (`canary.family_line`, read only, never minted here), so each role keeps the
+session-name prefix after a compaction or a `/clear`.
+
+QUIET MODE (managed windows only). The flag file `<home>/managed/QUIET-<role>` (set and cleared with `compact_restore.py quiet ROLE on|off`)
+makes every reply of that window its role marker line and nothing else (`[gitos \u00b7 <role> \u00b7 <focus> \u00b7 quiet]`). The
+`UserPromptSubmit` entry clears the flag when the operator types to THAT window (the one whose GITOS_MANAGED_ROLE matches), sets it when
+the prompt is exactly `quiet`, and leaves it alone for the driver's own start and resume prompts; the directive is injected on every prompt
+that leaves it set and in the post-compaction restore, so the flag (a file, not the conversation) survives compaction and rotation.
+
 See references/orchestrator/checkpoint.md, *Rotation triggers*. Compaction summarizes the conversation
 and everything a hook added earlier, so the state the engine depends on (the live resume, the
 standing rules, the role marker, this repo's federation presence) is lost exactly when a long
@@ -58,10 +74,12 @@ import time
 
 EVENT = "SessionStart"
 STOP_EVENT = "Stop"
-# A matcher of plain names is a list of exact strings, so this fires on exactly these three sources.
-MATCHER = "compact|clear|resume"
+# A matcher of plain names is a list of exact strings, so this fires on exactly these four sources. `startup` prints only the quiet
+# directive of a managed window whose flag is set (`startup_output`); every other window prints nothing on it.
+MATCHER = "compact|clear|resume|startup"
 SOURCES = ("compact", "clear", "resume")
-OLD_MATCHERS = ("compact", "compact|clear")    # earlier registrations of this hook, widened in place by `_widen_matcher`
+START_SOURCE = "startup"
+OLD_MATCHERS = ("compact", "compact|clear", "compact|clear|resume")    # earlier registrations of this hook, widened in place by `_widen_matcher`
 OWNER_ACTION_CAP = 5
 HOOK_MATCHERS = {EVENT: MATCHER}
 STOP_MATCHERS = {STOP_EVENT: None}
@@ -87,6 +105,20 @@ SPRINT_ID_RE = re.compile(r"[a-z0-9-]{1,32}")
 SPRINT_RESERVED_IDS = ("claims", "archive", "stop", "rotate", "busy", "exclusive")  # names under <home>/sprint/ that are not a sprint (the signal files fold to these on a case-insensitive disk)
 SPRINT_HOME_ENV = "GITOS_SPRINT_HOME"       # a named sprint's session: the main checkout's home, where `sprint/<id>/` lives
 SPRINT_WORKTREE_ENV = "GITOS_SPRINT_WORKTREE"   # a named sprint's session: its own worktree (the one place a linked worktree speaks)
+MANAGED_ROLE_ENV = "GITOS_MANAGED_ROLE"     # set by a managed driver for the interactive session it starts: which role the window is
+MANAGED_PID_ENV = "GITOS_MANAGED_PID"       # that driver's pid: a hook whose driver is gone asks for no rotation
+MANAGED_MODE_ENV = "GITOS_MANAGED_MODE"     # the assessor driver's mode for its session: `side` (a ruling window beside sprints) or `assessment`
+SIDE_MODE = "side"
+ASK_CAP = 8                                  # open asks a side-assessor restore names
+MANAGED_DIR = "managed"                     # `<home>/managed/`: the managed drivers' lock, rotation and (later) quiet files
+MANAGED_RESUME = {"orchestrator": RESUME_FILENAME, "assessor": "assessments/RESUME.md"}     # role -> its resume file, relative to the home
+MANAGED_ASK_MAX = 3                         # times a pending rotation is asked for (one per `Stop`) before the hook stops asking
+PROMPT_EVENT = "UserPromptSubmit"
+PROMPT_MATCHERS = {PROMPT_EVENT: None}
+DRIVER_PROMPT = "/gitos resume, managed "   # how every prompt a managed driver sends begins: it is not the operator typing
+ROTATE_WORD = "rotate now"                  # the operator's prompt, exactly this (case and a final . or ! aside), marks the window's rotation pending
+ROTATE_WHY_NOW = "rotate now"               # the reason a rotation asked for by the operator (typed, or the board) carries in its pending record
+QUIET_WORD = "quiet"                        # the operator's prompt, exactly this (case and a final . or ! aside), sets the window's quiet flag
 # The engine's detection order (model_optimization.HOMES).
 HOMES = (".gitos", "outputs/debug", ".pipeline", "docs/agents")
 
@@ -369,6 +401,320 @@ def own_sprint_worktree(root):
         return False
 
 
+def managed_role():
+    """The role of the managed window this process belongs to (GITOS_MANAGED_ROLE), "" for a value that is no managed role."""
+    role = os.environ.get(MANAGED_ROLE_ENV, "")
+    return role if role in MANAGED_RESUME else ""
+
+
+def managed_mode():
+    """The mode of the managed window this process belongs to (GITOS_MANAGED_MODE), "" when none is set."""
+    return os.environ.get(MANAGED_MODE_ENV, "")
+
+
+def is_side_window():
+    """Whether this session is the managed side assessor: the assessor role in side mode, never in a sprint session."""
+    return managed_role() == "assessor" and managed_mode() == SIDE_MODE and not in_sprint()
+
+
+def _sibling(name):
+    """A sibling script loaded by path (a hook runs from the skill's scripts folder, which holds them all), or None."""
+    path = Path(__file__).resolve().parent / f"{name}.py"
+    if not path.is_file():
+        return None
+    try:
+        spec = importlib.util.spec_from_file_location(f"_gitos_restore_{name}", path)
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = module
+        spec.loader.exec_module(module)
+        return module
+    except Exception:
+        return None
+
+
+def family_text(home):
+    """The canary's family line for this home (`canary.family_line(canary.family_info(home, mint=False))`), or None when the canary cannot
+    be loaded. Never mints: a hook writes no file. A home with no id says so in the line itself."""
+    canary = _canary()
+    if canary is None or not hasattr(canary, "family_line"):
+        return None
+    try:
+        return canary.family_line(canary.family_info(Path(home), mint=False))
+    except Exception:
+        return None
+
+
+def side_lines(home):
+    """What a side-assessor window is told at every start, compaction and clear: its resume file and the asks still waiting for a ruling
+    (`sent` or `pushback` in the ask ledger, `side_ask.py`). -> a list of lines."""
+    resume = Path(home) / MANAGED_RESUME["assessor"]
+    out = [f"Side assessor: read {resume} first ({'it exists' if resume.is_file() else 'not written yet: this is a first framing'}); rule only on asks "
+           "that reach this window, never volunteer a direction report."]
+    ledger = _sibling("side_ask")
+    if ledger is None:
+        out.append("Open asks: the ask ledger (side_ask.py) could not be loaded; ask the orchestrator what is open.")
+        return out
+    try:
+        asks = [r for r in ledger.read_ledger(home).values() if r.get("state") in ledger.OPEN_STATES]
+    except Exception:
+        out.append("Open asks: the ask ledger could not be read; ask the orchestrator what is open.")
+        return out
+    if not asks:
+        out.append("Open asks: none in the ledger.")
+        return out
+    shown = "; ".join(f"{r.get('id')} {r.get('kind')} {r.get('ref')} from {r.get('from')} ({r.get('state')} since {r.get('sent_at') or r.get('at') or '?'})"
+                      for r in asks[:ASK_CAP])
+    more = len(asks) - ASK_CAP
+    out.append(f"Open asks ({len(asks)}): {shown}{f' (+{more} more)' if more > 0 else ''}.")
+    return out
+
+
+def managed_file(home, kind, role):
+    """`<home>/managed/<kind>-<role>`: LOCK, ROTATE, ROTATE-PENDING (and, later, QUIET) of one managed window."""
+    return Path(home) / MANAGED_DIR / f"{kind}-{role}"
+
+
+def managed_driver_alive():
+    """Whether the managed driver that started this session (GITOS_MANAGED_PID) still runs: with no driver nothing would act on a rotation."""
+    raw = os.environ.get(MANAGED_PID_ENV, "")
+    return raw.isdigit() and int(raw) > 0 and pid_alive(int(raw))
+
+
+def quiet_file(home, role):
+    return managed_file(home, "QUIET", role)
+
+
+def is_quiet(home, role):
+    """Whether this managed window is quiet: its flag file exists (a file, so compaction and a rotation keep it)."""
+    return bool(role) and quiet_file(home, role).is_file()
+
+
+def set_quiet(home, role, on, why="set"):
+    """Set or clear one window's quiet flag, and no other window's. -> True when the flag is now as asked."""
+    path = quiet_file(home, role)
+    try:
+        if on:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(f"{why}\n", encoding="utf-8")
+        elif path.exists():
+            path.unlink()
+        return path.is_file() == bool(on)
+    except OSError:
+        return False
+
+
+def quiet_text(role):
+    """The directive a quiet window is given on every prompt that leaves the flag set (references/managed.md, Quiet mode)."""
+    return (f"gitos quiet mode ({role}): the operator is not reading this window now, so answer with your role marker line and nothing "
+            f"else, `[gitos \u00b7 {role} \u00b7 <focus> \u00b7 quiet]` (recompute <focus>, never drop the marker), then do the work with tools. "
+            "Anything the operator must see or decide goes to a card on the owner board (references/owner-board.md); a rotation notice goes "
+            f"to the board and to {Path(MANAGED_DIR) / f'log-{role}.jsonl'}, not into chat. When the operator types here the flag clears and you "
+            "answer in full again; to go quiet again they say `quiet`.")
+
+
+def managed_rotation_text(home, role, why=""):
+    """What a managed session is told at the turn end of a pending rotation (references/managed.md). `why` is ROTATE_WHY_NOW for a rotation
+    the operator asked for, "" for the second compaction."""
+    resume = Path(home) / MANAGED_RESUME[role]
+    now = why == ROTATE_WHY_NOW
+    reason = "operator asked to rotate now" if now else "second compaction"
+    if is_quiet(home, role):
+        notice = (f"(1) the window is quiet, so no chat line: put the notice on the owner board as one card (`python <home>/board/board.py "
+                  f"add-decision \"{role} window rotating\" \"{reason.capitalize()}: the window restarts and resumes from {resume.name}.\" seen=Seen`) "
+                  f"and append the same sentence to {Path(home) / MANAGED_DIR / f'log-{role}.jsonl'}, then reply with your marker line only; ")
+    else:
+        notice = (f"(1) say one line to the operator, `[gitos \u00b7 {role} \u00b7 rotating] "
+                  f"{'This window restarts now, as you asked,' if now else 'This window is full: it restarts now'} and the fresh one resumes from {resume.name}.`; ")
+    lead = "was asked to rotate now, so it rotates" if now else "has compacted twice, so it rotates now"
+    return (f"gitos compact_restore: this {role} window {lead}, at the end of this turn and not in the middle of "
+            f"one. Do exactly this, in order, and nothing else: {notice}(2) checkpoint {resume} (replace it wholesale); "
+            f"(3) write {managed_file(home, 'ROTATE', role)} with one line, the reason: {reason}; (4) end your turn. "
+            "The managed driver closes this window once it is idle and starts the next one; do not start any other work.")
+
+
+def managed_rotation_output(payload):
+    """The `Stop` JSON asking a managed session to rotate, or None. A rotation is pending (the second compaction wrote
+    `ROTATE-PENDING-<role>` for this session), no ROTATE is written yet and the driver is alive; the ask is recorded before it is printed and
+    is made at most MANAGED_ASK_MAX times, so a failing file can never turn into a nag. Runs before the orchestrator-marker gate: a managed
+    window rotates whether or not its last reply carried a marker."""
+    role = managed_role()
+    if not role or in_sprint() or not managed_driver_alive():
+        return None
+    found = locate(payload)
+    if found is None:
+        return None
+    home = found[0]
+    pending, rotate = managed_file(home, "ROTATE-PENDING", role), managed_file(home, "ROTATE", role)
+    if rotate.exists() or not pending.is_file():
+        return None
+    try:
+        rec = json.loads(pending.read_text(encoding="utf-8-sig"))
+        rec = rec if isinstance(rec, dict) else {}
+    except (OSError, ValueError):
+        rec = {}
+    session = payload.get("session_id")
+    if isinstance(session, str) and isinstance(rec.get("session"), str) and rec["session"] != session:
+        return None                          # a leftover of an earlier session
+    asked = rec.get("asked") if isinstance(rec.get("asked"), int) and not isinstance(rec.get("asked"), bool) else 0
+    if asked >= MANAGED_ASK_MAX:
+        return None
+    rec["asked"] = asked + 1
+    try:
+        pending.write_text(json.dumps(rec) + "\n", encoding="utf-8")
+    except OSError:
+        return None
+    return json.dumps({"hookSpecificOutput": {"hookEventName": STOP_EVENT,
+                                              "additionalContext": managed_rotation_text(home, role, rec.get("why") if rec.get("why") == ROTATE_WHY_NOW else "")}}, ensure_ascii=False)
+
+
+def note_managed_rotation(home, role, session):
+    """The second compaction of a managed window marks the rotation pending (once per session); the next `Stop` acts on it. -> True when
+    a pending record is there for this session."""
+    pending = managed_file(home, "ROTATE-PENDING", role)
+    try:
+        if pending.is_file() and json.loads(pending.read_text(encoding="utf-8-sig")).get("session") == session:
+            return True
+        pending.parent.mkdir(parents=True, exist_ok=True)
+        pending.write_text(json.dumps({"session": session, "asked": 0}) + "\n", encoding="utf-8")
+        return True
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def managed_log_path(home, role):
+    return Path(home) / MANAGED_DIR / f"log-{role}.jsonl"
+
+
+def window_running(home, role):
+    """-> the lock record of the managed `role` driver when that driver still runs for this home, else None (a lock whose process is gone,
+    or a pid some other process reused, is not a running window)."""
+    try:
+        rec = load_json(managed_file(home, "LOCK", role))
+    except (OSError, ValueError):
+        return None
+    return rec if isinstance(rec, dict) and record_alive(rec) else None
+
+
+def _file_json(path):
+    try:
+        rec = json.loads(Path(path).read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return {}
+    return rec if isinstance(rec, dict) else {}
+
+
+def window_status(home, role):
+    """What the board shows of one managed window, read from its files only: whether its driver runs, whether it is quiet, whether a rotation
+    is pending (asked of the session, `asked` of at most MANAGED_ASK_MAX times) or under way (ROTATE written), its resume file's age and how
+    many rotations its driver has made."""
+    lock = window_running(home, role)
+    pending = managed_file(home, "ROTATE-PENDING", role)
+    rec = _file_json(pending) if pending.is_file() else None
+    resume = Path(home) / MANAGED_RESUME[role]
+    rotations = 0
+    try:
+        lines = managed_log_path(home, role).read_text(encoding="utf-8").splitlines()[-400:]
+        for line in lines:
+            kind = _json_line(line).get("kind")
+            rotations = 0 if kind == "start" else rotations + (kind == "rotate")
+    except OSError:
+        pass
+    return {"role": role, "running": lock is not None, "pid": lock.get("pid") if lock else None, "since": str(lock.get("since", ""))[:30] if lock else "",
+            "mode": lock.get("mode") if lock else None, "name": lock.get("name") if lock else None, "quiet": is_quiet(home, role), "pending": rec is not None and int(rec.get("asked") or 0) < MANAGED_ASK_MAX,
+            "why": "" if rec is None else (ROTATE_WHY_NOW if rec.get("why") == ROTATE_WHY_NOW else "second compaction"),
+            "rotating": managed_file(home, "ROTATE", role).exists(), "rotations": rotations, "resume": MANAGED_RESUME[role],
+            "resume_at": int(resume.stat().st_mtime) if resume.is_file() else 0}
+
+
+def _json_line(line):
+    try:
+        rec = json.loads(line)
+    except ValueError:
+        return {}
+    return rec if isinstance(rec, dict) else {}
+
+
+def managed_note(home, role, kind, msg):
+    """One line of `<home>/managed/log-<role>.jsonl` ({ts, kind, msg}, the driver's own format). Never raises."""
+    try:
+        path = managed_log_path(home, role)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps({"ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "kind": kind, "msg": msg}) + "\n")
+    except OSError:
+        pass
+
+
+def request_rotation(home, role, source, session=""):
+    """Rotate now: mark the rotation of the managed `role` window pending, so that the next `Stop` (the turn end, never mid-turn) asks the
+    session for the notice, the resume checkpoint and ROTATE, exactly as the second compaction does. `source` names who asked (the log
+    line); `session`, when known, binds the mark to that session. Writes nothing for a window whose driver is not running.
+    -> (True, sentence) or (False, why not)."""
+    if role not in MANAGED_RESUME:
+        return False, f"no managed role {role!r}"
+    if window_running(home, role) is None:
+        return False, f"no managed {role} window is running for this home, so nothing was marked"
+    if managed_file(home, "ROTATE", role).exists():
+        return False, f"the {role} window is already rotating"
+    pending = managed_file(home, "ROTATE-PENDING", role)
+    if pending.is_file() and int(_file_json(pending).get("asked") or 0) < MANAGED_ASK_MAX:
+        return False, f"a rotation of the {role} window is already pending: it happens at the next turn end"
+    rec = {"asked": 0, "why": ROTATE_WHY_NOW, **({"session": session} if session else {})}
+    try:
+        pending.parent.mkdir(parents=True, exist_ok=True)
+        pending.write_text(json.dumps(rec) + "\n", encoding="utf-8")
+    except OSError as e:
+        return False, f"could not mark the rotation ({e.__class__.__name__})"
+    managed_note(home, role, "rotate-requested", f"rotate now asked by {source}; it happens at the next turn end")
+    return True, f"the {role} window rotates at its next turn end"
+
+
+def _take_home(argv):
+    """(argv without `--home X`, the home that names or None): the commands below take the home itself (the board knows it) or a repo root."""
+    out, home, i = [], None, 0
+    while i < len(argv):
+        if argv[i] == "--home" and i + 1 < len(argv):
+            home, i = Path(argv[i + 1]).resolve(), i + 2
+        else:
+            out.append(argv[i])
+            i += 1
+    return out, home
+
+
+def _command_home(argv, root_at):
+    """-> (home, "") or (None, the sentence) from the argv left by `_take_home` (root at index `root_at`, default `.`)."""
+    rest, home = _take_home(argv)
+    if home is None:
+        home = find_home(str(Path(rest[root_at] if len(rest) > root_at else ".").resolve()))
+    return (home, "") if home is not None and home.is_dir() else (None, "gitos compact_restore: no gitos home found from here; nothing was changed")
+
+
+def rotate_command(argv):
+    """`compact_restore.py rotate ROLE [root | --home H]`: mark the rotation of one managed window pending (the typed command a session runs,
+    and what the board's Rotate now button calls). The rotation itself happens at the window's next turn end."""
+    rest, _h = _take_home(argv)
+    if not rest or rest[0] not in MANAGED_RESUME:
+        print(f"usage: compact_restore.py rotate {'|'.join(MANAGED_RESUME)} [root | --home H]", file=sys.stderr)
+        return 2
+    home, why = _command_home(argv, 1)
+    if home is None:
+        print(why, file=sys.stderr)
+        return 3
+    ok, text = request_rotation(home, rest[0], "the rotate command")
+    print(f"gitos compact_restore: {text}", file=None if ok else sys.stderr)
+    return 0 if ok else 1
+
+
+def windows_command(argv):
+    """`compact_restore.py windows [root | --home H]`: the state of both managed windows as one JSON object (what the board reads)."""
+    home, why = _command_home(argv, 0)
+    if home is None:
+        print(why, file=sys.stderr)
+        return 3
+    print(json.dumps({"windows": {r: window_status(home, r) for r in MANAGED_RESUME}}))
+    return 0
+
+
 def pid_alive(pid) -> bool:
     """Whether a process with this pid is running now. (`os.kill(pid, 0)` would terminate it on Windows, so it is not used there.)"""
     if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0:
@@ -593,11 +939,34 @@ def clip_section(name, body, budget, path):
     return f"--- {name} ---\n{body}\n--- end {name} ---"
 
 
+def startup_output(payload):
+    """The text for a fresh start (`SessionStart` source `startup`): the family line of this home (every role), the quiet directive of a
+    managed window whose flag is set (so a session the driver starts after a rotation is told it is quiet without relying on
+    `UserPromptSubmit`), and in a side-assessor window its open asks. None (no output) when there is no home."""
+    found = locate(payload)
+    if found is None:
+        return None
+    home = found[0]
+    parts = []
+    line = family_text(home)
+    if line:
+        parts.append(line)
+    role = managed_role()
+    if role and not in_sprint():
+        if is_quiet(home, role):
+            parts.append(quiet_text(role))
+        if is_side_window():
+            parts.extend(side_lines(home))
+    return "\n".join(parts) or None
+
+
 def build_output(payload):
     """The text to print for a compact payload, or None for no output at all."""
     if not isinstance(payload, dict):
         return None
     source = payload.get("source")
+    if source == START_SOURCE:
+        return startup_output(payload)
     if source is not None and source not in SOURCES:
         return None
     cleared = source == "clear"
@@ -620,7 +989,10 @@ def build_output(payload):
               "reply and run canary.py to confirm state.")
     tail = []
     sprint = in_sprint()
-    resume = home / RESUME_FILENAME
+    role = managed_role() if not sprint else ""
+    resume = home / MANAGED_RESUME[role] if role else home / RESUME_FILENAME      # a managed window restores from its own role's file
+    resume_label = MANAGED_RESUME[role] if role else RESUME_FILENAME
+    foreign = bool(role) and MANAGED_RESUME[role] != RESUME_FILENAME        # not the orchestrator's RESUME.md: its ledger checks do not apply
     resume_text = None
     try:
         resume_text = resume.read_text(encoding="utf-8-sig")
@@ -637,8 +1009,16 @@ def build_output(payload):
         tail.append(f"Sprint state: this sprint keeps its checkpoints in {state} "
                     f"({'printed above' if state_text is not None else 'not written yet'}) and never writes RESUME.md, "
                     "which is the interactive orchestrator's and is printed here to read only.")
+    elif foreign:
+        tail.append(f"Your resume file is {resume} ({'printed above' if resume_text is not None else 'not written yet'}); the "
+                    "orchestrator's RESUME.md is not yours and is read only.")
     elif resume_text is not None:
         tail.extend(freshness_lines(root, resume, resume_text, cleared))
+    family = family_text(home)
+    if family:
+        tail.append(family)
+    if is_side_window():
+        tail.extend(side_lines(home))
     tail.extend(live_facts(root, home))
     owner = owner_action_line(home)
     if owner:
@@ -661,12 +1041,21 @@ def build_output(payload):
                         "reason: second compaction) and end the session. Do not tell the operator a "
                         "fresh window is ready: the sprint driver starts the next one "
                         "(references/orchestrator/sprint.md, Rotation).")
+        elif managed_role() and managed_driver_alive():
+            sess = payload.get("session_id") if isinstance(payload.get("session_id"), str) else ""
+            note_managed_rotation(home, managed_role(), sess)
+            tail.append("This is the second compaction or later in this managed window, which marks a rotation pending: do not stop and do "
+                        "not announce anything now, the operator may be mid-conversation. Finish the turn you are in; at its end the harness "
+                        "asks for a one-line notice, the resume checkpoint and the rotate signal, and the driver starts a fresh window "
+                        "(references/managed.md).")
         else:
             tail.append("This is the second compaction or later in this window, which is a "
                         "rotation trigger: checkpoint RESUME.md, tell the operator a fresh window "
                         "is ready, and stop (references/orchestrator/checkpoint.md, Rotation triggers).")
 
-    rows = background_rows(resume_text) if resume_text is not None and not sprint else 0
+    if is_quiet(home, role):
+        tail.append(quiet_text(role))
+    rows = background_rows(resume_text) if resume_text is not None and not sprint and not foreign else 0
     if rows:
         tail.append(f"Background: {rows} row(s) in RESUME → Serving / running; check each is still "
                     "wanted, stop it or re-record it.")
@@ -679,7 +1068,7 @@ def build_output(payload):
         parts.append(section)
         budget = max(0, budget - len(section) - 100)
     if resume_text is not None:
-        parts.append(clip_section(RESUME_FILENAME, resume_text, budget, resume))
+        parts.append(clip_section(resume_label, resume_text, budget, resume))
     parts.extend(tail)
     out = "\n".join(parts)
     return out[:OUTPUT_CAP - 1]
@@ -842,6 +1231,9 @@ def stop_output(payload):
     """
     if not isinstance(payload, dict) or payload.get("stop_hook_active"):
         return None
+    rotation = managed_rotation_output(payload)         # a managed window's pending rotation, before the marker gate
+    if rotation is not None:
+        return rotation
     message = payload.get("last_assistant_message")
     if not isinstance(message, str) or not ORCHESTRATOR_MARKER_RE.search(message[:400]):
         return None
@@ -881,6 +1273,70 @@ def stop_output(payload):
                                               "additionalContext": text}}, ensure_ascii=False)
 
 
+def is_quiet_word(prompt):
+    """Whether a typed prompt is exactly the word `quiet` (case, surrounding space and one final . or ! aside)."""
+    return isinstance(prompt, str) and prompt.strip().rstrip(".!").strip().lower() == QUIET_WORD
+
+
+def is_rotate_word(prompt):
+    """Whether a typed prompt is exactly `rotate now` (case, surrounding space and one final . or ! aside)."""
+    return isinstance(prompt, str) and prompt.strip().rstrip(".!").strip().lower() == ROTATE_WORD
+
+
+def prompt_output(payload):
+    """The `UserPromptSubmit` JSON for a prompt typed in a managed window, or None for no output. Only the window whose GITOS_MANAGED_ROLE
+    names the role is touched, and only its own flag: the operator typing `quiet` sets it (and the directive is given); any other typed
+    prompt clears it; the driver's own prompts (DRIVER_PROMPT) leave it as it is and, when it is set, carry the directive again, which is
+    how a fresh session after a rotation is quiet. An unmanaged window, a sprint session and a payload with no text touch nothing."""
+    role = managed_role()
+    if not role or in_sprint() or not isinstance(payload, dict) or not isinstance(payload.get("prompt"), str):
+        return None
+    found = locate(payload)
+    if found is None:
+        return None
+    home = found[0]
+    prompt = payload["prompt"]
+    if prompt.startswith(DRIVER_PROMPT):
+        quiet = is_quiet(home, role)
+    elif is_quiet_word(prompt):
+        quiet = set_quiet(home, role, True, "operator said quiet")
+    elif is_rotate_word(prompt):
+        if is_quiet(home, role):
+            set_quiet(home, role, False)             # the operator typed here: the window wakes, as for any typed prompt
+        if not managed_driver_alive():
+            return None
+        ok, text = request_rotation(home, role, "the operator's typed command", payload.get("session_id") if isinstance(payload.get("session_id"), str) else "")
+        return json.dumps({"hookSpecificOutput": {"hookEventName": PROMPT_EVENT, "additionalContext": (
+            f"gitos compact_restore: {text}. Reply with one short line saying so; the rotation itself is asked for at the end of this turn." if ok else
+            f"gitos compact_restore: {text}. Reply with one short line saying so.")}}, ensure_ascii=False)
+    else:
+        if is_quiet(home, role):
+            set_quiet(home, role, False)
+        quiet = False
+    if not quiet:
+        return None
+    return json.dumps({"hookSpecificOutput": {"hookEventName": PROMPT_EVENT, "additionalContext": quiet_text(role)}}, ensure_ascii=False)
+
+
+def quiet_command(argv):
+    """`compact_restore.py quiet ROLE on|off [root | --home H]`: the command a managed session runs to set or clear its own window's flag (the
+    board's Quiet and Wake buttons call it too)."""
+    rest, _h = _take_home(argv)
+    if len(rest) < 2 or rest[0] not in MANAGED_RESUME or rest[1] not in ("on", "off"):
+        print(f"usage: compact_restore.py quiet {'|'.join(MANAGED_RESUME)} on|off [root | --home H]", file=sys.stderr)
+        return 2
+    home, why = _command_home(argv, 2)
+    if home is None:
+        print(why.replace("nothing was changed", "no flag was set"), file=sys.stderr)
+        return 3
+    on = rest[1] == "on"
+    if not set_quiet(home, rest[0], on, "set by the session"):
+        print(f"gitos compact_restore: could not {'set' if on else 'clear'} {quiet_file(home, rest[0])}", file=sys.stderr)
+        return 1
+    print(f"gitos compact_restore: {rest[0]} window is {'quiet' if on else 'not quiet'} ({quiet_file(home, rest[0])})")
+    return 0
+
+
 def heartbeat_own(payload):
     """Refresh THIS repo's own federation record through the existing code. Never raises.
 
@@ -914,6 +1370,12 @@ def hook_command(stream):
         raw = (stream.buffer.read().decode("utf-8-sig", errors="replace")
                if hasattr(stream, "buffer") else stream.read())
         payload = json.loads(raw or "null")
+        if isinstance(payload, dict) and payload.get("hook_event_name") == PROMPT_EVENT:
+            text = prompt_output(payload)
+            if text is not None:
+                sys.stdout.buffer.write((text + "\n").encode("utf-8", errors="replace"))
+                sys.stdout.buffer.flush()
+            return 0
         if isinstance(payload, dict) and payload.get("hook_event_name") == STOP_EVENT:
             text = stop_output(payload)
             if text is not None:
@@ -957,7 +1419,7 @@ def hook_entry(event=EVENT):
                                                                                ["-I", "-c", HOOK_BOOTSTRAP])
     entry = {"type": "command", "command": command, "args": args,
              "statusMessage": "gitos compact_restore: restoring working state after compaction or clear"}
-    if event == STOP_EVENT:
+    if event in (STOP_EVENT, PROMPT_EVENT):
         del entry["statusMessage"]
     return entry
 
@@ -989,12 +1451,15 @@ def ensure_hook(root, engine=None):
         return status, detail
     stop_status, _ = engine.ensure_settings_hook(root, entry=hook_entry(STOP_EVENT),
                                                  matchers=STOP_MATCHERS)
+    prompt_status, _ = engine.ensure_settings_hook(root, entry=hook_entry(PROMPT_EVENT), matchers=PROMPT_MATCHERS)
     migrated = _widen_matcher(root, engine)
     added = []
     if status != "present":
         added.append(detail)
     if stop_status in ("appended", "created"):
         added.append(STOP_EVENT)
+    if prompt_status in ("appended", "created"):
+        added.append(PROMPT_EVENT)
     if migrated:
         added.append(f"matcher widened to {MATCHER}")
     if not added:
@@ -1042,6 +1507,13 @@ def _widen_matcher(root, engine):
 
 
 def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if argv[:1] == ["quiet"]:
+        return quiet_command(argv[1:])
+    if argv[:1] == ["rotate"]:
+        return rotate_command(argv[1:])
+    if argv[:1] == ["windows"]:
+        return windows_command(argv[1:])
     parser = argparse.ArgumentParser(description="Restore working state after compaction.")
     parser.add_argument("command", choices=("hook", "install"))
     parser.add_argument("root", nargs="?", default=".")

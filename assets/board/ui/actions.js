@@ -3,7 +3,7 @@
    /api/action and shows it pending; the board writes no order file, the orchestrator applies it to the ledger and closes it, and
    the live state then says applied or why not. A repo view asks for an action only through here, never by posting itself. */
 import { toast, confirmDialog, openMenu, LABELS } from "./ui.js";
-import { store } from "./store.js";
+import { store, canAccept, canSendBack } from "./store.js";
 
 const SEVERITIES = ["critical", "high", "medium", "low"];
 const cap = (t) => t.charAt(0).toUpperCase() + t.slice(1);
@@ -18,6 +18,8 @@ export function actionLabel(a) {
     case "release": return "Release";
     case "approve": return "Approve for dispatch";
     case "note": return `Note: ${a.value}`;
+    case "accept": return "Accept";
+    case "send-back": return `Send back: ${a.value}`;
     default: return a.kind;
   }
 }
@@ -32,6 +34,8 @@ export function orderActionItems(order, run = requestAction) {
   else if (!order.parked) it.push({ label: "Hold", icon: "pause", run: () => run("hold", order.id) });
   if (order.parked) it.push({ label: "Unpark", icon: "play", run: () => run("unpark", order.id) });
   else it.push({ label: "Park with a trigger", icon: "park", run: () => run("park", order.id) });
+  if (canAccept(order)) it.unshift({ label: "Accept", icon: "check", run: () => run("accept", order.id) });
+  if (canSendBack(order)) it.unshift({ label: "Send back", icon: "history", run: () => run("send-back", order.id) });
   it.push({ sep: true }, { label: "Add a note", icon: "note", run: () => run("note", order.id) });
   return it;
 }
@@ -50,6 +54,9 @@ function dialogFor(kind, order) {
     case "hold": return { title: `Hold ${wo}`, body: "A held order is not dispatched until you release it.", confirm: "Hold order" };
     case "release": return { title: `Release ${wo}`, body: "The order returns to the queue.", confirm: "Release order" };
     case "approve": return { title: `Approve ${wo} for dispatch`, body: "The orchestrator may start this order without asking again.", confirm: "Approve" };
+    case "accept": return { title: `Accept ${wo}`, body: "You accept the landed work. The orchestrator closes the order; nothing is closed until it does.", confirm: "Accept" };
+    case "send-back": return { title: `Send ${wo} back`, body: "The order returns to work. Say what to change; the orchestrator records it as a revision and dispatches again.", confirm: "Send back",
+      fields: [{ name: "value", label: "What to change", type: "textarea", required: true, placeholder: "For example: the empty state still says the orchestrator resolves it" }] };
     case "note": return { title: `Add a note to ${wo}`, body: "The orchestrator reads it before the next step on this order.", confirm: "Add note",
       fields: [{ name: "value", label: "Note", type: "textarea", required: true, placeholder: "What should the orchestrator know?" }] };
     default: return null;

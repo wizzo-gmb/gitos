@@ -32,13 +32,13 @@ folders (the npm global folder under `%APPDATA%`, and `.local/bin` under `%USERP
 |---|---|---|
 | `--autocompact` | `500k` | the session's auto-compact window in tokens (`500k`, `1M`, `200000`); at least 200k and not above the model's context |
 | `--effort` | `medium` | `low`, `medium`, `high`, `xhigh` or `max` |
-| `--model` | `opus[1m]` | the orchestrator's model; the default is the 1M-context Opus, which a 500k window needs |
+| `--model` | `opus` | the orchestrator's model; the default is the current Opus, which runs a 1M window natively (a 500k window needs one) |
 | `--add-dir` | none | an extra directory the session may use (repeatable) |
 | `--max-rotations` | `20` | rotations allowed before the sprint ends |
 | `--orders` | the open orders marked `sprint: ready` | the candidate orders, as numbers (`253,254`, or `WO-253,WO-254`) |
 
 The flags set the **orchestrator session only**. Workers keep the model and effort the orchestrator dispatches them at under
-the repo's model-optimization mapping. There is no config file. Permission mode is never passed: your own Claude setting
+the repo's model-optimization mapping. A `sprint` row of `<home>/managed-defaults.json` (written by the board's Managed sessions section) replaces the built-in defaults, and a flag beats both (precedence: flag, then `managed-defaults.json`, then built-in); the row is read once at launch, and the log's first line names each value's source (flag, repo setting or built-in). Permission mode is never passed: your own Claude setting
 applies, and the driver never passes a permission-bypass flag.
 
 ## Several sprints at once
@@ -96,6 +96,22 @@ folds the STATE, or tells you (`references/orchestrator/sprint-prep.md`, step 6)
 Leftovers after a crash are reported, never removed: the canary's `sprint-claim-stale`, `merge-lock-stale`,
 `sprint-exclusive-stale`, `sprint-state-unfolded`, `sprint-worktree-left` and `sprint-workers-left` (the last one is cleared with
 `worktree.py reap --merged` in the main checkout). The first action of the next interactive window folds every unfolded state.
+
+## The side assessor
+
+While a side assessor runs (a managed window, `references/managed.md`), the sprint asks it before it stops for you. The session is named
+`<family id>·sprint` (`sprint-<id>` when named) and the driver passes the inbox setting that lets the assessor answer it. A sprint-tab
+decision (a doubtful call, a plan to sign, a blocker, a steer) becomes an ask in `<home>/managed/side-asks.jsonl`, and the sprint goes on
+with the next order. Project-wide decisions and anything outward or irreversible are still yours: a card and a stop.
+
+- **No answer.** About once a minute the driver checks the asks. One that waited `card_min` (30 minutes; with `resend_min`, 10, the time
+  the session sends it once more) becomes a card on the `sprint` tab, titled with the ask id, and the sprint goes on on its own
+  judgment, recorded in the order as `UNRULED`; your answer to the card wins. An ask whose message was not delivered is carded at once.
+- **Nothing left but waiting.** When only orders waiting on an ask remain, the session idles. After `idle_min` (10 minutes) with its log
+  quiet the driver ends the sprint with `operator-decision`.
+- **The end.** Whatever ends a sprint, each ask still without a ruling becomes a card.
+- The three times are the board's Managed windows settings (`<home>/managed/side-settings.json`). With no side assessor live the
+  sprint behaves as before.
 
 ## What it refuses
 
@@ -177,7 +193,7 @@ worked is still a stop (`outward-action`, `operator-decision`).
   A hand-written `STOP` while the session is mid-turn (its log still being written after the quiet wait) is a hard kill:
   the driver does not type `/exit` into a session that may be showing a dialog, it kills the process tree at once. The Stop
   card avoids this, because the orchestrator finishes its order and writes `STOP` as its last action.
-- **The sprint ends on its own** when the orchestrator writes `STOP` (a decision only you can make, an outward action, a
+- **The sprint ends on its own** when the orchestrator writes `STOP` (a decision only you can make, or the idle stop above, an outward action, a
   blocked worker, a failed verification twice, a NO-GO probe, no open order left, the Stop card), when two rotations in a row
   show no progress (`stuck`: no order opened or resolved, no `wo-*` branch moved (nor any branch your `<home>/worktrees.json` lists under
   `integration` or `branches`), and no commit beyond `RESUME.md`, `INDEX.md` and the board; a checkpoint commit before a

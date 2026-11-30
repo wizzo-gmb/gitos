@@ -9,6 +9,13 @@ stdlib-only. Policy and rationale live in references/harness.md; this file is th
           Findings gate (canary category `harness`); notices never do.
   offer   READ-ONLY. The single bootstrap line (silent when nothing is worth saying).
   update  The `auto`/`review` pass. Report-only unless --apply (which writes harness.json only).
+  set     Non-interactive setter for `adopted`, `claude_ai.sync_skills`, `claude_ai.sync_plugins`
+          (--adopted/--sync-skills/--sync-plugins on|off; none given = report them). Writes harness.json only.
+  mcp     Sets this project's `disabledMcpServers` in the claude json (--disable/--enable NAME). DRY-RUN
+          unless --apply; timestamped byte backup first; only that one key changes (the rest of the parsed
+          tree is compared after the write); a server used in this repo's session logs needs --force-used NAME.
+  context  Parses a saved `claude -p "/context"` output (--file) and records the client's own skills token count, model and
+          window to `<home>/context-measure.json`; the budget then uses that window (no --file: shows the recorded one).
   sync    Materialises the declaration. DRY-RUN unless --apply. See `plan_sync` for the exact
           write surface; it has NO code path that writes the user-scope settings.json.
 
@@ -17,13 +24,14 @@ Everything is rooted at three overridable locations so selftests never touch the
 (default <claude-home>/.claude.json when CLAUDE_CONFIG_DIR is set, else ~/.claude.json).
 
 Usage:
-    python harness.py audit|drift|offer [--measure]|update|sync [--home <repo>/.gitos] [--json] [--apply]
+    python harness.py audit|drift|offer [--measure]|update|set|mcp|sync|context [--home <repo>/.gitos] [--json] [--apply]
 Exit codes: 0 = ok / clean, 1 = drift findings (drift only), 2 = usage or unreadable declaration.
 """
 
 from __future__ import annotations
 
 import argparse
+import copy
 import difflib
 import hashlib
 import json
@@ -37,7 +45,9 @@ from pathlib import Path
 HARNESS_FILENAME = "harness.json"
 SCHEMA_VERSION = 1
 TOOL_BAND = (30, 50)                 # documented degradation band for loaded tool definitions
-DEFAULT_CONTEXT_WINDOW = 200_000     # ASSUMPTION - the model's real window is not on disk
+DEFAULT_CONTEXT_WINDOW = 200_000     # ASSUMPTION - the fallback only when no measurement and no configured model exist
+PLAIN_WINDOW, LONG_WINDOW = 200_000, 1_000_000
+CONTEXT_MEASURE_FILENAME = "context-measure.json"     # `<home>/`: what `claude -p "/context"` reported, recorded by `context`
 DEFAULT_BUDGET_FRACTION = 0.01       # documented skill-listing budget: 1% of the context window
 DEFAULT_MAX_DESC = 1536              # documented skillListingMaxDescChars default
 UPDATE_CHANNELS = ("auto", "review", "pinned")
@@ -156,6 +166,115 @@ def _slug(root: Path) -> str:
 
 def now_utc() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def model_window(model: str) -> int:
+    """The context window of a model name, the same rule as gitos_supervisor.model_window (a selftest keeps the two equal):
+    `[1m]` / `-1m` names, the bare aliases and pinned ids of Opus 4.7+, Sonnet 5+, Haiku 5.5+ and any Fable are 1M; any other
+    name is taken as 200k."""
+    name = str(model).strip().lower()
+    if re.search(r"\[1m\]$|-1m$", name) or name in ("opus", "sonnet", "haiku", "fable"):
+        return LONG_WINDOW
+    m = re.search(r"(opus|sonnet|haiku|fable)(?:[-.](\d+)(?:[-.](\d{1,2})(?!\d))?)?", name)
+    if m:
+        family, major, minor = m.group(1), int(m.group(2) or 0), int(m.group(3) or 0)
+        native = {"opus": (4, 7), "sonnet": (5, 0), "haiku": (5, 5)}.get(family)
+        if family == "fable" or (major, minor) >= native:
+            return LONG_WINDOW
+    return PLAIN_WINDOW
+
+
+def configured_model(home: Path) -> "str | None":
+    """The ceiling model of the repo's model-optimization mapping when it is on; None otherwise or when it cannot be read."""
+    try:
+        cfg = json.loads((Path(home) / "model-optimization.json").read_text(encoding="utf-8-sig"))
+        if cfg.get("enabled") is not True:
+            return None
+        mapping = cfg["harnesses"]["claude"]
+        model = mapping["choices"][mapping["ceiling"]]["model"]
+        return model if isinstance(model, str) and model else None
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+
+
+def resolve_window(home: Path) -> "tuple[int, str]":
+    """(window, where it came from): the recorded /context measurement, else the window of the repo's configured model, else the
+    DEFAULT_CONTEXT_WINDOW assumption."""
+    got = load_context_measure(home)
+    if got and isinstance(got.get("window"), int) and got["window"] > 0:
+        return got["window"], "measured"
+    model = configured_model(home)
+    if model:
+        return model_window(model), f"configured model {model}"
+    return DEFAULT_CONTEXT_WINDOW, "assumed"
+
+
+# --------------------------------------------------------------------------- /context measurement
+_TOK = re.compile(r"^~?\s*(\d+(?:\.\d+)?)\s*([km]?)$", re.I)
+
+
+def parse_tokens(s: str) -> "int | None":
+    """`36.4k` -> 36400, `1M` -> 1000000, `~110` -> 110; None when it is not a token count."""
+    m = _TOK.match(str(s).strip())
+    if not m:
+        return None
+    return int(round(float(m.group(1)) * {"": 1, "k": 1000, "m": 1_000_000}[m.group(2).lower()]))
+
+
+def _cells(line: str) -> list:
+    return [c.strip() for c in line.strip().strip("|").split("|")]
+
+
+def parse_context(text: str) -> dict:
+    """Parse the markdown `claude -p "/context"` prints: the model, `Tokens: used / window`, the category table's Skills row and the
+    per-skill table under `### Skills`. -> {"ok": True, model, used_tokens, window, skills_tokens, skills: [{name, source, tokens}]}
+    or {"ok": False, "error": the reason}. Nothing is guessed: a missing line is a failure."""
+    text = str(text or "")
+    mm = re.search(r"\*\*Model:\*\*\s*(\S+)", text)
+    mt = re.search(r"\*\*Tokens:\*\*\s*(\S+)\s*/\s*(\S+)", text)
+    if not mm or not mt:
+        return {"ok": False, "error": "the /context output has no Model or Tokens line"}
+    used, window = parse_tokens(mt.group(1)), parse_tokens(mt.group(2))
+    if used is None or not window:
+        return {"ok": False, "error": "the /context Tokens line is not 'used / window'"}
+    skills_tokens, in_skills, skills = None, False, []
+    for line in text.splitlines():
+        s = line.strip()
+        if s.startswith("#"):
+            in_skills = bool(re.match(r"#+\s*Skills\s*$", s, re.I))
+            continue
+        if not s.startswith("|"):
+            continue
+        cells = _cells(s)
+        if in_skills and len(cells) >= 3 and parse_tokens(cells[-1]) is not None:
+            skills.append({"name": cells[0][:120], "source": cells[1][:60], "tokens": parse_tokens(cells[-1])})
+        elif not in_skills and len(cells) >= 2 and cells[0].lower() == "skills" and skills_tokens is None:
+            skills_tokens = parse_tokens(cells[1])
+    if skills_tokens is None:
+        return {"ok": False, "error": "the /context output has no Skills row in its category table"}
+    return {"ok": True, "model": mm.group(1)[:80], "used_tokens": used, "window": window, "skills_tokens": skills_tokens, "skills": skills}
+
+
+def context_measure_path(home: Path) -> Path:
+    return Path(home) / CONTEXT_MEASURE_FILENAME
+
+
+def load_context_measure(home: Path) -> "dict | None":
+    """The recorded /context measurement, None when there is none or it is unreadable (the estimate is shown instead)."""
+    obj, err = _load_json(context_measure_path(home))
+    ok = isinstance(obj, dict) and not err and isinstance(obj.get("skills_tokens"), int) and isinstance(obj.get("window"), int)
+    return obj if ok else None
+
+
+def record_context_measure(home: Path, parsed: dict) -> dict:
+    """Write a parsed measurement to `<home>/context-measure.json` (atomic) and return it with its time."""
+    rec = {"schema_version": 1, "at": now_utc().strftime("%Y-%m-%dT%H:%M:%SZ"), "source": 'claude -p "/context"',
+           **{k: parsed[k] for k in ("model", "used_tokens", "window", "skills_tokens", "skills")}}
+    path = context_measure_path(home)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(rec, indent=2) + "\n", encoding="utf-8", newline="\n")
+    os.replace(tmp, path)
+    return rec
 
 
 def claude_paths(claude_home: "str | None", claude_json: "str | None") -> "tuple[Path, Path]":
@@ -562,7 +681,7 @@ def read_usage(root: Path, ch: Path) -> dict:
     log shape: it is counted in `unattributed` and withholds the vouch. Best effort over a format that
     is not a contract: unreadable lines are counted, not guessed."""
     d, dirs = usage_dirs(root, ch)
-    use = {"dir": str(d), "sessions": 0, "skills": {}, "agents": {}, "mcp_tools": set(),
+    use = {"dir": str(d), "sessions": 0, "skills": {}, "agents": {}, "mcp_tools": set(), "mcp_calls": {},
            "hooks": {}, "bad_lines": 0, "found": bool(dirs), "unreadable": 0,
            "skills_tool": {}, "skills_slash": {}, "slash_deduped": 0,
            "first_day": "", "last_day": "", "_pending": {},
@@ -612,6 +731,13 @@ def read_usage(root: Path, ch: Path) -> dict:
     return use
 
 
+def server_calls(usage: dict, name: str) -> int:
+    """Calls of MCP server `name` in this repo's logs. A tool name carries the server name with every character outside
+    [A-Za-z0-9_-] turned into `_`, and a plugin's server is prefixed `plugin_<plugin>_`; both forms count."""
+    k = re.sub(r"[^A-Za-z0-9_-]", "_", name)
+    return sum(n for s, n in usage["mcp_calls"].items() if s == k or (s.startswith("plugin_") and s.endswith("_" + k)))
+
+
 _TS = re.compile(r'"timestamp"\s*:\s*"(\d{4}-\d\d-\d\d)')
 _HUMAN = re.compile(r'"kind"\s*:\s*"human"')
 _SLASH = re.compile(r"\A\s*<command-message>[^<]*</command-message>\s*<command-name>/?([^<\s]+)</command-name>"
@@ -655,6 +781,8 @@ def _walk_usage(o: object, use: dict) -> None:
                 use["agents"][inp["subagent_type"]] = use["agents"].get(inp["subagent_type"], 0) + 1
             elif nm.startswith("mcp__"):
                 use["mcp_tools"].add(nm)
+                srv = nm.split("__")[1] if nm.count("__") >= 2 else nm
+                use["mcp_calls"][srv] = use["mcp_calls"].get(srv, 0) + 1
         hn = o.get("hookName") or o.get("hook_name")
         if isinstance(hn, str):
             use["hooks"][hn] = use["hooks"].get(hn, 0) + 1
@@ -841,9 +969,11 @@ def audit(root: Path, home: Path, ch: Path, cj_path: Path, window: int = DEFAULT
     declared_counts = {e["name"]: e["tools"] for e in (decl or {}).get("mcp") or []
                        if isinstance(e, dict) and isinstance(e.get("tools"), int)}
     live = [n for n, s in m["mcp"].items() if not s["disabled"]]
-    count = 0
+    count, servers = 0, []
     for n in live:
-        count += max(declared_counts.get(n, 0), len(observed_by_server.get(n, ())))
+        k = max(declared_counts.get(n, 0), len(observed_by_server.get(n, ())))
+        count += k
+        servers.append({"name": n, "tools": k, "calls": server_calls(usage, n)})
     ts = tool_search_state(m)
     used_skills = set(usage["skills"])
     visible_names = {s["name"] for s in m["skills"]} | {s["dir"] for s in m["skills"]}
@@ -904,6 +1034,7 @@ def audit(root: Path, home: Path, ch: Path, cj_path: Path, window: int = DEFAULT
                              "in_band": TOOL_BAND[0] <= count <= TOOL_BAND[1],
                              "over_band": count > TOOL_BAND[1],
                              "servers_live": sorted(live),
+                             "servers": sorted(servers, key=lambda s: s["name"]),
                              "servers_disabled": sorted(n for n, s in m["mcp"].items() if s["disabled"]),
                              "connectors": m["connectors"]},
         "tool_search": ts,
@@ -1184,6 +1315,37 @@ def measure_summary(root: Path, home: Path, ch: Path, cj_path: Path,
         return f"harness budget: not measured ({type(e).__name__}: {e})"
 
 
+def context_block(home: Path) -> "dict | None":
+    """The recorded /context measurement as the client reported it, in tokens. No budget or headroom is derived from it: the
+    client's Skills row is the listing after its own budget is applied, so the character budget (1% of the window) is not
+    comparable to it. None when nothing was recorded."""
+    got = load_context_measure(home)
+    if not got:
+        return None
+    return {"measured": True, "at": got.get("at"), "model": got.get("model"), "window": got["window"], "used_tokens": got.get("used_tokens"),
+            "skills_tokens": got["skills_tokens"],
+            "skills": {s["name"]: s["tokens"] for s in got.get("skills") or [] if isinstance(s, dict) and isinstance(s.get("tokens"), int)}}
+
+
+def measure_data(root: Path, home: Path, ch: Path, cj_path: Path,
+                 window: int = DEFAULT_CONTEXT_WINDOW, listing_chars: "int | None" = None, window_source: str = "") -> dict:
+    """The JSON form of `measure_summary` (`offer --measure --json`): the same read-only measurement, as data. It never raises;
+    trouble is `{"measured": false, "reason": ...}`."""
+    try:
+        if not ch.is_dir():
+            return {"measured": False, "reason": f"no Claude home at {ch}"}
+        r = audit(root, home, ch, cj_path, window, listing_chars)
+        b = r["listing_budget"]
+        return {"measured": True, "summary": measure_summary(root, home, ch, cj_path, window, listing_chars),
+                "used_chars": b["used_chars"], "used_source": b["used_source"], "budget_chars": b["budget_chars"],
+                "headroom": b["headroom"], "over_budget": b["over_budget"], "listed": b["listed"],
+                "tool_definitions_lower_bound": r["tool_definitions"]["lower_bound"],
+                "declaration_error": r["declaration_error"], "context_window": window, "window_source": window_source,
+                "context": context_block(home)}
+    except Exception as e:  # a measurement must never abort its caller
+        return {"measured": False, "reason": f"{type(e).__name__}: {e}"}
+
+
 # --------------------------------------------------------------------------- update (auto/review)
 def update(root: Path, home: Path, ch: Path, cj_path: Path, apply: bool, approve: "list | None") -> dict:
     """The auto/review pass. Report-only; with --apply it records `auto` plugin versions and
@@ -1229,6 +1391,43 @@ def update(root: Path, home: Path, ch: Path, cj_path: Path, apply: bool, approve
     if apply:
         decl["last_checked"] = now_utc().strftime("%Y-%m-%dT%H:%M:%SZ")
         _write_json(home / HARNESS_FILENAME, decl)
+    return rep
+
+
+def _onoff(v: str) -> bool:
+    s = v.strip().lower()
+    if s in ("on", "true", "yes", "1"):
+        return True
+    if s in ("off", "false", "no", "0"):
+        return False
+    raise argparse.ArgumentTypeError(f"expected on|off, got {v!r}")
+
+
+def set_declared(home: Path, adopted: "bool | None", sync_skills: "bool | None", sync_plugins: "bool | None") -> dict:
+    """Non-interactive setter for the three declared switches (`adopted`, `claude_ai.sync_skills`, `claude_ai.sync_plugins`).
+    With none given it only reports them. Writes harness.json alone (atomic), never settings. -> {declaration, adopted,
+    sync_skills, sync_plugins, changed[], error}; a missing or unreadable harness.json is an error and nothing is written."""
+    decl, derr = load_declaration(home)
+    rep = {"declaration": "none", "adopted": None, "sync_skills": None, "sync_plugins": None, "changed": [], "error": derr}
+    if decl is None:
+        rep["error"] = derr or f"no {HARNESS_FILENAME} in {home}: nothing to set (declare the harness first)"
+        return rep
+    ca = decl.get("claude_ai")
+    if ca is not None and not isinstance(ca, dict):
+        rep["error"] = "harness.json claude_ai is not an object"
+        return rep
+    for key, want, cur in (("adopted", adopted, decl.get("adopted")), ("sync_skills", sync_skills, (ca or {}).get("sync_skills")),
+                           ("sync_plugins", sync_plugins, (ca or {}).get("sync_plugins"))):
+        if want is not None and cur is not want:
+            rep["changed"].append(key)
+            if key == "adopted":
+                decl["adopted"] = want
+            else:
+                decl["claude_ai"] = ca = dict(ca or {}, **{key: want})
+    if rep["changed"]:
+        _write_json(home / HARNESS_FILENAME, decl)
+    rep.update(declaration="adopted" if is_adopted(decl) else "present-not-adopted", adopted=is_adopted(decl),
+               sync_skills=(ca or {}).get("sync_skills"), sync_plugins=(ca or {}).get("sync_plugins"))
     return rep
 
 
@@ -1686,6 +1885,136 @@ def render_plan(plan: dict) -> str:
     return "\n".join(L)
 
 
+# --------------------------------------------------------------------------- mcp (WRITES one key)
+def plan_mcp(root: Path, ch: Path, cj_path: Path, disable=(), enable=(), force_used=()) -> dict:
+    """Dry run of `mcp`: what `projects[<root>].disabledMcpServers` in the claude json becomes. Computed without writing.
+    A server named in `disable` must be live here; one with calls in this repo's session logs is refused unless it is
+    also named in `force_used` (the operator ticked it knowing it is used). `refused` holds every sentence at once."""
+    plan = {"refused": None, "disable": [], "enable": [], "already": [], "used": {}, "forced": [], "before": [], "after": [],
+            "project_key": None, "claude_json": str(cj_path), "notes": []}
+    disable, enable, force_used = list(dict.fromkeys(disable)), list(dict.fromkeys(enable)), list(dict.fromkeys(force_used))
+    why: list = []
+    bad = [n for n in disable + enable + force_used if not isinstance(n, str) or not n.strip() or len(n) > 200 or re.search(r"[\x00-\x1f]", n)]
+    if bad:
+        why.append("a server name is empty, too long or holds a control character")
+    if set(disable) & set(enable):
+        why.append("a server is named to disable AND enable: " + ", ".join(sorted(set(disable) & set(enable))))
+    if set(force_used) - set(disable):
+        why.append("--force-used names a server that is not being disabled: " + ", ".join(sorted(set(force_used) - set(disable))))
+    if not (disable or enable):
+        why.append("no server named: pass --disable NAME and/or --enable NAME")
+    if why:
+        plan["refused"] = "; ".join(why)
+        return plan
+    if not cj_path.is_file():
+        plan["refused"] = f"no {cj_path}: nothing to write (this project's MCP disablement lives there)"
+        return plan
+    m = scan_machine(root, ch, cj_path)
+    if m["errors"]:
+        plan["refused"] = "unreadable settings input: " + "; ".join(m["errors"])
+        return plan
+    key = m["project_key"]
+    if not key:
+        plan["refused"] = f"{cj_path} has no entry for this project ({root}); open Claude Code here once so it makes one"
+        return plan
+    cur = _dict(_dict(m["claude_json"].get("projects")).get(key)).get("disabledMcpServers")
+    if cur is not None and not (isinstance(cur, list) and all(isinstance(x, str) for x in cur)):
+        plan["refused"] = "this project's disabledMcpServers is not a list of names; refusing to rewrite it"
+        return plan
+    cur = list(cur or [])
+    plan["project_key"], plan["before"] = key, cur
+    usage = read_usage(root, ch)
+    if not usage["found"]:
+        plan["notes"].append("no session logs were found for this repo: whether a server is used could not be checked")
+    for n in disable:
+        if n not in m["mcp"]:
+            why.append(f"{n}: not an MCP server this repo loads (known: {', '.join(sorted(m['mcp'])) or 'none'})")
+            continue
+        calls = server_calls(usage, n)
+        if calls:
+            plan["used"][n] = calls
+            if n not in force_used:
+                why.append(f"{n}: used {calls} time(s) in this repo's session logs; refused unless the operator ticks it (--force-used {n})")
+                continue
+            plan["forced"].append(n)
+        (plan["already"] if n in cur else plan["disable"]).append(n)
+    for n in enable:
+        (plan["enable"] if n in cur else plan["already"]).append(n)
+    if why:
+        plan["refused"] = "; ".join(why)
+        return plan
+    plan["after"] = [n for n in cur if n not in plan["enable"]] + [n for n in plan["disable"] if n not in cur]
+    return plan
+
+
+def _without_mcp_key(obj: dict, key: str) -> dict:
+    """A copy of the claude json with this project's disabledMcpServers removed: what must be identical before and after a write."""
+    out = copy.deepcopy(obj)
+    _dict(_dict(out.get("projects")).get(key)).pop("disabledMcpServers", None)
+    return out
+
+
+def apply_mcp(ch: Path, cj_path: Path, plan: dict) -> dict:
+    """Backs up the claude json byte for byte, writes only `projects[key].disabledMcpServers`, re-reads and compares the whole
+    parsed tree minus that key against the tree read before; on any difference the backup is put back and this raises.
+    Refuses when the file changed since it was read (Claude Code writes it too). Returns {backup, wrote[]}."""
+    res = {"backup": None, "wrote": []}
+    if plan["refused"] or not (plan["disable"] or plan["enable"]):
+        return res
+    st0 = cj_path.stat()
+    raw0 = cj_path.read_bytes()
+    try:
+        obj = json.loads(raw0.decode("utf-8"))
+    except ValueError as e:
+        raise RuntimeError(f"refusing to write {cj_path}: not valid JSON ({e})")
+    key = plan["project_key"]
+    proj = _dict(_dict(obj.get("projects")).get(key)) if isinstance(obj, dict) else {}
+    if not proj and not (isinstance(obj, dict) and key in _dict(obj.get("projects"))):
+        raise RuntimeError(f"refusing to write {cj_path}: the project entry is gone")
+    if list(proj.get("disabledMcpServers") or []) != plan["before"]:
+        raise RuntimeError(f"{cj_path} changed since the dry run; nothing was written - re-run")
+    expect_rest = _without_mcp_key(obj, key)
+    stamp = now_utc().strftime("%Y%m%d-%H%M%S-%f")
+    bdir = ch / "backups" / f"harness-mcp-{stamp}"
+    bdir.mkdir(parents=True, exist_ok=True)
+    backup = bdir / cj_path.name
+    shutil.copy2(cj_path, backup)
+    if backup.read_bytes() != raw0:
+        raise RuntimeError(f"backup of {cj_path} did not match the file; nothing was written")
+    res["backup"] = str(bdir)
+    after = cj_path.stat()
+    if (after.st_mtime_ns, after.st_size) != (st0.st_mtime_ns, st0.st_size):
+        raise RuntimeError(f"{cj_path} changed while preparing the write (Claude Code is writing it); nothing was written - re-run")
+    proj["disabledMcpServers"] = list(plan["after"])
+    try:
+        _write_json(cj_path, obj)
+        back, err = _load_json(cj_path)
+    except OSError as e:
+        raise RuntimeError(f"could not write {cj_path}: {e}; nothing was changed")
+    ok = (err is None and isinstance(back, dict) and _without_mcp_key(back, key) == expect_rest
+          and _dict(_dict(back.get("projects")).get(key)).get("disabledMcpServers") == plan["after"])
+    if not ok:
+        shutil.copy2(backup, cj_path)
+        raise RuntimeError(f"the rewritten {cj_path} differs from the original in more than disabledMcpServers; the backup was put back")
+    res["wrote"].append(str(cj_path))
+    return res
+
+
+def render_mcp_plan(plan: dict) -> str:
+    if plan["refused"]:
+        return f"harness mcp: refused - {plan['refused']}"
+    L = [f"harness mcp plan ({plan['claude_json']}, project {plan['project_key']}):"]
+    for n in plan["disable"]:
+        L.append(f"  disable {n}" + (f"  (USED {plan['used'][n]}x in this repo's logs; operator-forced)" if n in plan["forced"] else ""))
+    for n in plan["enable"]:
+        L.append(f"  enable {n}")
+    for n in plan["already"]:
+        L.append(f"  {n}: already as asked")
+    L.append(f"  disabledMcpServers: {plan['before']} -> {plan['after']}")
+    L += [f"  note: {x}" for x in plan["notes"]]
+    return "\n".join(L)
+
+
 # --------------------------------------------------------------------------- canary entry
 def canary_check(home: Path) -> "tuple[list, str | None, bool]":
     """-> (findings, skip_reason | None, applicable). Called by canary.py; reads the REAL machine
@@ -1705,12 +2034,15 @@ def canary_check(home: Path) -> "tuple[list, str | None, bool]":
 # --------------------------------------------------------------------------- CLI
 def main(argv: "list | None" = None) -> int:
     ap = argparse.ArgumentParser(description="Per-project harness file (audit/drift/sync).")
-    ap.add_argument("cmd", choices=("audit", "drift", "offer", "update", "sync", "popup"))
+    ap.add_argument("cmd", choices=("audit", "drift", "offer", "update", "sync", "popup", "set", "mcp", "context"))
     ap.add_argument("--home", default=".gitos", help="the home directory (default: ./.gitos)")
     ap.add_argument("--root", default=None, help="repo root (default: parent of --home)")
     ap.add_argument("--claude-home", default=None)
     ap.add_argument("--claude-json", default=None)
-    ap.add_argument("--context-window", type=int, default=DEFAULT_CONTEXT_WINDOW)
+    ap.add_argument("--context-window", type=int, default=None,
+                    help="the context window in tokens (default: the recorded /context measurement, else the repo's configured "
+                         f"model's window, else {DEFAULT_CONTEXT_WINDOW})")
+    ap.add_argument("--file", default=None, help='context: a saved `claude -p "/context"` output to parse and record')
     ap.add_argument("--listing-chars", type=int, default=None,
                     help="the client's own skill-listing size in chars (/context Skills row or /doctor); "
                          "replaces gitos's estimate of used chars")
@@ -1729,6 +2061,18 @@ def main(argv: "list | None" = None) -> int:
                     help="sync: the operator chose to turn claude.ai plugin sync back on (removes the local false)")
     ap.add_argument("--measure", action="store_true",
                     help="offer: first print the read-only budget summary (the upgrade uses this)")
+    ap.add_argument("--adopted", type=_onoff, default=None, metavar="on|off",
+                    help="set: harness.json `adopted`")
+    ap.add_argument("--sync-skills", type=_onoff, default=None, metavar="on|off",
+                    help="set: harness.json claude_ai.sync_skills")
+    ap.add_argument("--sync-plugins", type=_onoff, default=None, metavar="on|off",
+                    help="set: harness.json claude_ai.sync_plugins")
+    ap.add_argument("--disable", action="append", default=[], metavar="NAME",
+                    help="mcp: add this server to this project's disabledMcpServers (repeatable)")
+    ap.add_argument("--enable", action="append", default=[], metavar="NAME",
+                    help="mcp: remove this server from this project's disabledMcpServers (repeatable)")
+    ap.add_argument("--force-used", action="append", default=[], metavar="NAME",
+                    help="mcp: the operator ticked this server although its tools are used in this repo's session logs")
     a = ap.parse_args(argv)
     try:
         sys.stdout.reconfigure(encoding="utf-8")
@@ -1737,13 +2081,39 @@ def main(argv: "list | None" = None) -> int:
     home = Path(a.home).resolve()
     root = Path(a.root).resolve() if a.root else home.parent
     ch, cj = claude_paths(a.claude_home, a.claude_json)
+    window, window_source = (a.context_window, "flag") if a.context_window else resolve_window(home)
+
+    if a.cmd == "context":
+        if a.file:
+            try:
+                parsed = parse_context(Path(a.file).read_text(encoding="utf-8-sig", errors="replace"))
+            except OSError as e:
+                parsed = {"ok": False, "error": f"cannot read {a.file}: {e.strerror or type(e).__name__}"}
+            rec = record_context_measure(home, parsed) if parsed["ok"] else None
+            print(json.dumps({"ok": parsed["ok"], "error": parsed.get("error"), "measure": rec}, indent=2) if a.json
+                  else (f"recorded: skills {rec['skills_tokens']} tokens of a {rec['window']} window ({rec['model']})" if rec else parsed["error"]))
+            return 0 if parsed["ok"] else 2
+        rec = load_context_measure(home)
+        print(json.dumps({"ok": rec is not None, "measure": rec}, indent=2) if a.json
+              else (f"measured {rec['at']}: skills {rec['skills_tokens']} tokens, window {rec['window']}" if rec else "no /context measurement recorded"))
+        return 0
 
     def emit(obj: object, text: str) -> None:
         print(json.dumps(obj, indent=2, ensure_ascii=False, default=list) if a.json else text)
 
+    if a.cmd == "offer" and a.json:
+        out = {"measure": None, "offer": None}
+        if a.measure:
+            out["measure"] = measure_data(root, home, ch, cj, window, a.listing_chars, window_source)
+        try:
+            out["offer"] = offer(home)
+        except Exception as e:
+            out["offer"] = f"harness: offer not available ({type(e).__name__}: {e})"
+        print(json.dumps(out, indent=2, ensure_ascii=False))
+        return 0
     if a.cmd == "offer":
         if a.measure:
-            print(measure_summary(root, home, ch, cj, a.context_window, a.listing_chars))
+            print(measure_summary(root, home, ch, cj, window, a.listing_chars))
         try:
             line = offer(home)
         except Exception as e:  # --measure runs inside an upgrade: never fail it
@@ -1753,8 +2123,26 @@ def main(argv: "list | None" = None) -> int:
         if line:
             print(line)
         return 0
+    if a.cmd == "set":
+        rep = set_declared(home, a.adopted, a.sync_skills, a.sync_plugins)
+        emit(rep, f"harness set: {rep['error'] or ('changed ' + ', '.join(rep['changed']) if rep['changed'] else 'nothing changed')}"
+                  f" (adopted={rep['adopted']}, sync_skills={rep['sync_skills']}, sync_plugins={rep['sync_plugins']})")
+        return 2 if rep["error"] else 0
+    if a.cmd == "mcp":
+        plan = plan_mcp(root, ch, cj, a.disable, a.enable, a.force_used)
+        res = {"backup": None, "wrote": []}
+        if a.apply and not plan["refused"]:
+            try:
+                res = apply_mcp(ch, cj, plan)
+            except RuntimeError as e:
+                print(f"harness mcp: {e}", file=sys.stderr)
+                return 2
+        tail = ("" if plan["refused"] else f"\napplied: backup={res['backup']} wrote={res['wrote']}" if a.apply
+                else "\n(dry run - pass --apply to write; backup first)")
+        emit({"plan": plan, "applied": bool(res["wrote"]), **res}, render_mcp_plan(plan) + tail)
+        return 2 if plan["refused"] else 0
     if a.cmd == "audit":
-        r = audit(root, home, ch, cj, a.context_window, a.listing_chars)
+        r = audit(root, home, ch, cj, window, a.listing_chars)
         emit(r, render_audit(r))
         return 2 if r["declaration_error"] else 0
     if a.cmd == "drift":
@@ -1775,13 +2163,13 @@ def main(argv: "list | None" = None) -> int:
                           + [f"  {k}: {len(v)} diff line(s)" for k, v in r["diffs"].items()]))
         return 0
     if a.cmd == "popup":
-        r = audit(root, home, ch, cj, a.context_window, a.listing_chars)
+        r = audit(root, home, ch, cj, window, a.listing_chars)
         print(json.dumps(popup_questions(r["removal"], sync=r["claude_ai_sync"]), indent=2,
                          ensure_ascii=False))
         return 0
     confirmed = None
     if a.confirm:
-        r = audit(root, home, ch, cj, a.context_window, a.listing_chars)
+        r = audit(root, home, ch, cj, window, a.listing_chars)
         confirmed = resolve_confirmation(r["removal"], a.confirm, r["listing_budget"]["headroom"])
         for n, why in confirmed["refused"]:
             print(f"harness sync: NOT applied - {n}: {why}", file=sys.stderr)

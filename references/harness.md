@@ -129,6 +129,13 @@ whole auto-update pass off unless `FORCE_AUTOUPDATE_PLUGINS` is set. `audit` rep
   lower bound against the 30-50 band; tool-search state (`ENABLE_TOOL_SEARCH`, forced-off
   conditions); hooks by scope and which reach every repo; subagent definitions; proposed edits;
   the limits below.
+- `context` (writes `<home>/context-measure.json` only): parses a saved `claude -p "/context"` output (`--file`; with none,
+  shows the recorded one) and records the client's own skills token count, model and window. The recorded window then
+  replaces the assumed one in `audit` and `offer --measure`, and `offer --measure --json` carries the figures as `context`
+  (tokens). The listing budget is characters at 1% of the window and `/context` reports tokens after the client applied its
+  own budget, so the two are never compared: a measured listing has no budget or headroom of its own. The file is
+  machine-specific and scaffold git-ignores it. The owner board's Settings, Cleanup tab runs it as Measure now
+  (`references/owner-board.md`).
 - `drift` (read-only; findings gate, notices do not): `skill-undeclared`, `skill-missing`,
   `skill-pin-moved`, `plugin-undeclared`, `plugin-outside-baseline`, `plugin-missing`,
   `plugin-pin-moved`, `plugin-pinned-auto-updates`, `mcp-undeclared`, `connector-undeclared`, `harness-sync-not-off`,

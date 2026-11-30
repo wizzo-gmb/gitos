@@ -16,6 +16,8 @@ export function createOrderPanel(id, { onClose }) {
   r.title = h("h2", { class: "od-title" });
   r.strip = h("gb-strip", { size: "lg" }); r.prog = h("div", { class: "od-prog-text" });
   r.waits = h("div", { class: "od-chips" }); r.blocks = h("div", { class: "od-chips" });
+  r.accText = h("p", { class: "muted small" }); r.accBtns = h("div", { class: "od-quick" });
+  r.accSec = h("section", { class: "od-sec od-accept" }, h("h3", null, "Acceptance"), r.accText, r.accBtns);
   r.depsSec = h("section", { class: "od-sec" }, h("h3", null, "Dependencies"),
     h("div", { class: "od-deprow" }, h("span", null, "Waits on"), r.waits), h("div", { class: "od-deprow" }, h("span", null, "Waited on by"), r.blocks));
   r.slices = h("ol", { class: "od-slices" });
@@ -32,7 +34,7 @@ export function createOrderPanel(id, { onClose }) {
 
   const el = h("div", { class: "od" },
     h("header", { class: "od-head" }, h("div", { class: "od-ids" }, r.id, r.sev, r.state, r.pend), h("div", { class: "od-btns" }, r.acts, r.graph, r.close)),
-    h("div", { class: "od-body" }, r.title, h("div", { class: "od-prog" }, r.strip, r.prog), r.depsSec, r.slicesSec, r.actSec,
+    h("div", { class: "od-body" }, r.title, h("div", { class: "od-prog" }, r.strip, r.prog), r.accSec, r.depsSec, r.slicesSec, r.actSec,
       h("section", { class: "od-sec" }, h("h3", null, "Details"), r.dl, h("div", { class: "od-path" }, r.path, r.copy))));
 r.acts.addEventListener("click", () => { const o = store.order(id); if (o) actionsMenu(r.acts, o); });
 
@@ -47,6 +49,18 @@ r.acts.addEventListener("click", () => { const o = store.order(id); if (o) actio
 
     r.strip.hidden = !o.total; r.prog.hidden = !o.total;
     if (o.total) { r.strip.set(o.slices.map((s) => s.state), "", `${o.done} of ${o.total} slices landed`); setText(r.prog, o.resolved ? `All ${o.total} slices landed` : o.awaiting ? "All slices landed, acceptance open" : `${o.done} of ${o.total} slices landed`); }
+
+    // acceptance: the owner's accept or send-back on an order whose work has landed; an order owed something shows what, and has no Accept
+    r.accSec.hidden = !o.awaiting || !!o.resolved;
+    setText(r.accText, o.ledgerPending ? "Owed: " + o.ledgerPending : o.asked ? "Your request is waiting for the orchestrator." : "The work has landed. Accept it, or send it back with what to change.");
+    const asig = (o.acceptable ? "a" : "") + (o.sendable ? "s" : "");
+    if (r.accBtns.dataset.sig !== asig) {
+      r.accBtns.dataset.sig = asig;
+      const ask = (kind) => () => requestAction(kind, store.order(id));
+      r.accBtns.replaceChildren(...(o.acceptable ? [h("button", { class: "btn sm primary", type: "button", "data-act": "accept", onclick: ask("accept") }, icon("check"), "Accept")] : []),
+        ...(o.sendable ? [h("button", { class: "btn sm", type: "button", "data-act": "send-back", onclick: ask("send-back") }, icon("history"), "Send back")] : []));
+    }
+    r.accBtns.hidden = !asig;
 
     // dependencies
     const dep = (ids) => ids.length ? ids.map((x) => chipLink(x.includes("/") ? "WO-" + x.replace("/", " ") : "WO-" + x, () => go("order/" + x.split("/")[0]))) : [h("span", { class: "g-none" }, "nothing")];

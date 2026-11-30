@@ -60,7 +60,9 @@ each reply**. Slipped / stale → the reinjection ladder: SKILL.md → *Canary*.
    result is reported as itself, never as a pass.
    **Iterate narrow, run the whole suite once.** While working, run only the part of the test suite your change
    touches (a runner's `--area` / `--gate` selection, or one test file); run the full suite once at the end, in the
-   foreground with a time limit, and do not poll it. Read the one test area you changed, not the whole suite.
+   foreground with a time limit, and do not poll it. Never pipe a test run through `tail`, `head` or any filter that drops
+   lines or the exit code, and read the exit code. When a repo's runner is noisy, save its full output to a file and search
+   the file for failures; a noisy runner you meet is a note for the orchestrator (a follow-up order to bring it under (p)). Read the one test area you changed, not the whole suite.
    **Writing tests** follows `references/disciplines.md` (p): by area, files under the line limit, isolated, behaviour not wording.
 3. **Fill the work-order's Implementer notes** on completion — deviations, surprises, durable
    facts, process notes, follow-ups. This is your only write-back channel; "nothing notable" is a

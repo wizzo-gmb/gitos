@@ -2,7 +2,7 @@
    indicator and the toasts for live events. It mounts each view as a custom element; a view is one row of ENGINE. */
 import { h, icon, setText, viewTransition, toast, fuzzy, LABELS } from "./ui.js";
 import "./graph.js";
-import { store } from "./store.js";
+import { store, acceptCount } from "./store.js";
 import { route, go, openOrder, viewHash, hashOf } from "./shared.js";
 import { createOrderPanel } from "./drawer.js";
 import { actionLabel, orderActionItems } from "./actions.js";
@@ -12,11 +12,13 @@ import { actionLabel, orderActionItems } from "./actions.js";
 const openCount = () => store.orders().length;
 const ENGINE = [
   { path: "work/list", tag: "gb-view-list", load: () => import("./views/work-list.js"), label: "List", icon: "list", group: "Work", crumb: ["Work", "List"], key: "l", count: openCount },
-  { path: "work/board", tag: "gb-view-board", load: () => import("./views/work-board.js"), label: "Board", icon: "board", group: "Work", crumb: ["Work", "Board"], key: "b" },
+  { path: "work/board", tag: "gb-view-board", load: () => import("./views/work-board.js"), label: "Board", icon: "board", group: "Work", crumb: ["Work", "Board"], key: "b", count: acceptCount, hot: true },
   { path: "work/graph", tag: "gb-view-graph", load: () => import("./views/work-graph.js"), label: "Graph", icon: "graph", group: "Work", crumb: ["Work", "Graph"], key: "g" },
   { path: "sprints", tag: "gb-view-sprints", load: () => import("./views/sprints.js"), label: "Sprints", icon: "sprint", crumb: ["Sprints"], key: "s", count: () => store.state.sprints.filter((s) => s.state === "running" || s.state === "closing").length },
   { path: "decisions", tag: "gb-view-decisions", load: () => import("./views/decisions.js"), label: "Decisions", icon: "decision", crumb: ["Decisions"], key: "d", tabs: true },
   { path: "loose-ends", tag: "gb-view-loose-ends", load: () => import("./views/loose-ends.js"), label: "Loose ends", icon: "inbox", crumb: ["Loose ends"], key: "e", count: () => store.state.looseEnds.count },
+  { path: "managed", tag: "gb-view-managed", load: () => import("./views/managed.js"), label: "Managed windows", icon: "layers", crumb: ["Managed windows"], key: "m" },
+  { path: "settings", tag: "gb-view-settings", load: () => import("./views/settings.js"), label: "Settings", icon: "layers", crumb: ["Settings"], key: "t" },
 ];
 
 /* A hub (WO-153/S7) adds the `all` view: one row per repo, counts only. Each repo is a scope (#/r/<tab>/...): the same views over that
@@ -123,20 +125,18 @@ $("scrim").addEventListener("click", () => document.body.classList.remove("nav-o
 /* ---------------------------------------------------------------- sidebar */
 const needs = (tab) => store.state.cards.filter((c) => c.tab === tab && c.status === "needs").length;
 
-/* What the sidebar lists now: each engine view (a `tabs` view once per card tab), then the repo's own views. `id` is stable, so a count updates in place and the list is rebuilt only when it changes. */
+/* What the sidebar lists now: each engine view (a `tabs` view once, its other card tabs indented under it as "<Tab> decisions"), then the repo's own views. `id` is stable, so a count updates in place and the list is rebuilt only when it changes. */
 function navItems() {
   const st = store.state, items = [];
-  const extra = [];
   if (st.hub) {   // where the page is: all repos, the hub's own home, or one repo (each switch is an address of its own)
     items.push({ id: "hub:all", abs: true, scope: null, path: "all", label: "All repos", icon: "layers", group: "Repos", count: () => store.state.repos.length, key: "" });
     items.push({ id: "hub:own", abs: true, scope: null, path: "work/list", label: "This hub", icon: "home", group: "Repos", count: null, key: "" });
     for (const r of st.repos) if (TAB.test(r.tab)) items.push({ id: "hub:" + r.tab, abs: true, scope: r.tab, path: "work/list", label: r.name || r.tab, icon: "folder", group: "Repos", count: null, key: "" });
   }
   for (const d of ENGINE) {
-    if (d.tabs) st.tabs.forEach((t, i) => (i ? extra : items).push({ id: `${d.path}:${t}`, path: d.path, query: i ? "tab=" + t : "", tab: t, label: i ? label(t) : d.label, icon: d.icon, group: i ? "Cards" : undefined, count: () => needs(t), hot: true, key: i ? "" : d.key }));
-    else items.push({ id: d.path, path: d.path, query: "", label: d.label, icon: d.icon, group: d.group, count: d.count, key: d.key });
+    if (d.tabs) st.tabs.forEach((t, i) => items.push({ id: `${d.path}:${t}`, path: d.path, query: i ? "tab=" + t : "", tab: t, label: i ? label(t) + " decisions" : d.label, icon: d.icon, sub: !!i, count: () => needs(t), hot: true, key: i ? "" : d.key }));
+    else items.push({ id: d.path, path: d.path, query: "", label: d.label, icon: d.icon, group: d.group, count: d.count, hot: d.hot, key: d.key });
   }
-  items.push(...extra);
   repoViews().map((v) => ({ v, r: repo.get(v.name) })).sort((a, b) => a.r.meta.position - b.r.meta.position || a.v.name.localeCompare(b.v.name))
     .forEach(({ v, r }) => items.push({ id: "repo:" + v.name, path: "repo/" + v.name, query: "", label: r.meta.title, icon: r.meta.icon, group: "This repo", count: null }));
   return items;
@@ -155,7 +155,7 @@ function buildNav() {
       if (group && !it.group) nav.append(h("div", { class: "nav-sep" }));
       group = it.group; if (group) nav.append(h("div", { class: "nav-label" }, group));
     }
-    const a = h("a", { class: "nav-item", href: hashOf(it.path + (it.query ? "?" + it.query : ""), it.abs ? it.scope : route.scope), dataset: { id: it.id } }, icon(it.icon), h("span", null, it.label));
+    const a = h("a", { class: it.sub ? "nav-item sub" : "nav-item", href: hashOf(it.path + (it.query ? "?" + it.query : ""), it.abs ? it.scope : route.scope), dataset: { id: it.id } }, icon(it.icon), h("span", null, it.label));
     if (it.count) { const c = h("span", { class: "count" }, "0"); a.append(c); counts.set(it.id, { el: c, last: null }); }
     nav.append(a);
   }
@@ -187,7 +187,7 @@ function syncNav() {
   const d = defFor(route.view);
   const cur = items.find((i) => !i.abs && isCurrent(i));
   const repoName = route.scope ? store.state.repos.find((r) => r.tab === route.scope)?.name || route.scope : "";
-  const parts = [...(repoName ? [repoName] : []), ...(d ? (cur?.tab ? ["Cards", cur.label] : d.crumb) : ["Board"])];
+  const parts = [...(repoName ? [repoName] : []), ...(d ? (cur?.sub ? [d.label, cur.label] : d.crumb) : ["Board"])];
   $("crumbs").replaceChildren(h("span", { class: "dim" }, "gitos"), icon("right"), ...parts.flatMap((p, i) => [...(i ? [icon("right")] : []), h("span", { class: i === parts.length - 1 ? "cur" : "dim" }, p)]));
   document.title = `${cur ? cur.label : d ? d.label : "Board"}${repoName ? " · " + repoName : ""} · ${BASE_TITLE}`;
 }
@@ -196,7 +196,7 @@ function syncNav() {
 function syncFoot() {
   const st = store.state, c = st.canary || {};
   const canary = st.tab ? "" : c.total == null ? "Canary: not run yet" : c.total === 0 ? "Canary: clean" : `Canary: ${c.total} finding${c.total === 1 ? "" : "s"}`;
-  const lines = [st.name || "", st.host ? `${st.where} · ${st.host}:${st.port}` : "", [st.engine ? `Engine ${st.engine}` : "", canary].filter(Boolean).join(" · ")];
+  const lines = [st.name || "", st.host ? `${st.where} · ${st.host}:${st.port}` : "", [st.engine ? `Engine ${st.engine}` : "", canary, !st.tab && c.unrouted > 0 ? `${c.unrouted} unrouted dispatch${c.unrouted === 1 ? "" : "es"}` : ""].filter(Boolean).join(" · ")];
   if (st.errors.length) lines.push(`${st.errors.length} read error${st.errors.length === 1 ? "" : "s"}: ${st.errors[0].section}`);
   const foot = $("side-foot");
   const sig = lines.join("\n");
@@ -224,7 +224,7 @@ function parseHash() {
   const [pth, qs = ""] = (raw || "/" + dflt).split("?");
   const parts = pth.split("/").filter(Boolean);
   if (parts[0] === "order" && parts[1]) return { kind: "order", id: parts[1].replace(/^WO-/i, ""), scope, fix };
-  const path = parts.join("/");
+  const path = parts[0] === "settings" && parts.length === 2 ? "settings" : parts.join("/");   // `#/settings/<section>`: the view reads the section itself
   return defFor(path) ? { kind: "view", path, query: qs, scope, fix } : { kind: "view", path: dflt, query: "", fix: true, scope };
 }
 
@@ -346,7 +346,7 @@ const nameOf = (o) => `WO-${o.id}  ${o.title}`;
 palette.source = (q) => {
   const score = (it) => { const hay = [it.label, it.sub, it.kw].filter(Boolean).join(" "); const f = fuzzy(q, hay); if (!f.score) return null; const lf = fuzzy(q, it.label); return { ...it, s: f.score, ranges: lf.score ? lf.ranges : null }; };
   const pick = (list) => list.map(score).filter(Boolean).sort((a, b) => (q ? b.s - a.s : 0));
-  const views = items.map((it) => ({ label: it.label, sub: it.tab ? "Cards" : it.group || "", icon: it.icon, hint: it.key ? "g " + it.key : "", kw: "go open view", run: () => go(it.path + (it.query ? "?" + it.query : ""), it.abs ? it.scope : undefined) }));
+  const views = items.map((it) => ({ label: it.label, sub: it.sub ? "Decisions" : it.group || "", icon: it.icon, hint: it.key ? "g " + it.key : "", kw: "go open view", run: () => go(it.path + (it.query ? "?" + it.query : ""), it.abs ? it.scope : undefined) }));
   const orders = store.orders().map((o) => ({ label: nameOf(o), sub: LABELS[o.status], icon: "file", kw: o.sev + " " + (o.evidence || ""), run: () => openOrder(o.id) }));
   const cur = route.drawer ? store.order(route.drawer) : null;
   const acts = [

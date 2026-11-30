@@ -98,6 +98,9 @@ a fresh window is the **Assessor**, not the orchestrator and not the diagnostic.
 the diagnostic: it asks what is broken; the assessor asks whether the work serves the goal. Only the operator starts it (an orchestrator never dispatches one), and it refuses while a
 sprint runs or `<home>/sprint/STATE.md` is unfolded. Full brief: `references/roles/assessor.md`.
 
+**Managed windows.** A window launched by `gitos-orchestrator.py` or `gitos-assessor.py` is that role as usual; its
+rotation, "rotate now" and quiet mode are in `references/managed.md`.
+
 **Implementer entry — the common "fresh window on a work-order" case.** If the operator points you
 at *one specific work-order to execute it* ("implement `wo_046`", "do this WO", a new window opened on
 a single work-order file), you are the **Implementer**, not the orchestrator. Do **not** bootstrap the
@@ -284,7 +287,7 @@ answer not on the list is `unsure`, never a "no"; the orchestrator confirms ever
 
 ## Disciplines
 
-Fourteen transferable rules, (a)-(n), each a letter and a name so a work-order or a review can cite it. The
+Sixteen transferable rules, (a)-(p), each a letter and a name so a work-order or a review can cite it. The
 one-line index is at the top of `references/disciplines.md`; each role cites the letter at the step where it
 applies.
 
@@ -312,6 +315,7 @@ applies.
 - `references/orchestrator/` — the orchestrator's step files (dispatch, resolve, checkpoint, drain, harness removals, brain, authoring, first action, federation), each opened when its step starts; the trigger table is in `references/roles/orchestrator.md`.
 - `references/owner-board.md` — the local owner board in every home (`<home>/board/board.py ensure`): a plan, a send, a `claim()` approval and anything asked while the operator is away are cards there (a single in-window question is asked in chat); CLI, module API, consent, security. <!-- rule:skill-board-pointer -->
 - `references/sprint.md` — sprint mode for the operator: `scripts/gitos-sprint.py [REPO] --autocompact --effort --model`, a visible session that rotates itself, the board's `sprint` tab and Stop card, Ctrl-C, the preflight refusals (the orchestrator's in-session rules: `references/orchestrator/sprint.md`).
+- `references/managed.md` — managed orchestrator and assessor windows: the two drivers, `managed-defaults.json`, rotation and rotate now, quiet mode, setup.
 - `references/disciplines.md` — the transferable engineering disciplines (the war-stories, with the why).
 - `references/glossary.md` — the lexicon: one meaning per term of art (the source of truth).
 - `scripts/scaffold.py` — lays the `.gitos/` tree + brain (idempotent).
