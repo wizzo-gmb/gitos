@@ -503,13 +503,28 @@ def set_quiet(home, role, on, why="set"):
         return False
 
 
+QUIET_ASSESSOR_TAIL = (" A side assessor's ruling is the work, not chat: send it to the asker with SendMessage and record it with "
+                       "`side_assessor.py record-ruling` (tool calls), then answer with the marker line only.")
+INBOUND_HEADS = ("GITOS-ASK", "GITOS-RULING", "GITOS-PUSHBACK")   # the first word of a side-assessor message (scripts/side_assessor.py)
+INBOUND_WRAPPER = re.compile(r"(?i)^\W{0,4}(message from @|cross-session[- ]message|a message from another session)")
+
+
+def is_inbound_message(prompt):
+    """Whether a prompt is a message another session sent rather than the operator typing. The first-party docs say such a message fires
+    `UserPromptSubmit` but not what its `prompt` text looks like, so the rule is the conservative one: a line that opens with a side-assessor
+    message head, or text that opens with an inbound-message wrapper. Anything else counts as typing."""
+    if not isinstance(prompt, str):
+        return False
+    return any(line.strip().startswith(INBOUND_HEADS) for line in prompt.splitlines()) or bool(INBOUND_WRAPPER.match(prompt.lstrip()))
+
+
 def quiet_text(role):
     """The directive a quiet window is given on every prompt that leaves the flag set (references/managed.md, Quiet mode)."""
     return (f"gitos quiet mode ({role}): the operator is not reading this window now, so answer with your role marker line and nothing "
             f"else, `[gitos \u00b7 {role} \u00b7 <focus> \u00b7 quiet]` (recompute <focus>, never drop the marker), then do the work with tools. "
             "Anything the operator must see or decide goes to a card on the owner board (references/owner-board.md); a rotation notice goes "
             f"to the board and to {Path(MANAGED_DIR) / f'log-{role}.jsonl'}, not into chat. When the operator types here the flag clears and you "
-            "answer in full again; to go quiet again they say `quiet`.")
+            "answer in full again; to go quiet again they say `quiet`." + (QUIET_ASSESSOR_TAIL if role == "assessor" else ""))
 
 
 def managed_rotation_text(home, role, why=""):
@@ -1286,7 +1301,7 @@ def is_rotate_word(prompt):
 def prompt_output(payload):
     """The `UserPromptSubmit` JSON for a prompt typed in a managed window, or None for no output. Only the window whose GITOS_MANAGED_ROLE
     names the role is touched, and only its own flag: the operator typing `quiet` sets it (and the directive is given); any other typed
-    prompt clears it; the driver's own prompts (DRIVER_PROMPT) leave it as it is and, when it is set, carry the directive again, which is
+    prompt clears it; the driver's own prompts (DRIVER_PROMPT) and a message another session sent (`is_inbound_message`) leave it as it is and, when it is set, carry the directive again, which is
     how a fresh session after a rotation is quiet. An unmanaged window, a sprint session and a payload with no text touch nothing."""
     role = managed_role()
     if not role or in_sprint() or not isinstance(payload, dict) or not isinstance(payload.get("prompt"), str):
@@ -1296,8 +1311,8 @@ def prompt_output(payload):
         return None
     home = found[0]
     prompt = payload["prompt"]
-    if prompt.startswith(DRIVER_PROMPT):
-        quiet = is_quiet(home, role)
+    if prompt.startswith(DRIVER_PROMPT) or is_inbound_message(prompt):
+        quiet = is_quiet(home, role)                 # the driver's own prompt or another session's message: not the operator typing
     elif is_quiet_word(prompt):
         quiet = set_quiet(home, role, True, "operator said quiet")
     elif is_rotate_word(prompt):

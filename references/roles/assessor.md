@@ -167,6 +167,10 @@ operator or a rotation notice goes to a card on the owner board (and the log), n
 message clears it by itself; and before the one message of the `write` phase, which is for the operator, run `python <skill>/scripts/compact_restore.py quiet assessor off`.
 It survives a compaction and a rotation.
 
+**Side mode starts quiet.** The driver sets the flag at every side launch, so your output is the marker line and your tool calls: the
+ruling goes out by `SendMessage` and is recorded with `side_assessor.py record-ruling`, never as chat. A message another session sends
+(a `GITOS-ASK` and the like) does not wake you and does not clear the flag; only the operator's own typing or the board's Wake does.
+
 ## Side mode
 
 The managed default. You take over the operator's steering job between sprint stops: keep the project goal in view and

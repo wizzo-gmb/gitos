@@ -22,7 +22,8 @@ named `fixtures`, `testdata` or `__snapshots__`.
 
 It also finds the repo's test runners and reads each one statically (discipline (p), the output rule; v79's
 `audit: test output`). A runner is a Python file named `selftest*.py`, `run_tests*.py`, `run_all*.py`, `test_runner*.py`
-or `*_runner.py` outside a test directory, or one the config lists under `"runners"` (globs, as `patterns`). It is a
+or `*_runner.py` outside a test directory (a `*_runner.py` counts only with an entry point and test use, and none under
+vendored, environment or hidden directories), or one the config lists under `"runners"` (globs, as `patterns`). It is a
 finding when the file prints a pass line per test (a print that holds PASS/OK inside a loop and is not guarded by a
 verbose, quiet or failure test) or has no non-zero exit. A runner it cannot read as Python (a shell script, a
 `package.json` test script) is reported as not decidable, with the advice to run it once, save the output to a file and
@@ -46,11 +47,14 @@ LINE_LIMIT = 1500
 FIXTURE_BYTES = 1024 * 1024
 HOMES = (".gitos", ".pipeline", "outputs/debug")
 SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv", "target", "dist", "build", ".tox",
-             ".mypy_cache", ".pytest_cache", ".ruff_cache", ".next", ".claude", ".idea", ".vscode"}
+             ".mypy_cache", ".pytest_cache", ".ruff_cache", ".next", ".claude", ".idea", ".vscode", "site-packages"}
+VENDOR_DIRS = {"vendor", "vendored", "third_party", "third-party", "site-packages"}
 TEST_DIRS = {"tests", "test", "__tests__", "spec"}
 FIXTURE_DIRS = TEST_DIRS | {"fixtures", "testdata", "__snapshots__"}
 SOURCE_EXT = {".py", ".rs", ".go", ".js", ".jsx", ".ts", ".tsx", ".java", ".kt", ".rb", ".cs"}
 RUNNER_RE = re.compile(r"^(selftest[\w.-]*|run_?tests?[\w-]*|run_all[\w-]*|test_?runner[\w-]*|[\w-]*_runner)\.py$")
+NAMED_RUNNER_RE = re.compile(r"^(selftest[\w.-]*|run_?tests?[\w-]*|run_all[\w-]*|test_?runner[\w-]*)\.py$")
+TEST_USE_RE = re.compile(r"test_|_test|test\*|tests?/|pytest|unittest")
 SHELL_RUNNER_RE = re.compile(r"^run[_-]?tests?\.(sh|ps1|bat|cmd)$")
 PASS_WORD_RE = re.compile(r"\b(PASS|PASSED|OK|ok|pass)\b|\u2713")
 GUARD_RE = re.compile(r"verbose|debug|quiet|fail|err|bad|\bnot\b", re.I)
@@ -106,14 +110,26 @@ def _nonzero(arg) -> bool:
 
 def read_runner(text: str) -> dict:
     """What a Python runner's source shows: the lines that print a pass line per test, and whether it can exit non-zero.
-    {"noisy": [line numbers], "exits": bool}, or {"error": why} when it does not parse."""
+    {"noisy": [line numbers], "exits": bool, "entry": bool, "tests": bool}, or {"error": why} when it does not parse."""
     try:
         tree = ast.parse(text)
     except (SyntaxError, ValueError) as e:
         return {"error": f"not parseable as Python ({e.__class__.__name__})"}
     noisy: list = []
     exits = False
+    entry = tests = False
     loops = (ast.For, ast.AsyncFor, ast.While, ast.ListComp, ast.GeneratorExp, ast.SetComp, ast.DictComp)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.If) and "__main__" in (ast.get_source_segment(text, node.test) or "")                 and "__name__" in (ast.get_source_segment(text, node.test) or ""):
+            entry = True
+        elif isinstance(node, ast.FunctionDef) and node.name == "main" and node in tree.body:
+            entry = True
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            mods = [a.name for a in node.names] if isinstance(node, ast.Import) else [node.module or ""]
+            if any(m.split(".")[0] in ("unittest", "pytest") for m in mods):
+                tests = True
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str) and TEST_USE_RE.search(node.value):
+            tests = True
     for call, stack in _calls(tree):
         name = call.func.id if isinstance(call.func, ast.Name) else getattr(call.func, "attr", "")
         if name in ("exit", "_exit", "SystemExit") and call.args and _nonzero(call.args[0]):
@@ -125,11 +141,12 @@ def read_runner(text: str) -> dict:
             guards = [ast.get_source_segment(text, a.test) or "" for a in stack if isinstance(a, ast.If)]
             if not any(GUARD_RE.search(g) for g in guards):
                 noisy.append(call.lineno)
-    return {"noisy": sorted(set(noisy)), "exits": exits}
+    return {"noisy": sorted(set(noisy)), "exits": exits, "entry": entry, "tests": tests}
 
 
-def find_runners(root: Path, rels: list) -> dict:
-    """Read each candidate runner. {"read": [(rel, reading)], "undecided": [(rel, why)], "unreadable": [rel]}."""
+def find_runners(root: Path, rels: list, loose: set = frozenset()) -> dict:
+    """Read each candidate runner; a `loose` one (matched by a generic `*_runner.py` name alone) counts only with an entry point
+    and test use. {"read": [(rel, reading)], "undecided": [(rel, why)], "unreadable": [rel]}."""
     out: dict = {"read": [], "undecided": [], "unreadable": []}
     for rel in rels:
         name = rel.rsplit("/", 1)[-1]
@@ -154,6 +171,8 @@ def find_runners(root: Path, rels: list) -> dict:
         r = read_runner(text)
         if "error" in r:
             out["undecided"].append((rel, r["error"]))
+        elif rel in loose and not (r["entry"] and r["tests"]):
+            continue
         else:
             out["read"].append((rel, r))
     return out
@@ -163,6 +182,7 @@ def audit(root: Path, line_limit: int, fixture_bytes: int, patterns: list, ignor
     areas: dict = {}
     unreadable: list = []
     runner_rels: list = []
+    loose: set = set()
     runner_pats = [str(p) for p in runners or []]
 
     def slot(a: str) -> dict:
@@ -180,9 +200,14 @@ def audit(root: Path, line_limit: int, fixture_bytes: int, patterns: list, ignor
                 unreadable.append(rel)
                 continue
             in_test_dir = any(d in TEST_DIRS for d in parts[:-1])
-            if (any(fnmatch.fnmatchcase(rel if "/" in p else fn, p) for p in runner_pats)
-                    or (not in_test_dir and (RUNNER_RE.match(fn) or SHELL_RUNNER_RE.match(fn) or fn == "package.json"))):
+            configured = any(fnmatch.fnmatchcase(rel if "/" in p else fn, p) for p in runner_pats)
+            hidden = any(d.startswith(".") and d not in (".gitos", ".pipeline") for d in parts[:-1])
+            vendored = hidden or any(d in VENDOR_DIRS for d in parts[:-1])
+            if configured or (not in_test_dir and not vendored
+                              and (RUNNER_RE.match(fn) or SHELL_RUNNER_RE.match(fn) or fn == "package.json")):
                 runner_rels.append(rel)
+                if not configured and RUNNER_RE.match(fn) and not NAMED_RUNNER_RE.match(fn):
+                    loose.add(rel)
             if is_test_file(rel, parts, patterns):
                 try:
                     with open(full, "rb") as f:
@@ -199,7 +224,7 @@ def audit(root: Path, line_limit: int, fixture_bytes: int, patterns: list, ignor
                     s["over"].append((rel, lines))
             elif size > fixture_bytes and any(d in FIXTURE_DIRS for d in parts[:-1]):
                 slot(area_of(parts))["fixtures"].append((rel, size))
-    return {"areas": areas, "unreadable": unreadable, "runners": find_runners(root, runner_rels)}
+    return {"areas": areas, "unreadable": unreadable, "runners": find_runners(root, runner_rels, loose)}
 
 
 def render(result: dict, line_limit: int, fixture_bytes: int) -> str:

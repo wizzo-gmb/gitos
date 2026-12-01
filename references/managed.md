@@ -158,7 +158,11 @@ compaction, rotation and a driver relaunch.
   button. The session also sets it by rule when work gets under way (`references/roles/orchestrator.md`,
   `references/roles/assessor.md`).
 - **Clear:** type anything else to that window (it wakes only that window); or the same command with `off`; or the
-  board's Wake button. The drivers' own prompts do not clear it.
+  board's Wake button. The drivers' own prompts and a message another session sends it do not clear it (a message
+  shaped like a side-assessor ask, or opening with an inbound-message wrapper, counts as another session's).
+- **Side assessor:** its driver sets the flag at every side launch, so the window starts quiet and an ask does not wake
+  it; its rulings go out as tool calls (`SendMessage`, `record-ruling`), not chat. The board's Managed windows card for it
+  has the same Quiet / Wake button.
 
 `python <skill>/scripts/compact_restore.py windows [root | --home H]` prints both windows' state as JSON (running, pid,
 quiet, pending, rotating, rotations, resume file and age); the board's Managed windows tab reads the same.

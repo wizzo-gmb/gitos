@@ -195,6 +195,8 @@ def main(argv=None, env=None, ops_factory=None) -> int:
         return launch_window(args, root, env)
     mode = MODE_ASSESSMENT if args.assessment else MODE_SIDE
     name = sup.session_name(home, ASSESSMENT_LABEL if args.assessment else SIDE_LABEL)
+    if mode == MODE_SIDE:
+        compact_restore.set_quiet(home, ROLE, True, "side assessor starts quiet")
     ops = (ops_factory or sup.Ops)(root, home, env, claude)
     return sup.ManagedWindow(args, root, home, env, ops, claude, role=ROLE, prompt=lambda n: prompt_for(n, args.assessment, name, home),
                              sources=sources, prog=PROG, name=name, lock_info={"mode": mode, "name": name},

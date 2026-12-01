@@ -103,6 +103,7 @@ class ViewManaged extends HTMLElement {
       [h("p", { class: "muted small" }, d.assessment_running ? "An assessment window is running (assessment mode), not a side assessor. " : "", "Resume: ", h("code", null, "assessments/RESUME.md"),
         run && d.sprints_live.length ? " · beside a running sprint" : "", h("br"), `Rotations ${s.rotations || 0}`), this.where("side-assessor")],
       [this.btn("Check", () => this.ask({ title: "Check", body: `Checks that ${name} is alive: its pid, session, mode and when its log last changed. No message is sent.`, confirm: "Check" }, { action: "ping", role: "side-assessor" }, "Checked"), !run),
+        this.btn(s.quiet ? "Wake" : "Quiet", () => this.windowAct("assessor", s.quiet ? "wake" : "quiet", s.quiet ? "Window woken" : "Window set quiet"), !run),
         this.btn("Rotate now", () => this.windowAct("assessor", "rotate", "Rotation requested"), !run || s.pending || s.rotating),
         this.btn("Stop", () => this.ask({ title: `Stop the ${stop[1]}?`, body: "It gets /exit at its next turn end and its driver ends. Its resume file stays.", confirm: "Stop", danger: true }, { action: "stop", role: stop[0] }, "Stopped"), !run && !d.assessment_running)]);
   }

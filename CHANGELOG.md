@@ -18,6 +18,12 @@ version exists in the range `(min_compatible_engine, target_version]`.
 
 ---
 
+## v80 — 2026-11-30
+breaking: no
+
+- Side assessor starts quiet at every side launch, an incoming ask or ruling message does not wake it, and its Managed windows card has the Quiet / Wake button (WO-188)
+- `audit_tests.py` no longer reports a generic `*_runner.py` without an entry point and test use, and skips vendored and site-packages trees (WO-189)
+
 ## v79 — 2026-11-30
 breaking: no
 audit: test output (scripts/audit_tests.py)
