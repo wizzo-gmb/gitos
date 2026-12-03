@@ -9,8 +9,9 @@ import { pageHead, queryParams, setQuery } from "../shared.js";
 const ID = /^\d{8}-\d{6}-\d{6}-[0-9a-f]{4}$/;
 const GROUPS = [["close", "Close or keep open"], ["decision", "Decisions"], ["action", "Your actions"], ["parked", "Parked work"]];
 const STATUS = [["needs", "Needs you"], ["answered", "Answered"], ["closed", "Closed"]];
-const SETTLED = ["settled", "Settled with the assessor"];     // the sprint tab only: cards the side assessor settled (closed, `settled_by`), with Override
+const SETTLED = ["settled", "Settled with the assessor"];     // every card tab: the side assessor's rulings from the rulings record (`state.rulings`), with Override
 const SPRINT_TAB = "sprint";
+const BINDING = ["SIGNED", "RULED", "REAFFIRMED", "CHANGED"];
 const isSettled = (c) => c.settled_by === "side-assessor" && c.status === "closed";
 const RECORDS = ["records", "Records"];     // the brain's decision records: listed on the first tab only, they belong to no card tab
 const RECORD_STATUS = [["active", "Active"], ["superseded", "Superseded"]];
@@ -166,7 +167,7 @@ class ViewDecisions extends HTMLElement {
   /* The sections of the segmented control: the card statuses, and Records on the first tab. */
   sections() {
     if (this.tab === SPRINT_TAB) return [["needs", "For you"], ...STATUS.slice(1), SETTLED];
-    return this.tab === store.state.tabs[0] ? [...STATUS, RECORDS] : STATUS;
+    return this.tab === store.state.tabs[0] ? [...STATUS, SETTLED, RECORDS] : [...STATUS, SETTLED];
   }
 
   buildRecords() {
@@ -222,23 +223,25 @@ class ViewDecisions extends HTMLElement {
     catch { toast({ title: "Copy failed", kind: "warn", icon: "alert", life: 4000 }); }
   }
 
-  /* The decisions the side assessor settled: one row each (ruling, what, who asked, when) with Override. An override is the owner's note on this tab,
-     naming the ruling; the orchestrator writes it into the order and the sprint follows it from its next step. */
-  renderSettled(cards) {
-    const rows = cards.map((c) => h("tr", { "data-ruling": c.ruling || "" },
-      h("td", null, h("b", null, c.ruling || "ruling")), h("td", null, c.title, h("br"), h("small", { class: "muted" }, c.closed ? c.closed.outcome : "")),
-      h("td", null, c.asked_by || ""), h("td", null, c.closed ? when(c.closed.at) : ""),
-      h("td", null, h("button", { class: "btn", type: "button", onclick: () => this.override(c) }, "Override"))));
-    this.settledEl.replaceChildren(cards.length
+  /* The rulings the side assessor made (decisions and plan sign-offs, from the rulings record): one row each (ruling, what, who asked, when) with
+     Override where one applies: a binding word the owner has not overridden. An override is the owner's note on this tab, naming the ruling;
+     the orchestrator writes it into the order and the sprint follows it from its next step. */
+  renderSettled(rulings) {
+    const rows = rulings.map((c) => h("tr", { "data-ruling": c.id },
+      h("td", null, h("b", null, c.id)), h("td", null, `${c.word} ${c.kind} ${c.ref}`.replace(/\s+/g, " ")),
+      h("td", null, c.from || ""), h("td", null, c.at ? when(c.at) : ""),
+      h("td", null, c.overridden ? h("small", { class: "muted" }, "Owner: " + c.owner)
+        : BINDING.includes(c.word) ? h("button", { class: "btn", type: "button", onclick: () => this.override(c) }, "Override") : "")));
+    this.settledEl.replaceChildren(rulings.length
       ? h("table", { class: "dc-t" }, h("thead", null, h("tr", null, ["Ruling", "On", "Asked by", "When", ""].map((x) => h("th", null, x)))), h("tbody", null, rows))
-      : h("p", { class: "muted" }, "Nothing settled with the assessor yet."));
+      : h("p", { class: "muted" }, "No assessor ruling yet. Decisions and plan sign-offs the side assessor settled appear here."));
   }
   async override(c) {
     const got = await confirmDialog({ title: "Override this ruling?", body: "Your answer replaces the assessor's. The orchestrator writes it into the order file under the ruling and the sprint follows it from its next step.",
       fields: [{ name: "text", label: "Your decision", type: "textarea", required: true }], confirm: "Override" });
     if (!got) return;
     try {
-      await store.post("/api/note", { note: `Override of ${c.ruling || "the assessor's ruling"} (${c.title}): ${got.text}`, tab: c.tab });
+      await store.post("/api/note", { note: `Override of ${c.id} (${c.word} ${c.ref}): ${got.text}`, tab: this.tab });
       toast({ title: "Override saved for Claude", kind: "action", icon: "checkc", life: 3500 });
     } catch (err) { toast({ title: "Not saved", body: err.message, kind: "warn", icon: "alert", life: 7000 }); }
   }
@@ -247,7 +250,7 @@ class ViewDecisions extends HTMLElement {
     const st = store.state;
     if (!st.tabs.includes(this.tab)) { this.tab = st.tabs[0]; this.head.title(tabLabel(this.tab)); }
     const inTab = st.cards.filter((c) => c.tab === this.tab);
-    const count = (k) => (k === SETTLED[0] ? inTab.filter(isSettled).length : inTab.filter((c) => c.status === k && !(k === "closed" && isSettled(c))).length);
+    const count = (k) => (k === SETTLED[0] ? st.rulings.length : inTab.filter((c) => c.status === k && !(k === "closed" && isSettled(c))).length);
     const answered = inTab.filter((c) => c.status !== "closed" && c.answer).length, locked = inTab.filter((c) => c.status !== "closed" && c.locked).length;
     this.head.update(`${count("needs")} need you, ${answered} answered, ${locked} locked` + (this.tab === st.tabs[0] ? `, ${st.records.length} record${st.records.length === 1 ? "" : "s"}` : ""));
 
@@ -263,7 +266,7 @@ class ViewDecisions extends HTMLElement {
 
     const recs = this.sub === RECORDS[0], settled = this.sub === SETTLED[0];
     this.settledEl.hidden = !settled;
-    if (settled) { this.cardsBody.hidden = true; this.records.hidden = true; this.renderSettled(inTab.filter(isSettled).reverse()); return; }
+    if (settled) { this.cardsBody.hidden = true; this.records.hidden = true; this.renderSettled(st.rulings); return; }
     this.cardsBody.hidden = recs; this.records.hidden = !recs;
     if (recs) { this.renderRecords(); return; }      // the cards stay as they are, notes being typed included
 

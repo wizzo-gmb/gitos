@@ -18,6 +18,12 @@ export function setQuery(params) {
   if (!route.drawer) history.replaceState(null, "", viewHash());
 }
 
+/* ---------------------------------------------------------------- settings scope
+   The Managed windows and Settings pages act on one repo's home: a hub's repo scope sends `?tab=<tab>` on every read and save, the board's
+   own home sends none. `scopeLabel` names what the page acts on ("" on a board that is no hub). */
+export const settingsUrl = (section, scope) => "/api/settings/" + section + (scope ? "?tab=" + encodeURIComponent(scope) : "");
+export const scopeLabel = () => (store.scope ? (store.state.repos.find((r) => r.tab === store.scope) || {}).name || store.scope : store.state.hub ? "This hub" : "");
+
 /* ---------------------------------------------------------------- page header */
 export const WORK_TABS = [
   { value: "work/list", label: "List", icon: "list" },

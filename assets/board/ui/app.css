@@ -304,6 +304,7 @@
   .st-gauge b { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--ink); }
   .st-tag { font-size: var(--t-2xs); border: 1px solid currentColor; border-radius: var(--r-pill); padding: 1px var(--s-2); white-space: nowrap; color: var(--ink-3); }
   .st-dry { padding: var(--s-3); border-radius: var(--r-md); border: 1px solid var(--line-strong); font: var(--t-xs) var(--font-mono); white-space: pre-wrap; }
+  .st-log { margin: 0; max-height: 22rem; overflow: auto; padding: var(--s-3); border-radius: var(--r-md); border: 1px solid var(--line-strong); font: var(--t-xs) var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
   .st-ok { padding: var(--s-3); border-radius: var(--r-md); border: 1px solid var(--c-implemented); font-size: var(--t-sm); }
   .st-scroll { overflow-x: auto; max-width: 100%; }
   .st-stack { display: flex; flex-direction: column; gap: var(--s-4); }

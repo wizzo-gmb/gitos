@@ -3232,7 +3232,7 @@ def _slice_age_days(home: Path, path: Path, today: date) -> "int | None":
     out = cp.stdout.strip()
     if cp.returncode != 0 or not out.isdigit():
         return None
-    return (today - datetime.fromtimestamp(int(out), timezone.utc).date()).days
+    return (today - datetime.fromtimestamp(int(out)).date()).days
 
 
 AWAITING_STALE_DAYS = 3        # an order awaiting the owner's accept longer than this is named (advisory `awaiting-stale`)
@@ -3250,7 +3250,7 @@ def _commit_age_days(home: Path, rev: str, today: date) -> "int | None":
     out = cp.stdout.strip()
     if cp.returncode != 0 or not out.isdigit():
         return None
-    return (today - datetime.fromtimestamp(int(out), timezone.utc).date()).days
+    return (today - datetime.fromtimestamp(int(out)).date()).days
 
 
 def _pending_text(meta: dict) -> str:
@@ -3679,6 +3679,41 @@ def board_ui_missing(home: Path) -> list[dict]:
                         f"views/, providers/ and data/ alone"}]
 
 
+def board_stale(home: Path, timeout: float = 1.0) -> list[dict]:
+    """Advisory `board-stale` (L38): the owner board answering on this home's configured address (`board/board.json`
+    `port`, `host` default 127.0.0.1, same as `board.py`) serves a lower `board_version` (GET /api/identity) than the
+    `BOARD_VERSION` in `<home>/board/board.py`. No board answering, an unreadable config or file, a board of another id,
+    or a current one says nothing. Read-only: it never starts, stops or restarts a board."""
+    import urllib.request
+    bdir = home / BOARD_DIRNAME
+    try:
+        cfg = json.loads((bdir / "board.json").read_text(encoding="utf-8"))
+        m = re.search(rb"(?m)^BOARD_VERSION = (\d+)\s*$", (bdir / "board.py").read_bytes())
+        port = cfg["port"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
+    if not m or not isinstance(port, int) or isinstance(port, bool) or not 1024 <= port <= 65535:
+        return []
+    host = cfg.get("host")
+    if not (isinstance(host, str) and re.fullmatch(r"127\.0\.0\.\d{1,3}", host)):
+        host = "127.0.0.1"
+    try:
+        req = urllib.request.Request(f"http://{host}:{port}/api/identity", headers={"Host": f"{host}:{port}"})
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=timeout) as r:
+            ident = json.loads(r.read().decode("utf-8"))
+    except (OSError, ValueError):
+        return []
+    if not isinstance(ident, dict) or ident.get("board_id") != cfg.get("board_id"):
+        return []
+    have, served = int(m.group(1)), ident.get("board_version")
+    if isinstance(served, int) and not isinstance(served, bool) and served >= have:
+        return []
+    said = f"serves {served}" if isinstance(served, int) and not isinstance(served, bool) else "serves an older board (no version)"
+    return [{"kind": "board-stale", "advisory": True, "served": served, "home": have,
+             "finding": f"board {said}, home has {have} -> restart it (the board is the operator's to restart; "
+                        f"the canary never does)"}]
+
+
 def check_board(home: Path) -> tuple[list[dict], bool]:
     """-> (items, applicable)."""
     route, why = board_route(home)
@@ -3709,7 +3744,7 @@ def check_board(home: Path) -> tuple[list[dict], bool]:
                           "finding": f"the owner board exists but {' and '.join(absent)} does not point at it -> "
                                      f"re-run `scaffold.py <root> --git skip` to write the pointers, so a fresh "
                                      f"window finds the board"})
-        items += board_exposed(home) + board_legacy_pages(home) + board_ui_missing(home)
+        items += board_exposed(home) + board_legacy_pages(home) + board_ui_missing(home) + board_stale(home)
     return items, True
 
 
@@ -4019,6 +4054,9 @@ def dispatch_distribution(home: Path, skill_dir: Path | None) -> str | None:
         counts: Counter = Counter()
         for rec in records:
             model, effort = rec["model"], rec["effort"]
+            if rec.get("local") is True:       # a local-model dispatch (local_dispatch.py): its own tag, not an unmapped pair
+                counts[f"local {rec['tier']}" if rec.get("tier") in ("light", "standard", "deep") else "local"] += 1
+                continue
             if model == "inherit" and effort == "inherit":
                 counts["inherit"] += 1
                 continue

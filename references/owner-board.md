@@ -61,7 +61,10 @@ and it never stops a process. Its one line: `board: http://127.0.0.1:<port>/ · 
 (`--tab T`: that tab's counts, and the address ends `#T`),
 where a new answer is one on an open card that no read has locked yet (`list`, `answer-for` and a close each clear
 it) and a new note is one since the last `notes`; it adds `· K waiting to be acted on` while answered
-cards are not closed, and `· P problem(s) in its files` when some file fails validation. Everything the CLI prints
+cards are not closed, and `· P problem(s) in its files` when some file fails validation; when a board already running
+serves an older `BOARD_VERSION` than its board.py on disk the line ends ` · serving board vN (files vM): restart the
+board` (no version served reads as `serving an older board`) — naming it changes nothing; restarting is the operator's.
+Everything the CLI prints
 from a card or a note is one cleaned line (control, bidi and zero-width characters removed), so a title cannot fake
 output. <!-- rule:guide-ensure-line -->
 
@@ -203,10 +206,11 @@ width, and everything is reachable from the keyboard.
   board opens itself (an interactive `claude` at the repo root, owner click only, refused while a sprint runs). Every click
   runs the owning script (`gitos_supervisor.py start|stop|ping|targets`, `side_ask.py`, `side_assessor.py`) behind the page
   token and a version check, and leaves one line in `data/settings-audit.jsonl`; a refusal shows the script's own sentence.
-- **Sprint decisions** (the sprint tab of Decisions): **For you** (open cards) and **Settled with the assessor**: closed
-  cards carrying `settled_by: side-assessor`, posted by the orchestrator with
-  `add-decision --tab sprint --settled-by side-assessor --asked-by NAME --ruling RL-ID ...` and then `close`. Each row has
-  **Override**, which saves the owner's note on that tab naming the ruling; the orchestrator writes it into the order.
+- **Sprint decisions** (the sprint tab of Decisions): **For you** (open cards) and **Settled with the assessor**. The settled view, on every card
+  tab and on a hub's repo tab, lists every ruling in that repo's rulings record (`assessments/rulings/*.md`: decisions and plan sign-offs,
+  newest first), not only cards. The orchestrator still posts a ruled sprint decision as a closed card carrying `settled_by: side-assessor`, with
+  `add-decision --tab sprint --settled-by side-assessor --asked-by NAME --ruling RL-ID ...` and then `close`. Each binding ruling the owner has not
+  overridden has **Override**, which saves the owner's note on that tab naming the ruling; the orchestrator writes it into the order.
 
 The page is current without a reload. Its connection indicator says live or reconnecting, and a change in the ledger, a
 slice landing, a sprint starting or a new card shows within a second or two, as a diff: the changed row or node animates,
@@ -221,7 +225,7 @@ and scroll position, an open drawer and the filters stay (a filter is kept in th
 | `GET /views/<file>` | a repo's own view (`<name>.js`) or `theme.css`, nothing else |
 | `GET /api/state` | the whole state as JSON |
 | `GET /api/events` | `text/event-stream`: a `state` event (the whole state, its version as the event id) when anything changes, a comment every 15 s of quiet. `EventSource` reconnects by itself and sends `Last-Event-ID`. At most 16 streams are open; the 17th gets 503 |
-| `GET /api/identity` | the `board_id` and home path, for `ensure` |
+| `GET /api/identity` | the `board_id`, home path and the `BOARD_VERSION` served, for `ensure` |
 | `POST /api/answer`, `/api/action`, `/api/note` | the owner's answer, action and note, with the checks in *Security* |
 
 **The state** is derived data only, built by the engine's own readers (`ledger_index.py`, `sprint_log.py`, `loose_ends.py`
@@ -401,6 +405,19 @@ only that repo's orchestrator reads it: `board.py actions --tab <tab>` and `boar
 another tab is "no action"). Run on a hub's home without `--tab`, both refuse with a usage error that names `--tab`; the hub's
 own base tab is named explicitly. An action's `stale` and `hash` are of the order in that repo's state, so the same order
 number in two repos is two orders.
+
+**Managed windows and Settings follow the selected repo.** On a hub, `#/r/<tab>/managed` and `#/r/<tab>/settings` read and
+change that repo's home: the page sends `?tab=<tab>` on every `/api/settings/<section>` read and save, and the board runs the
+owning scripts over that repo's root and home (resolved through the hub's routes), so Start, Stop, Quiet, Rotate now, Check
+and every save act on that repo's windows, locks, quiet flags, `managed-defaults.json`, `managed/side-settings.json`, family id
+and side asks. With no tab the board's own home is acted on, as before. A tab the board does not route (a tab on a board that is
+not a hub, or the hub's own base tab) is a 404 and a malformed or repeated tab a 400, with nothing done; a routed repo with no
+home is a 503. A page's version (and so its "page changed" 409) is per repo, a consent card is per repo and section and names
+the repo, and the audit line records the tab. Each read says which tab it is of (`tab`), whether the section is `repo` or `mixed`,
+and, for a mixed one, which data keys are machine-wide (`machine`): the same under any tab and labelled "Applies to the whole
+machine." in a repo scope. They are the global lens library (`global_dir`, `global_found` and the global rows) in Lenses, the
+registry's known groups (`known_groups`) in Federation, and the board address (`board`) in Read-only. Every other section is the
+repo's.
 
 **Moving a repo that has a board to a hub:** `references/upgrade.md` step 4s.
 

@@ -130,6 +130,10 @@ fixes never marks its own landing done. Diagnostic finds, orchestrator coordinat
 The orchestrator handing one work-order or slice to an implementer, with its scope, its pinned Option and, with
 model optimization on, its tier.
 
+**Local model**
+An opt-in implementer run on a model server of the operator's own, as a headless process in the order's worktree; the
+orchestrator stays on its frontier model. Not a tier: the marker reads `light: local`. `references/local-model.md`.
+
 **Helper**
 The cheapest-tier agent that answers a drain export: the drain is the helper's, never the orchestrator's by hand. Not an
 implementer.

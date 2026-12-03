@@ -4,12 +4,12 @@
    page that is out of date is refused and shown as it is now. */
 import { h, setText, toast, confirmDialog } from "../ui.js";
 import { store } from "../store.js";
-import { pageHead, go } from "../shared.js";
+import { pageHead, go, settingsUrl, scopeLabel } from "../shared.js";
 
-async function call(method, section, body) {
+async function call(method, section, body, scope) {
   const init = method === "GET" ? { cache: "no-store" } : { method, headers: { "Content-Type": "application/json", "X-Board-Token": store.token }, body: JSON.stringify(body) };
   let r;
-  try { r = await fetch("/api/settings/" + section, init); } catch { return { ok: false, status: 0, json: { error: "The board did not answer." } }; }
+  try { r = await fetch(settingsUrl(section, scope), init); } catch { return { ok: false, status: 0, json: { error: "The board did not answer." } }; }
   let json = {};
   try { json = await r.json(); } catch { /* keep the empty body */ }
   return { ok: r.ok, status: r.status, json };
@@ -25,13 +25,13 @@ class ViewManaged extends HTMLElement {
     this.body = h("div", { class: "st-stack" });
     this.msg = h("div", { class: "st-msg", role: "status" });
     this.append(this.head.el, h("div", { class: "page-body narrow" }, this.msg, this.body));
-    this.draft = null; this.start = {}; this.busy = false;
+    this.scope = store.scope; this.draft = null; this.start = {}; this.busy = false;     // the repo this page was opened on: every call below stays on it
     this.load();
   }
 
   async load() {
-    this.busy = true;
-    const r = await call("GET", "managed");
+    this.busy = true; this.draw();                  // a page that is reloading shows its buttons off: a click on one would be dropped by `act`
+    const r = await call("GET", "managed", undefined, this.scope);
     this.busy = false;
     if (r.ok) this.take(r.json); else { this.data = null; this.fail(r.json.error || "The read failed."); this.body.replaceChildren(); }
   }
@@ -45,7 +45,7 @@ class ViewManaged extends HTMLElement {
   async act(body, done) {
     if (this.busy) return;
     this.busy = true; this.draw();
-    const r = await call("POST", "managed", Object.assign({ expect: this.version }, body));
+    const r = await call("POST", "managed", Object.assign({ expect: this.version }, body), this.scope);
     this.busy = false;
     if (r.ok) { this.take(r.json); toast({ title: done, body: r.json.note || undefined, kind: "action", icon: "checkc", life: 4000 }); }
     else if (r.status === 409 && r.json.current) { this.take(r.json.current); this.fail(r.json.error + " The page now shows the current state."); }
@@ -54,7 +54,7 @@ class ViewManaged extends HTMLElement {
   async windowAct(role, action, done) {            // Rotate now and Wake are the windows section's own buttons
     if (this.busy) return;
     this.busy = true; this.draw();
-    const r = await call("POST", "windows", { expect: this.data.windows_version, role, action });
+    const r = await call("POST", "windows", { expect: this.data.windows_version, role, action }, this.scope);
     this.busy = false;
     if (r.ok) toast({ title: done, kind: "action", icon: "checkc", life: 3500 });
     else this.fail(r.json.error || "Nothing was done.");
@@ -69,7 +69,7 @@ class ViewManaged extends HTMLElement {
     const d = this.data;
     if (!d) return;
     const fam = d.family.id;
-    setText(this.head.el.querySelector(".sub"), fam ? "family " + fam : "");
+    setText(this.head.el.querySelector(".sub"), [scopeLabel(), fam ? "family " + fam : ""].filter(Boolean).join(" · "));
     const sprint = store.state.sprints.find((s) => s.state === "running" || s.state === "closing");
     this.body.replaceChildren(
       h("p", { class: "muted" }, "The windows that run this repo on their own. Each rotates itself through its resume file; the side assessor keeps running beside sprints."),
@@ -138,7 +138,8 @@ class ViewManaged extends HTMLElement {
       h("div", { class: "st-actions" }, h("span", null, h("b", null, String(a.open.length)), " open asks"), h("span", null, h("b", null, String(a.rulings_today)), " rulings today"), h("span", null, h("b", null, String(a.carded_today)), " sent to you today")),
       h("p", { class: "muted small" }, l ? `Last ruling ${l.ruling} ${l.word} on ${l.ref}, asked by ${l.from}` : "No ruling yet."),
       a.open.length ? h("ul", null, a.open.map((x) => h("li", null, h("code", null, x.id), ` ${x.kind} ${x.ref} · ${x.state}` + (Number(x.resends) ? " · re-sent" : "")))) : null,
-      h("div", { class: "st-actions" }, h("span", { class: "muted small" }, "Rulings record: " + a.record), this.btn("See settled decisions", () => go("decisions?tab=sprint&s=settled"))));
+      h("div", { class: "st-actions" }, h("span", { class: "muted small" }, "Rulings record: " + a.record),
+        this.btn("See settled decisions", () => go("decisions?tab=" + encodeURIComponent(this.scope || "sprint") + "&s=settled"))));   // L34 (WO-195): in a hub's repo scope that repo's own card tab; a plain board and the hub's own home keep `sprint`
   }
 
   settingsCard() {
@@ -179,7 +180,8 @@ class ViewManaged extends HTMLElement {
       h("p", { class: "muted small" }, "Each window starts in a new console, or typed into a terminal you already have open (for example a VS Code terminal), named by its PID."),
       ...rows.map(line),
       h("div", { class: "st-actions" }, h("span", { class: "muted small" }, "Run a full project assessment (assessment mode) in a visible console at the repo root. It refuses while a sprint runs."),
-        this.btn("Run assessment", () => this.ask({ title: "Run a project assessment?", body: "Opens a visible console at the repo root with an interactive session told to assess this project and write the report.", confirm: "Open console" }, { action: "assess" }, "Console opened"))));
+        this.btn("Run assessment", () => this.ask({ title: "Run a project assessment?", body: "Opens a visible console at the repo root with an interactive session told to assess this project and write the report.", confirm: "Open console" }, { action: "assess" }, "Console opened"), !!d.sprints_unknown)),
+      d.sprints_unknown ? h("p", { class: "st-msg bad", "data-unknown": "sprints" }, `The sprint state is unknown (${d.sprints_unknown}): an assessment is refused until the sprint reader works.`) : null);
   }
 }
 customElements.define("gb-view-managed", ViewManaged);

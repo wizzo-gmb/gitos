@@ -4,15 +4,15 @@
    writes through the owning script, re-reads, and the panel shows what the script reports. A failed read is shown and disables save. */
 import { h, setText, toast, icon } from "../ui.js";
 import { store } from "../store.js";
-import { pageHead, hashOf, route } from "../shared.js";
+import { pageHead, hashOf, route, settingsUrl, scopeLabel } from "../shared.js";
 
 const SECTIONS = [{ value: "lenses", label: "Lenses" }, { value: "models", label: "Models" }, { value: "sessions", label: "Sessions" },
   { value: "windows", label: "Windows" }, { value: "cleanup", label: "Cleanup" }, { value: "federation", label: "Federation" }, { value: "harness", label: "Harness" }, { value: "readonly", label: "Read-only" }];
 
-async function api(method, section, body) {
+async function api(method, section, body, scope) {
   const init = method === "GET" ? { cache: "no-store" } : { method, headers: { "Content-Type": "application/json", "X-Board-Token": store.token }, body: JSON.stringify(body) };
   let r;
-  try { r = await fetch("/api/settings/" + section, init); } catch (e) { return { ok: false, status: 0, json: { error: "The board did not answer." } }; }
+  try { r = await fetch(settingsUrl(section, scope), init); } catch (e) { return { ok: false, status: 0, json: { error: "The board did not answer." } }; }
   let json = {};
   try { json = await r.json(); } catch { /* keep the empty body */ }
   return { ok: r.ok, status: r.status, json };
@@ -33,7 +33,7 @@ const sel = (options, value, onChange, label) => {
 /* One section: `load` reads it, `view` draws the draft, `diff` is the body of a save (null when nothing changed). */
 class Section {
   constructor(name, src, ui) {
-    this.name = name; this.ui = ui; this.src = src;
+    this.name = name; this.ui = ui; this.src = src; this.scope = store.scope;     // the repo this page was opened on: every call stays on it
     this.el = h("div", { class: "card st-card" });
     this.msg = h("div", { class: "st-msg", role: "status" });
     this.save = h("button", { class: "btn primary", type: "button", onclick: () => this.submit() }, "Save");
@@ -45,17 +45,17 @@ class Section {
   }
   async load() {
     this.busy = true; this.draw();
-    const r = await api("GET", this.name);
+    const r = await api("GET", this.name, undefined, this.scope);
     this.busy = false;
     if (r.ok) { this.take(r.json); this.error = null; } else { this.error = r.json.error || "The read failed."; this.data = null; }
     this.draw();
   }
-  take(j) { this.pending = null; this.data = j.data; this.version = j.version; this.draft = this.fresh(); }
+  take(j) { this.pending = null; this.data = j.data; this.version = j.version; this.machine = j.machine || []; this.draft = this.fresh(); }
   async submit() {
     const body = this.diff();
     if (!body || this.busy) return;
     this.busy = true; this.pending = null; this.draw();
-    const r = await api("POST", this.name, Object.assign({ expect: this.version }, body));
+    const r = await api("POST", this.name, Object.assign({ expect: this.version }, body), this.scope);
     this.busy = false;
     if (r.status === 202) {                                // a consent card was made (a 2xx, so it is tested before `ok`): nothing is applied until it is approved
       this.pending = r.json; this.note = { text: r.json.error };
@@ -69,6 +69,8 @@ class Section {
     }
     this.draw();
   }
+  /* One line under a machine-wide block, in a repo scope only: the read's `machine` lists the keys of this section that every repo shares. */
+  machineNote(key) { return this.scope && this.machine?.includes(key) ? h("p", { class: "muted small" }, "Applies to the whole machine.") : null; }
   draw() {
     const failed = !!this.error, dirty = !failed && !!this.draft && !!this.diff();
     this.body.replaceChildren(failed ? h("div", { class: "st-err" }, icon("alert"), h("span", null, h("b", null, "Could not read this setting. "), this.error, " Saving is off until it reads.")) : this.data ? this.view() : h("p", { class: "muted st-reading", "aria-busy": "true" }, "Reading from " + this.src.split(" · ").pop() + "…"));
@@ -112,19 +114,23 @@ class Lenses extends Section {
     const kids = [row("Lenses on", "Off means no role reads any lens in this repo.", sw(d.enabled, (v) => { d.enabled = v; this.draw(); }, "Lenses on"))];
     kids.push(h("h3", { class: "st-h" }, "This repo", h("span", { class: "st-src" }, repo.length + (repo.length === 1 ? " lens" : " lenses"))));
     kids.push(repo.length ? repo.map((k) => row(k.slice(5), "this repo", sw(d.on[k], (v) => { d.on[k] = v; this.draw(); }, k.slice(5)))) : h("p", { class: "muted small" }, "None yet. Add a .md file to this repo's agents folder, or copy one from the global library with Use in this repo."));
-    kids.push(h("h3", { class: "st-h" }, "Global library", h("span", { class: "st-src" }, this.data.global_dir || "")));
+    kids.push(h("h3", { class: "st-h" }, "Global library", h("span", { class: "st-src" }, this.data.global_dir || "")), this.machineNote("global_dir"));
     kids.push(glob.length ? glob.map(globalRow) : h("p", { class: "muted small" }, this.data.global_found === false ? "No global lens library was found at that folder." : "The global library holds no lenses."));
     return h("div", null, kids);
   }
 }
 
+const TIER_ORDER = ["light", "standard", "deep"];
 const TIER_USE = { light: "light work: bounded judgment with reliable checks", standard: "the default for workers", deep: "deep work: ambiguity only the work answers, or consequential choices" };
 
 class Models extends Section {
   constructor() {
     super("models", "model-optimization.json · model_optimization.py configure", { title: "Model optimization", hint: "Which model and effort each dispatch tier uses. A save is checked by the script that owns the mapping.", note: "The catalog and the session record are read-only." });
-    this.harness = null;
+    this.harness = null; this.localHere = null;
   }
+  /* The Local model card's answer for this repo (WO-192): a tier at or below its highest tier is sent to the local model when the repo's mode is default-local. Shown read-only; local is never a choice below. */
+  setLocal(d) { this.localHere = d ? { ...d.local_here, model: d.machine.model } : null; if (this.data) this.draw(); }
+  localTier(tier) { const l = this.localHere; return !!l && l.automatic && TIER_ORDER.indexOf(tier) >= 0 && TIER_ORDER.indexOf(tier) <= TIER_ORDER.indexOf(l.max_tier); }
   harnesses() { return Object.keys(this.data?.harnesses || {}); }
   fresh() {
     const m = this.data.harnesses[this.harness || this.harnesses()[0]], choices = {};
@@ -158,13 +164,161 @@ class Models extends Section {
         const c = d.choices[n], efforts = m.catalog.models[c.model]?.efforts || [c.effort];
         if (!efforts.includes(c.effort)) c.effort = efforts[0];
         const lead = n === m.ceiling;                      // the lead is the session's own model: shown, never edited here
-        return h("tr", { "data-choice": n }, h("td", null, n, lead ? h("span", { class: "st-pill", title: "The top choice: the model the lead session itself runs. Read-only here." }, "read-only") : null), h("td", { class: "muted" }, tiers(n).map((x) => TIER_USE[x] || x).join("; ") || (lead ? "the lead session itself" : "no tier uses it")),
+        return h("tr", { "data-choice": n }, h("td", null, n, lead ? h("span", { class: "st-pill", title: "The top choice: the model the lead session itself runs. Read-only here." }, "read-only") : null), h("td", { class: "muted" }, tiers(n).map((x) => TIER_USE[x] || x).join("; ") || (lead ? "the lead session itself" : "no tier uses it"),
+            tiers(n).filter((x) => this.localTier(x)).map((x) => h("span", { class: "st-pill", "data-local-tier": x, title: "This repo's local mode is default-local: orders at the " + x + " tier run on the local model. Set on the Local model card." }, "→ local: " + (this.localHere.model || "no model set")))),
           h("td", null, lead ? h("span", { class: "st-fixed" }, c.model) : sel(models, c.model, (v) => { c.model = v; this.draw(); }, n + " model")),
           h("td", null, lead ? h("span", { class: "st-fixed" }, c.effort) : sel(efforts, c.effort, (v) => { c.effort = v; this.draw(); }, n + " effort")));
       })));
     kids.push(h("div", { class: "st-scroll" }, table));
     return h("div", null, kids);
   }
+}
+
+/* Local model (WO-192): send an order to a model server of your own. Off by default; with no config only the switch shows. The server, model,
+   thinking, tier ceiling, slots and key are machine-wide; the mode is this repo's. A save, the Test and a Stop go through
+   `local_dispatch.py`; the API key is write-only (typed here, sent once, never read back: the page only ever learns `set` or `unset`). */
+const THINKING = ["off", "low", "medium", "high"], CUSTOM = "custom";
+const LOCAL_MODES = [["inherit", "inherit: only when you say an order is local"], ["default-local", "default-local: automatic within the highest tier"], ["off", "off: never in this repo"]];
+const num = (s) => (/^\d+$/.test(String(s).trim()) ? Number(s) : String(s).trim());
+const clock = (s) => Math.floor(s / 3600) + ":" + String(Math.floor(s % 3600 / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0");
+const LIVE_RUN = ["starting", "running", "lost"];
+async function localGet(path, scope) {
+  try { const r = await fetch(path + (scope ? (path.includes("?") ? "&" : "?") + "tab=" + encodeURIComponent(scope) : ""), { cache: "no-store" }); return { ok: r.ok, json: await r.json().catch(() => ({})) }; } catch { return { ok: false, json: { error: "The board did not answer." } }; }
+}
+/* One line of a run's stream-json log, as text for a person. */
+function logLine(line) {
+  let o; try { o = JSON.parse(line); } catch { return line.slice(0, 300); }
+  if (!o || typeof o !== "object") return line.slice(0, 300);
+  if (o.type === "assistant") return (Array.isArray(o.message?.content) ? o.message.content : [o]).map((b) => (b.type === "tool_use" ? "> " + b.name + " " + JSON.stringify(b.input || {}).slice(0, 160) : String(b.text ?? ""))).filter(Boolean).join("\n").slice(0, 600);
+  if (o.type === "result") return "result: " + String(o.result ?? "").slice(0, 300) + (o.num_turns != null ? " (" + o.num_turns + " turns)" : "");
+  if (o.type === "user") return "(tool result)";
+  return o.type + (o.subtype ? " " + o.subtype : "");
+}
+
+class Local extends Section {
+  constructor() {
+    super("local", "gitos-local.json · local_dispatch.py set", { title: "Local model", hint: "Send an order to a model server of your own, with the orchestrator staying on its frontier model. Off by default.", note: "The API key is write-only: it is stored in your machine file and never shown again." });
+    this.tested = null; this.runs = []; this.runsError = ""; this.logOrder = null; this.logAfter = null; this.logLines = [];
+    this.runsBox = h("div", { "data-local-runs": "" }); this.logBox = h("div", { "data-local-log": "" });
+    this.timer = setInterval(() => this.tick(), 3000);
+  }
+  fresh() {
+    const m = this.data.machine, thinking = String(m.thinking);
+    return { enabled: !!m.enabled, base_url: m.base_url || "", model: m.model || "", thinking: THINKING.includes(thinking) ? thinking : CUSTOM, tokens: THINKING.includes(thinking) ? "" : thinking,
+      max_tier: m.max_tier, slots: String(m.slots), max_turns: this.dflt("max_turns") ? "" : String(m.max_turns), timeout_s: this.dflt("timeout_s") ? "" : String(m.timeout_s), key: "", clear: false, mode: this.data.repo.mode };
+  }
+  take(j) { super.take(j); this.onData?.(j.data); }
+  dflt(k) { return (this.data.default || []).includes(k); }   /* a limit left at its built-in value: blank here, the built-in shown as the hint */
+  diff() {
+    const d = this.draft, m = this.data.machine, out = {};
+    const thinking = d.thinking === CUSTOM ? num(d.tokens) : d.thinking;
+    if (d.enabled !== !!m.enabled) out.enabled = d.enabled;
+    if (d.enabled || d.enabled !== !!m.enabled) {
+      for (const [k, v] of [["base_url", d.base_url.trim()], ["model", d.model.trim()], ["thinking", thinking], ["max_tier", d.max_tier], ["slots", num(d.slots)]]) if (String(v) !== String(m[k] ?? "")) out[k] = v;
+      for (const k of ["max_turns", "timeout_s"]) {      /* blank = the built-in: saved as null (`set --unset`), never as a number */
+        const v = String(d[k]).trim();
+        if (v === "" ? !this.dflt(k) : String(num(v)) !== String(m[k] ?? "")) out[k] = v === "" ? null : num(v);
+      }
+      if (d.mode !== this.data.repo.mode) out.mode = d.mode;
+      if (d.key.trim()) out.api_key = d.key.trim();
+      if (d.clear) out.clear_key = true;
+    }
+    return Object.keys(out).length ? out : null;
+  }
+  edit(fn) { fn(); this.draw(); }
+  field(label, input) { return row(label, null, input); }
+  text(key, label, props) { const i = h("input", { class: "input", type: "text", "aria-label": label, value: this.draft[key], oninput: () => { this.draft[key] = i.value; this.touch(); }, ...props }); return i; }
+  touch() { const dirty = !!this.diff(); this.save.disabled = !dirty || this.busy; this.revert.disabled = !dirty || this.busy; }
+  async test() {
+    if (this.busy || this.testing) return;
+    const d = this.draft, body = { action: "test", base_url: d.base_url.trim(), model: d.model.trim(), thinking: d.thinking === CUSTOM ? num(d.tokens) : d.thinking };
+    if (d.key.trim()) body.api_key = d.key.trim();
+    this.testing = true; this.tested = null; this.draw();
+    const r = await api("POST", "local", body, this.scope);
+    this.testing = false;
+    this.tested = r.ok ? r.json.test : { ok: false, models: [], message: r.json.error || "The test did not run." };
+    if (this.tested.ok && !d.model.trim() && this.tested.models.length) d.model = this.tested.models[0];
+    this.draw();
+  }
+  view() {
+    const d = this.draft, kids = [row("Local model on", "Off by default. When off, nothing else changes.", sw(d.enabled, (v) => this.edit(() => { d.enabled = v; }), "Local model on"))];
+    if (this.data.problem) kids.push(h("div", { class: "st-err" }, icon("alert"), h("span", null, this.data.problem)));
+    if (d.enabled) {
+      const t = this.tested, pick = t?.models?.length ? sel(t.models.includes(d.model) ? t.models : [d.model, ...t.models], d.model, (v) => this.edit(() => { d.model = v; }), "Models on the server") : null;
+      const thinking = sel([...THINKING, CUSTOM], d.thinking, (v) => this.edit(() => { d.thinking = v; if (v === CUSTOM && !d.tokens) d.tokens = "4096"; }), "Thinking");
+      const keyBox = h("input", { class: "input", type: "password", autocomplete: "new-password", "aria-label": "API key", placeholder: this.data.machine.api_key === "set" ? "set (hidden): type to replace" : "none: most local servers need no key", value: "", oninput: () => { d.key = keyBox.value; if (d.key) d.clear = false; this.touch(); } });
+      keyBox.value = d.key;                               // what was typed this visit survives a redraw; nothing is ever filled in from the server
+      kids.push(
+        this.field("Server URL", this.text("base_url", "Server URL", { size: 28, placeholder: "http://host:port" })),
+        this.field("Model", h("span", { class: "st-model" }, this.text("model", "Model", { size: 20, placeholder: "model name" }), pick)),
+        this.field("Thinking", h("span", { class: "st-model" }, thinking, d.thinking === CUSTOM ? this.text("tokens", "Thinking tokens", { size: 6, inputmode: "numeric" }) : null)),
+        this.field("Highest tier", sel(["light", "standard"], d.max_tier, (v) => this.edit(() => { d.max_tier = v; }), "Highest tier")),
+        this.field("Slots", this.text("slots", "Slots", { size: 4, inputmode: "numeric" })),
+        this.field("Max turns", this.text("max_turns", "Max turns", { size: 8, inputmode: "numeric", placeholder: this.dflt("max_turns") ? "default (" + this.data.machine.max_turns + ")" : "default" })),
+        this.field("Timeout (s)", this.text("timeout_s", "Timeout in seconds", { size: 8, inputmode: "numeric", placeholder: this.dflt("timeout_s") ? "default (" + this.data.machine.timeout_s + ")" : "default" })),
+        this.field("API key", h("span", { class: "st-model" }, keyBox, h("span", { class: "st-pill" + (this.data.machine.api_key === "set" && !d.clear ? "" : " off"), "data-key-state": this.data.machine.api_key }, d.clear ? "will be removed" : this.data.machine.api_key),
+          this.data.machine.api_key === "set" ? h("button", { class: "btn sm", type: "button", "aria-pressed": String(d.clear), onclick: () => this.edit(() => { d.clear = !d.clear; if (d.clear) d.key = ""; }) }, "Remove key") : null)),
+        this.machineNote("base_url"),
+        row("This repo", "inherit uses the local model only when you ask; default-local sends orders at or below the highest tier; off never does.", sel(LOCAL_MODES.map((x) => x[1]), LOCAL_MODES.find((x) => x[0] === d.mode)[1], (v) => this.edit(() => { d.mode = LOCAL_MODES.find((x) => x[1] === v)[0]; }), "This repo's mode")),
+        h("div", { class: "st-actions" }, h("button", { class: "btn", type: "button", disabled: this.busy || this.testing, onclick: () => this.test() }, this.testing ? "Testing… (up to 3 min)" : "Test"),
+          t ? h("span", { class: "st-msg" + (t.ok ? "" : " bad"), role: "status", "data-test": t.ok ? "ok" : "fail" }, t.ok ? "OK. " + t.message : "Failed: " + t.message) : h("span", { class: "muted small" }, "Test lists the server's models and sends one short request. Nothing is saved.")));
+    }
+    this.drawRuns();
+    kids.push(this.runsBox, this.logBox);
+    return h("div", null, kids);
+  }
+  /* ---- runs: a list that refreshes while this page is open, a live tail of one log, a Stop */
+  async tick() {
+    if (!this.el.isConnected) return;
+    if (document.hidden) return;
+    await this.pollRuns();
+    if (this.logOrder) await this.pollLog();
+  }
+  async pollRuns() {
+    const r = await localGet("/api/local/runs", this.scope);
+    if (!this.el.isConnected) return;
+    this.runs = r.ok ? r.json.runs || [] : this.runs; this.runsError = r.ok ? "" : r.json.error || "";
+    this.drawRuns();
+  }
+  drawRuns() {
+    const on = this.data?.machine.enabled || this.runs.length;
+    if (!on) { this.runsBox.replaceChildren(); return; }
+    const head = h("h3", { class: "st-h" }, "Local runs", h("span", { class: "st-src" }, "local_dispatch.py status · stop"));
+    if (!this.runs.length) { this.runsBox.replaceChildren(head, h("p", { class: "muted small" }, this.runsError || "No local runs in this repo yet.")); return; }
+    const rows = this.runs.map((r) => h("tr", { "data-run": r.order }, h("td", null, h("b", null, r.order)), h("td", null, h("span", { class: "st-pill" + (LIVE_RUN.includes(r.state) ? "" : " off") }, r.state)),
+      h("td", null, clock(r.elapsed_s)), h("td", null, r.model || "—"),
+      h("td", { class: "st-choice" }, h("button", { class: "btn sm", type: "button", "aria-pressed": String(this.logOrder === r.order), onclick: () => this.openLog(r.order) }, "View log"),
+        h("button", { class: "btn sm", type: "button", disabled: !LIVE_RUN.includes(r.state), onclick: () => this.stop(r.order) }, "Stop"))));
+    this.runsBox.replaceChildren(head, h("div", { class: "st-scroll" }, h("table", { class: "st-table" }, h("thead", null, h("tr", null, ["Order", "State", "Elapsed", "Model", ""].map((x) => h("th", null, x)))), h("tbody", null, rows))));
+  }
+  async stop(order) {
+    const r = await api("POST", "local", { action: "stop", order }, this.scope);
+    if (r.ok) { this.runs = r.json.runs || this.runs; toast({ title: "Stop requested", body: order, kind: "action", icon: "checkc", life: 3500 }); } else { this.note = { bad: true, text: r.json.error || "Not stopped." }; this.msg.className = "st-msg bad"; setText(this.msg, this.note.text); }
+    this.drawRuns();
+  }
+  async openLog(order) {
+    this.logOrder = this.logOrder === order ? null : order; this.logAfter = null; this.logLines = [];
+    this.drawRuns(); this.drawLog();
+    if (this.logOrder) await this.pollLog();
+  }
+  async pollLog() {
+    const order = this.logOrder, r = await localGet("/api/local/log?order=" + encodeURIComponent(order) + (this.logAfter != null ? "&after=" + this.logAfter : ""), this.scope);
+    if (order !== this.logOrder) return;
+    if (r.ok) {
+      if (this.logAfter != null && r.json.next < this.logAfter) this.logLines = [];                      // the log started over
+      this.logAfter = r.json.next; this.logError = "";
+      this.logLines = [...this.logLines, ...r.json.text.split("\n").filter(Boolean).map(logLine)].slice(-400);
+    } else this.logError = r.json.error || "The log could not be read.";
+    this.drawLog();
+  }
+  drawLog() {
+    if (!this.logOrder) { this.logBox.replaceChildren(); return; }
+    const pre = h("pre", { class: "st-log", tabindex: "0", "aria-label": "Log of " + this.logOrder }, this.logError || this.logLines.join("\n") || "(the log is empty so far)");
+    const stick = this.logBox.querySelector("pre"), atEnd = !stick || stick.scrollTop + stick.clientHeight >= stick.scrollHeight - 8;
+    this.logBox.replaceChildren(h("h3", { class: "st-h" }, "Log of " + this.logOrder, h("span", { class: "st-src" }, "live tail")), pre);
+    if (atEnd) pre.scrollTop = pre.scrollHeight;
+  }
+  async load() { await super.load(); await this.pollRuns(); this.drawLog(); }
 }
 
 /* Managed sessions: the default autocompact, effort and model of the sprint driver and the managed orchestrator and assessor. An empty
@@ -245,7 +399,7 @@ class Windows extends Section {
   async act(role, action) {
     if (this.busy) return;
     this.busy = true; this.note = null; this.draw();
-    const r = await api("POST", "windows", { expect: this.version, role, action });
+    const r = await api("POST", "windows", { expect: this.version, role, action }, this.scope);
     this.busy = false;
     if (r.ok) {
       this.take(r.json);
@@ -320,7 +474,7 @@ class Federation extends Section {
     const txt = h("input", { class: "input", type: "text", size: 14, "aria-label": "New group", placeholder: "new group", value: f.adding,
       oninput: () => { f.adding = txt.value; }, onkeydown: (e) => { if (e.key === "Enter") { e.preventDefault(); add(); } } });
     return h("div", { class: "st-groups" }, h("div", { class: "st-chips" }, chips.length ? chips : h("small", { class: "muted" }, "none: saving keeps the current groups")),
-      h("div", { class: "st-groups-add" }, pick, txt, h("button", { class: "btn", type: "button", onclick: add }, "Add")));
+      h("div", { class: "st-groups-add" }, pick, txt, h("button", { class: "btn", type: "button", onclick: add }, "Add")), this.machineNote("known_groups"));
   }
   refresh() { const dirty = !!this.diff(); this.save.disabled = !dirty || this.busy; this.revert.disabled = !dirty || this.busy; }
 }
@@ -384,7 +538,7 @@ class Cleanup extends Section {
     const body = this.diff();
     if (!body) return;
     this.busy = true; this.draw();
-    const r = await api("POST", this.name, Object.assign({ expect: this.version }, body));
+    const r = await api("POST", this.name, Object.assign({ expect: this.version }, body), this.scope);
     this.busy = false;
     if (r.ok && r.json.preview) { this.dry = r.json.preview; this.result = null; this.note = null; this.save.textContent = "Raise approval card"; }
     else if (r.status === 409 && r.json.current) { this.take(r.json.current); this.note = { bad: true, text: r.json.error + " The current listing is shown." }; }
@@ -395,7 +549,7 @@ class Cleanup extends Section {
   async measure() {
     if (this.busy) return;
     this.busy = true; this.measuring = true; this.note = null; this.draw();
-    const r = await api("POST", this.name, { action: "measure" });
+    const r = await api("POST", this.name, { action: "measure" }, this.scope);
     this.busy = false; this.measuring = false;
     if (r.ok) {
       this.data = r.json.data; this.version = r.json.version; this.dry = null; this.result = null; this.save.textContent = "Preview";
@@ -469,6 +623,7 @@ class Readonly extends Section {
     const d = this.data, b = d.board || {}, fed = d.federation || {}, cat = d.catalog || {}, s = d.session || {};
     const code = (x) => h("code", null, x);
     const kids = [row("Board address", "board/board.json · change by hand, then restart the board", b.error ? h("span", { class: "muted" }, b.error) : code(b.host + ":" + b.port))];
+    kids.push(this.machineNote("board"));
     if (b.docker) kids.push(h("div", { class: "st-err" }, icon("alert"), h("span", null, h("b", null, "Docker is present: "), "a container can reach a board on 127.0.0.1 through its host gateway. Set \"host\": \"127.0.0.2\" in board/board.json and restart the board.")));
     kids.push(row("Federation id", "minted when federation is turned on", fed.error ? h("span", { class: "muted" }, fed.error) : code(fed.id || "none (not federated)")));
     kids.push(row("Model catalog", "the evidence behind the model mapping", cat.error ? h("span", { class: "muted" }, cat.error) : h("span", { class: "st-ro-text", title: cat.source || "" }, (cat.source || "no evidence recorded").split(" — ")[0].slice(0, 160), cat.models?.length ? " · models: " + cat.models.join(", ") : "")));
@@ -482,10 +637,11 @@ class ViewSettings extends HTMLElement {
   connectedCallback() {
     this.className = "page";
     this.head = pageHead({ title: "Settings" });
-    this.head.update("Each save goes through the setting's own script.");
+    this.head.update((scopeLabel() ? scopeLabel() + " · " : "") + "Each save goes through the setting's own script.");
     this.seg = h("gb-segmented", { class: "ph-tabs st-tabs", "aria-label": "Settings section" });
     this.seg.options = SECTIONS; this.seg.value = SECTIONS[0].value;
     this.seg.addEventListener("change", (e) => this.open(e.detail));
+    this.local = new Local(); this.local.onData = (d) => this.sections.models.setLocal(d);
     this.sections = { lenses: new Lenses(), models: new Models(), sessions: new Sessions(), windows: new Windows(), cleanup: new Cleanup(), federation: new Federation(), harness: new Harness(), readonly: new Readonly() };
     this.holder = h("div");
     this.append(this.head.el, h("div", { class: "page-body narrow" }, this.seg, this.holder));
@@ -501,9 +657,10 @@ class ViewSettings extends HTMLElement {
     const s = this.sections[name];
     this.current = name; this.seg.value = name;
     if (write && !route.drawer) history.replaceState(null, "", hashOf("settings/" + name));
-    this.holder.replaceChildren(s.el);
+    this.holder.replaceChildren(s.el, ...(name === "models" ? [this.local.el] : []));
     requestAnimationFrame(() => this.seg.querySelector('[aria-checked="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" }));   // a tab out of view in a narrow strip
     s.load();                                           // read on open: the owning script's current state
+    if (name === "models") this.local.load();             // the Local model card sits under the optimization table
   }
 }
 customElements.define("gb-view-settings", ViewSettings);

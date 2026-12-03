@@ -118,7 +118,7 @@ stay your judgment. Each step names its step file; the file holds the detail.
    (`worktree.py new NNN`, a slice of a folder order with `--slice SN`); pin disjoint files and the Option; state the scope bound;
    match the lenses yourself. A dispatch is a pointer: read `references/roles/implementer.md` and WO-NNN, plus what is specific to
    the order. *Gate:* no edit before the plan is approved and the scope bound stated; anything concurrent in one checkout touches
-   disjoint files. `orchestrator/dispatch.md`
+   disjoint files. `orchestrator/dispatch.md` (`local-model.md`)
 4. **Verify the landing.** Read the diff yourself; the worker's report is a claim. Operator changes go into the order's
    `## Revisions` and a re-dispatch. *Gate:* never on the worker's word; never resolve an order the operator has not accepted (sprint mode:
    the self-acceptance criteria in `orchestrator/sprint.md` stand in for it). `orchestrator/dispatch.md`

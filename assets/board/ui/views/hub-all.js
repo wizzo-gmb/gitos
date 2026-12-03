@@ -1,5 +1,5 @@
-/* All repos (a hub): one row per repo the hub routes, with counts only: open, in progress, waiting, parked, running sprints and
-   the cards that need you. A row opens that repo's own tab, whose state is built from that repo's home alone. A repo whose home
+/* All repos (a hub): one row per repo the hub routes, with counts only: open, in progress, waiting, parked, awaiting the owner's
+   accept, running sprints and the cards that need you. A row opens that repo's own tab, whose state is built from that repo's home alone. A repo whose home
    cannot be read is an error row and the others still show. */
 import { h, setText } from "../ui.js";
 import { store } from "../store.js";
@@ -19,7 +19,7 @@ class ViewHub extends HTMLElement {
         init: (td) => { const t = h("div", { class: "cell-title" }), d = h("div", { class: "cell-sub" }); td.append(t, d); return { t, d }; },
         update: (r, x) => { setText(r.t, x.name); const c = setText(r.d, x.ok ? `Tab ${x.tab}` : `Tab ${x.tab}: ${x.error || "cannot be read"}`); r.d.classList.toggle("is-error", !x.ok); return c; } } },
       num("open", "Open", (x) => x.open), num("active", "In progress", (x) => x.active), num("waiting", "Waiting", (x) => x.waiting),
-      num("parked", "Parked", (x) => x.parked), num("sprints", "Sprints", (x) => x.sprints), num("needs", "Needs you", (x) => x.needs),
+      num("parked", "Parked", (x) => x.parked), num("awaiting", "Awaiting", (x) => x.awaiting), num("sprints", "Sprints", (x) => x.sprints), num("needs", "Needs you", (x) => x.needs),
     ]);
     this.table.rowKey = (r) => r.tab;
     this.table.addEventListener("row-open", (e) => go("work/list", e.detail.tab));

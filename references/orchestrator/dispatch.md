@@ -144,6 +144,15 @@ When you delegate implementation to agents:
   `cost_report.py` alone is the audit. The offer round asks about ccusage once per machine and installs it
   (`npm i -g ccusage`) only after the operator says yes.
 
+## Local model dispatch
+
+Only when `~/.claude/gitos-local.json` exists and is enabled (`references/local-model.md`); otherwise skip this section. An order goes
+local when local is enabled for the repo AND (the operator said "local" for it OR `<home>/local.json` mode is `default-local`) AND its
+tier is at or below `max_tier`. A deeper order never goes local: say so in one line and dispatch normally. Marker:
+`[gitos · orchestrator · WO-007 dispatch · light: local]`. Launch it as a tracked background command, not an Agent call:
+`python <SKILL_DIR>/scripts/local_dispatch.py dispatch WO-NNN[/SN] <home> --tier <tier>` (a slice needs its `/SN`; `--detach` is optional).
+Exit 3 (server down): one line and the offer of a normal dispatch, never a silent fallback. Verify the landing as for any other.
+
 ## Optional model optimization
 
 **Optional model optimization.** During the state read, inspect

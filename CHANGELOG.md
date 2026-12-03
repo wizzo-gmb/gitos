@@ -18,6 +18,26 @@ version exists in the range `(min_compatible_engine, target_version]`.
 
 ---
 
+## v82 — 2026-12-02
+breaking: no
+
+- `canary.py`: an advisory `board-stale` when the owner board answering on its configured port serves a lower `board_version` than the home's `board.py` BOARD_VERSION, so a stale board gets restarted (L38)
+- `local_dispatch.py`: an opt-in local-model implementer, run as a headless process on a server of the operator's own (settings, Test, dispatch, status, stop) with its own selftest areas; off and invisible without a config file (WO-192/S1)
+- Owner board: a Local model card under Settings -> Models (off by default): server, model, thinking, tier, slots, write-only key, Test, runs list with log tail and Stop; all through `local_dispatch.py` (BOARD_VERSION 31) (WO-192/S2)
+- `local_dispatch.py set --unset KEY` removes a machine setting (max_turns, timeout_s, any key) so its built-in default applies again; unknown keys are refused; `settings --json` lists defaulted keys (WO-192/S4)
+- Owner board: the Local model card's Max turns and Timeout fields clear to the built-in default (blank field saves as `set --unset`, shown as `default (N)`, audit `default`) (BOARD_VERSION 32) (L40)
+- Owner board: Settled with the assessor lists every ruling in the rulings record (sign-offs and decisions), on every card tab and a hub's repo tab; Override where it applies (BOARD_VERSION 30) (WO-197)
+
+## v81 — 2026-12-02
+breaking: no
+
+- Owner board: the server's listen backlog is 128, not 5, so a page's module requests are no longer refused when the board is busy (a blank page with no state request) (BOARD_VERSION 29) (WO-196)
+- Owner board hub: Managed windows and Settings follow the selected repo (`?tab=` on `/api/settings/<section>`; a repo's own windows, defaults and consent cards; machine-wide fields named) (WO-191)
+- Owner board: when the sprint reader fails the Managed page says the sprint state is unknown and refuses Run assessment with the reason, never reading it as no sprint (BOARD_VERSION 26) (WO-193)
+- Canary: `awaiting-stale` and `slice-stale` count age in local calendar days (a commit date was UTC against a local today, one day short in the evening west of UTC) (WO-194)
+- Owner board: hub all-view row counts each repo's orders awaiting accept; Managed settled link carries the repo's tab; lenses settings pass the resolved home (legacy `outputs/debug`/`.pipeline`/`docs/agents` home missed) (BOARD_VERSION 27) (WO-195)
+- Owner board: `ensure` names both versions and says to restart when the running board serves an older BOARD_VERSION than its board.py on disk; `/api/identity` now carries `board_version` (BOARD_VERSION 28) (WO-190)
+
 ## v80 — 2026-11-30
 breaking: no
 
