@@ -96,13 +96,24 @@ window for them to open: the driver closes the session and starts a fresh one, w
 ready, and that `/clear` or a new window picks it up (the restore hook reprints `RESUME.md` on
 both), and exactly what to type to resume. Then stop — opening the window is theirs.
 
-**Never rotate with a worker in flight unless `RESUME.md` records how to reattach it.** An
-in-flight item with no reattach line is the one thing that holds a rotation: either write the
-reattach line or wait for the worker. This is the same posture as the rest of the loop — the
-record is what makes the state durable, not your memory of it.
+**Never rotate with a subagent running.** A rotation (a managed window's, a sprint's, and yours when you tell the operator a fresh window is
+ready) waits for the hand-back of every subagent you dispatched with the Agent tool: the hook defers a managed window's and refuses a
+sprint's ROTATE while one runs, the operator's `rotate now` overrides and a cap (`GITOS_ROTATE_DEFER_MAX_S`, 7200 s) ends the wait
+(`references/managed.md`, *Rotation*). A manual window obeys the same rule by hand: wait, then checkpoint.
+**Inventory the background work.** The checkpoint carries a `## Background inventory` table with one row per item still going: `kind`
+(`subagent`, `watcher`, `run`), `order/slice`, `worktree`, `branch`, `last commit`, `model`, `effort`, `still valid if` and, for a watcher
+or a run, its `command`. A managed window's ROTATE is refused without a complete row for each live item; run
+`compact_restore.py inventory check orchestrator` before you tell the operator the window is ready. A subagent holds a rotation; a
+watcher does not (the next window restarts it only if its target still runs); a self-contained run (a sprint, a local-dispatch run) does
+not and is never restarted: its row says how to follow it. A run started in your own shell dies with the session's close: start a sprint
+with `--window` and a local run with `--detach`.
 
 **The new window.** Bootstrap is unchanged (*First action*): handoff once, `INDEX.md`, the brain,
 drift check, ensure-git, canary — plus step 9, read `RESUME.md` and verify what it claims is
-running, then continue with the same role and the same focus marker. `canary.py`'s `resume`
+running, then continue with the same role and the same focus marker. **Read the *Background inventory* first**
+(`compact_restore.py inventory plan orchestrator`; a managed window's first prompt already carries it): a subagent row whose order is
+open, whose worktree holds no hand-back and whose branch is unmerged is re-dispatched at the same model and effort, briefed with the
+order and what the branch already holds; any other subagent row is stale, so put a board card marked stale and dispatch nothing; a
+watcher restarts only if its target still runs; a run is followed, never restarted. `canary.py`'s `resume`
 category watches this file: `resume/stale` when it sits behind the durable state, and
 `resume/standing-rule` when it holds a rule instead of a pointer to one.

@@ -1025,9 +1025,10 @@ def powershell_exe(env) -> str:
     return str(cand) if cand.is_file() else (shutil.which("powershell.exe", path=env.get("PATH")) or "powershell.exe")
 
 
-def window_command(args, root: Path, env, script: Path, title: str, options: tuple = LONG_OPTIONS) -> list:
-    """The command line that starts a driver in its own PowerShell console: `script` again, the same arguments minus --window."""
-    argv = window_argv(list(args.argv), root, options)
+def window_command(args, root: Path, env, script: Path, title: str, options: tuple = LONG_OPTIONS, argv: "list | None" = None) -> list:
+    """The command line that starts a driver in its own PowerShell console: `script` again, the same arguments minus --window, or exactly
+    `argv` when a driver names its own (a hidden subcommand: its positional words are not repo paths, so they are not rewritten)."""
+    argv = list(argv) if argv is not None else window_argv(list(args.argv), root, options)
     text = (f"$Host.UI.RawUI.WindowTitle = {ps_quote(title)}; "
             + "& " + " ".join(ps_quote(a) for a in [sys.executable, str(Path(script).resolve()), *argv]))
     text += "; if ($LASTEXITCODE -eq 0) { exit }"
@@ -1040,16 +1041,17 @@ def spawn_window(cmd: list, cwd: Path, env: dict) -> int:
 
 
 def launch_window(args, root: Path, env, *, script: Path, title: str, label: str, options: tuple = LONG_OPTIONS, drop_env: tuple = (),
-                  prog: str = "sprint") -> int:
+                  prog: str = "sprint", argv: "list | None" = None) -> int:
     """--window, after the preflight passed: the driver in a new PowerShell window, with the repaired PATH (and no session markers; the
-    driver's own markers in `drop_env` are removed too). One line names the window and `label`; exit 0."""
+    driver's own markers in `drop_env` are removed too). One line names the window and `label`; exit 0. `argv`, when given, is the driver's
+    whole argument list, used as it is (see `window_command`)."""
     child = strip_env(env)
     for k in drop_env:
         child.pop(k, None)
     key = next((k for k in child if k.upper() == "PATH"), "PATH")
     child[key] = repaired_path(child)
     try:
-        pid = spawn_window(window_command(args, root, child, script, title, options), root, child)
+        pid = spawn_window(window_command(args, root, child, script, title, options, argv), root, child)
     except OSError as e:
         print(f"{prog}: the PowerShell window could not be started ({e}); nothing was launched", file=sys.stderr)
         return 2
@@ -1449,6 +1451,7 @@ class ManagedWindow:
         self.prog = prog or f"gitos-{role}"
         self.rotate_file = compact_restore.managed_file(home, "ROTATE", role)
         self.pending_file = compact_restore.managed_file(home, "ROTATE-PENDING", role)
+        self.gate = compact_restore.RotationGate.managed(home, role)      # what holds a rotation: subagents in flight, a checkpoint missing rows (WO-200)
         self.sessions: list = []
         self.live = None
         self.rotations = 0
@@ -1474,9 +1477,14 @@ class ManagedWindow:
         """A new session: the signal files of the one before are cleared first, so its ROTATE can never close this one."""
         for f in (self.rotate_file, self.pending_file):
             remove_file(f)
+        for f in (self.gate.defer, self.gate.nudge, self.gate.bg):
+            remove_file(f)
         sid = str(uuid.uuid4())
         self.sessions.append(sid)
-        proc = self.ops.launch(build_command(self.claude, self.args, sid, self.prompt(self.rotations), self.name), self.session_env())
+        text = self.prompt(self.rotations)
+        if self.rotations:                        # a fresh window reads the checkpoint's background inventory first
+            text += compact_restore.resume_inventory_text(self.home, self.gate.state, self.root)
+        proc = self.ops.launch(build_command(self.claude, self.args, sid, text, self.name), self.session_env())
         self.live = proc
         return proc, sid
 
@@ -1535,6 +1543,12 @@ class ManagedWindow:
                     reason = read_first_line(self.rotate_file) or "no reason given"
                     if not self.idle(proc, sid):
                         return self.end("stop", "the session ended while a rotation was pending (the operator closed it)", 0)
+                    if not self.rotate_file.exists():
+                        continue                 # the turn-end hook refused it while the session finished its reply
+                    why, text = self.gate.blocker()
+                    if why:                      # live subagents, or a checkpoint without a row for each: never closed over them
+                        self.gate.refuse(why, text)
+                        continue
                     info = self.close(proc, sid, "ROTATE")
                     if info["survivors"]:
                         return self.end("error", "rotation stopped with processes left", 1)

@@ -308,7 +308,7 @@
   .st-ok { padding: var(--s-3); border-radius: var(--r-md); border: 1px solid var(--c-implemented); font-size: var(--t-sm); }
   .st-scroll { overflow-x: auto; max-width: 100%; }
   .st-stack { display: flex; flex-direction: column; gap: var(--s-4); }
-  .st-pill.off { color: var(--ink-3); }
+  .st-pill.off { color: var(--ink-3); } .st-pill.bad { color: var(--c-held); }
   .st-fixed { font: var(--t-sm) var(--font-mono); color: var(--ink-2); }
   .st-reading { min-height: 4rem; }
   .st-check { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 11rem; max-width: 22rem; } .st-check small { overflow-wrap: anywhere; }

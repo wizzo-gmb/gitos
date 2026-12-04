@@ -182,6 +182,7 @@ const LOCAL_MODES = [["inherit", "inherit: only when you say an order is local"]
 const num = (s) => (/^\d+$/.test(String(s).trim()) ? Number(s) : String(s).trim());
 const clock = (s) => Math.floor(s / 3600) + ":" + String(Math.floor(s % 3600 / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0");
 const LIVE_RUN = ["starting", "running", "lost"];
+const FAILED_RUN = ["failed", "timeout", "context-full", "server-lost"];   /* final states that mean the run did not finish its order */
 async function localGet(path, scope) {
   try { const r = await fetch(path + (scope ? (path.includes("?") ? "&" : "?") + "tab=" + encodeURIComponent(scope) : ""), { cache: "no-store" }); return { ok: r.ok, json: await r.json().catch(() => ({})) }; } catch { return { ok: false, json: { error: "The board did not answer." } }; }
 }
@@ -205,7 +206,7 @@ class Local extends Section {
   fresh() {
     const m = this.data.machine, thinking = String(m.thinking);
     return { enabled: !!m.enabled, base_url: m.base_url || "", model: m.model || "", thinking: THINKING.includes(thinking) ? thinking : CUSTOM, tokens: THINKING.includes(thinking) ? "" : thinking,
-      max_tier: m.max_tier, slots: String(m.slots), max_turns: this.dflt("max_turns") ? "" : String(m.max_turns), timeout_s: this.dflt("timeout_s") ? "" : String(m.timeout_s), key: "", clear: false, mode: this.data.repo.mode };
+      max_tier: m.max_tier, slots: String(m.slots), max_turns: this.dflt("max_turns") ? "" : String(m.max_turns), timeout_s: this.dflt("timeout_s") ? "" : String(m.timeout_s), context_window: m.context_window == null ? "" : String(m.context_window), compact_at: m.compact_at == null ? "" : String(m.compact_at), close_when_done: this.dflt("close_when_done") ? "" : String(m.close_when_done), key: "", clear: false, mode: this.data.repo.mode };
   }
   take(j) { super.take(j); this.onData?.(j.data); }
   dflt(k) { return (this.data.default || []).includes(k); }   /* a limit left at its built-in value: blank here, the built-in shown as the hint */
@@ -215,9 +216,9 @@ class Local extends Section {
     if (d.enabled !== !!m.enabled) out.enabled = d.enabled;
     if (d.enabled || d.enabled !== !!m.enabled) {
       for (const [k, v] of [["base_url", d.base_url.trim()], ["model", d.model.trim()], ["thinking", thinking], ["max_tier", d.max_tier], ["slots", num(d.slots)]]) if (String(v) !== String(m[k] ?? "")) out[k] = v;
-      for (const k of ["max_turns", "timeout_s"]) {      /* blank = the built-in: saved as null (`set --unset`), never as a number */
+      for (const k of ["max_turns", "timeout_s", "context_window", "compact_at", "close_when_done"]) {      /* blank = the built-in: saved as null (`set --unset`), never as a number */
         const v = String(d[k]).trim();
-        if (v === "" ? !this.dflt(k) : String(num(v)) !== String(m[k] ?? "")) out[k] = v === "" ? null : num(v);
+        if (v === "" ? (k === "context_window" || k === "compact_at" ? m[k] != null : !this.dflt(k)) : String(num(v)) !== String(m[k] ?? "")) out[k] = v === "" ? null : num(v);
       }
       if (d.mode !== this.data.repo.mode) out.mode = d.mode;
       if (d.key.trim()) out.api_key = d.key.trim();
@@ -238,6 +239,7 @@ class Local extends Section {
     this.testing = false;
     this.tested = r.ok ? r.json.test : { ok: false, models: [], message: r.json.error || "The test did not run." };
     if (this.tested.ok && !d.model.trim() && this.tested.models.length) d.model = this.tested.models[0];
+    if (this.tested.ok && this.tested.context_window && !String(d.context_window).trim()) d.context_window = String(this.tested.context_window);   /* a suggestion in an empty field, unsaved: only the owner's Save stores it */
     this.draw();
   }
   view() {
@@ -256,6 +258,9 @@ class Local extends Section {
         this.field("Slots", this.text("slots", "Slots", { size: 4, inputmode: "numeric" })),
         this.field("Max turns", this.text("max_turns", "Max turns", { size: 8, inputmode: "numeric", placeholder: this.dflt("max_turns") ? "default (" + this.data.machine.max_turns + ")" : "default" })),
         this.field("Timeout (s)", this.text("timeout_s", "Timeout in seconds", { size: 8, inputmode: "numeric", placeholder: this.dflt("timeout_s") ? "default (" + this.data.machine.timeout_s + ")" : "default" })),
+        this.field("Close when done (s)", this.text("close_when_done", "Close the window when done, in seconds", { size: 8, inputmode: "numeric", placeholder: this.dflt("close_when_done") ? "default (" + this.data.machine.close_when_done + "), 0 = never" : "default, 0 = never" })),
+        this.field("Context window", this.text("context_window", "Context window", { size: 10, inputmode: "numeric", placeholder: "unset: Claude Code's guess" })),
+        this.field("Compact at", this.text("compact_at", "Compact at", { size: 10, inputmode: "numeric", placeholder: "default: 75% of the window" })),
         this.field("API key", h("span", { class: "st-model" }, keyBox, h("span", { class: "st-pill" + (this.data.machine.api_key === "set" && !d.clear ? "" : " off"), "data-key-state": this.data.machine.api_key }, d.clear ? "will be removed" : this.data.machine.api_key),
           this.data.machine.api_key === "set" ? h("button", { class: "btn sm", type: "button", "aria-pressed": String(d.clear), onclick: () => this.edit(() => { d.clear = !d.clear; if (d.clear) d.key = ""; }) }, "Remove key") : null)),
         this.machineNote("base_url"),
@@ -285,7 +290,7 @@ class Local extends Section {
     if (!on) { this.runsBox.replaceChildren(); return; }
     const head = h("h3", { class: "st-h" }, "Local runs", h("span", { class: "st-src" }, "local_dispatch.py status · stop"));
     if (!this.runs.length) { this.runsBox.replaceChildren(head, h("p", { class: "muted small" }, this.runsError || "No local runs in this repo yet.")); return; }
-    const rows = this.runs.map((r) => h("tr", { "data-run": r.order }, h("td", null, h("b", null, r.order)), h("td", null, h("span", { class: "st-pill" + (LIVE_RUN.includes(r.state) ? "" : " off") }, r.state)),
+    const rows = this.runs.map((r) => h("tr", { "data-run": r.order }, h("td", null, h("b", null, r.order)), h("td", null, h("span", { class: "st-pill" + (LIVE_RUN.includes(r.state) ? "" : FAILED_RUN.includes(r.state) ? " bad" : " off") }, r.state)),
       h("td", null, clock(r.elapsed_s)), h("td", null, r.model || "—"),
       h("td", { class: "st-choice" }, h("button", { class: "btn sm", type: "button", "aria-pressed": String(this.logOrder === r.order), onclick: () => this.openLog(r.order) }, "View log"),
         h("button", { class: "btn sm", type: "button", disabled: !LIVE_RUN.includes(r.state), onclick: () => this.stop(r.order) }, "Stop"))));

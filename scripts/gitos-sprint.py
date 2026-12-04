@@ -908,12 +908,13 @@ def start_prompt(skill_dir: Path = SKILL_DIR, orders: tuple = (), sid: str = "",
 
 
 def build_command(claude: str, args, session_id: str, prompt: "str | None" = None, worktree: "Path | None" = None,
-                  home: "Path | None" = None, name: str = "") -> list:
-    """The argument list (no shell): the core's, with the sprint's start prompt unless one is given, and the session's name and inbox
-    setting (`sup.session_flags`) when it has a name."""
+                  home: "Path | None" = None, name: str = "", extra: str = "") -> list:
+    """The argument list (no shell): the core's, with the sprint's start prompt unless one is given (and `extra` after it: what a fresh
+    session after a rotation reads first about the work its predecessor left running), and the session's name and inbox setting
+    (`sup.session_flags`) when it has a name."""
     return sup.build_command(claude, args, session_id,
-                             prompt or start_prompt(orders=args.orders, sid=getattr(args, "id", "") or "", worktree=worktree, home=home,
-                                                    name=name), name=name or None)
+                             prompt or (start_prompt(orders=args.orders, sid=getattr(args, "id", "") or "", worktree=worktree, home=home,
+                                                     name=name) + extra), name=name or None)
 
 
 # ------------------------------------------------------------------------------------------------ the loop's seams
@@ -1276,6 +1277,7 @@ class Sprint:
         self.work_root, self.work_home = root, home     # where the session runs and whose ledger it works on (the worktree's, if named)
         self.reused = False                      # the worktree was an earlier run's leftover
         self.stop_file, self.rotate_file = self.sprint_dir / "STOP", self.sprint_dir / "ROTATE"
+        self.gate = compact_restore.RotationGate.sprint(home, self.sid)   # what holds a rotation: subagents in flight, STATE.md missing rows (WO-200)
         self.idle_file = self.sprint_dir / IDLE_FILE
         self.name = ""                           # the session name `<family id6>\u00b7sprint[-<id>]`, made at the first launch and kept through every rotation
         self.last_sweep, self.ask_failed = None, set()    # when the ask ledger was last swept; asks whose card failed (said once)
@@ -1427,7 +1429,13 @@ class Sprint:
             self.idle_file.unlink()              # an earlier session's idle mark is not this one's
         except OSError:
             pass
-        cmd = build_command(self.claude, self.args, sid, worktree=self.worktree, home=self.home, name=self.name)
+        for f in (self.gate.bg, self.gate.defer, self.gate.nudge):
+            try:
+                f.unlink()                       # an earlier session's snapshot of its background work is not this one's
+            except OSError:
+                pass
+        extra = compact_restore.resume_inventory_text(self.home, self.gate.state, self.root) if self.rotations else ""
+        cmd = build_command(self.claude, self.args, sid, worktree=self.worktree, extra=extra, home=self.home, name=self.name)
         proc = self.ops.launch(cmd, self.session_env())
         self.live = proc
         return proc, sid
@@ -1534,6 +1542,15 @@ class Sprint:
         elif text.startswith("BUSY is not a lease"):
             self.log("note", f"{text}; closing as usual")
         return False
+
+    def hold_rotation(self) -> bool:
+        """A ROTATE that stands over a subagent of the session still running, or over a STATE.md without a row for each background item, is
+        refused (the file removed, one `note` in the sprint log, the same files and rules as the turn-end hook): the sibling of
+        `defer_close`, which holds a close for the repo's own BUSY lease and which this leaves as it is. -> True when it held."""
+        why, text = self.gate.blocker()
+        if why:
+            self.gate.refuse(why, text)
+        return bool(why)
 
     def wait_settle(self) -> str:
         """The wait after a close, before the after-close guard: `settle_s` seconds (none when 0), logged. A Ctrl-C during it
@@ -1743,6 +1760,11 @@ class Sprint:
                 signalled = self.rotate_file.exists()
                 if signalled:
                     self.settle(sid, proc)
+                    if not self.rotate_file.exists():
+                        continue                 # the turn-end hook refused it while the session finished its reply
+                    held = self.hold_rotation()
+                    if held:
+                        continue
                     reason = read_first_line(self.rotate_file) or "no reason given"
                 elif proc.poll() is not None:
                     code = proc.returncode - (1 << 32) if proc.returncode > 0x7FFFFFFF else proc.returncode
@@ -2014,6 +2036,9 @@ def run_main(args, env, ops_factory) -> int:
         return 2
     if args.window:
         return launch_window(args, root, env)
+    if env.get("CLAUDECODE"):
+        print("sprint: started inside a Claude session without --window: that session's close (a rotation, /exit, a kill) ends its process tree, "
+              "this sprint with it; start it with --window to keep it running (references/sprint.md)", file=sys.stderr)
     ops = (ops_factory or Ops)(root, home, env, claude)
     with exit_signals():
         return Sprint(args, root, home, env, ops, claude, sources).run()

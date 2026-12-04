@@ -143,7 +143,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import NamedTuple
 
-BOARD_VERSION = 32
+BOARD_VERSION = 34
 DEFAULT_HOST = "127.0.0.1"
 PORT_LO, PORT_HI = 8800, 8999
 BASE_TABS = ("decisions",)
@@ -2120,7 +2120,7 @@ SESSION_KEYS = ("autocompact", "effort", "model")
 SESSION_VALUE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:\[\]/-]{0,79}")
 
 
-LOCAL_MACHINE = ("enabled", "base_url", "model", "api_key", "thinking", "max_tier", "slots", "max_turns", "timeout_s")   # the local-model keys every repo on this machine shares (WO-192)
+LOCAL_MACHINE = ("enabled", "base_url", "model", "api_key", "thinking", "max_tier", "slots", "max_turns", "timeout_s", "context_window", "compact_at", "close_when_done")   # the local-model keys every repo on this machine shares (WO-192)
 SETTINGS_MACHINE = {"lenses": ("global_dir", "global_found"), "federation": ("known_groups",), "readonly": ("board",), "local": LOCAL_MACHINE}   # the data keys one machine shares: the same under any tab
 
 
@@ -2509,7 +2509,7 @@ LOCAL_URL_RE = re.compile(r"https?://[^\s/]+(?:/\S*)?", re.IGNORECASE)
 LOCAL_LOG_CHUNK = 128 * 1024     # bytes of a run log one read returns
 LOCAL_RUNS_SHOWN = 50
 LOCAL_LIVE = ("starting", "running", "lost")      # a run `stop` still acts on
-LOCAL_UNSETTABLE = ("max_turns", "timeout_s")     # null in a save removes these from the machine file, so the built-in applies again (L40)
+LOCAL_UNSETTABLE = ("max_turns", "timeout_s", "context_window", "compact_at", "close_when_done")     # null in a save removes these from the machine file, so the built-in applies again (L40)
 
 
 def local_key_free(text, key: str) -> str:
@@ -2542,7 +2542,7 @@ def local_setting(key: str, v):
         if not isinstance(v, bool):
             raise SettingsRefused(400, "enabled must be true or false")
         return "true" if v else "false"
-    if key in ("slots", "max_turns", "timeout_s"):
+    if key in ("slots", "max_turns", "timeout_s", "context_window", "compact_at", "close_when_done"):
         if isinstance(v, bool) or not isinstance(v, int):
             raise SettingsRefused(400, f"{key} takes a whole number")
         return str(v)
@@ -2649,10 +2649,11 @@ def local_test(body: dict, rp: "Repo") -> dict:
     if not isinstance(res, dict):
         raise SettingsRefused(422, "the test gave no answer: check the server address")
     models = [local_key_free(x, key)[:200] for x in (res.get("models") or []) if isinstance(x, str)][:50]
-    lat = res.get("latency_ms")
+    lat, cw = res.get("latency_ms"), res.get("context_window")      # the window the server reports: a suggestion the form may offer, never saved here
     return {"test": {"ok": res.get("ok") is True, "models": models, "model": local_key_free(res.get("model") or "", key)[:200],
                      "latency_ms": lat if isinstance(lat, int) and not isinstance(lat, bool) else None,
                      "thinking": local_key_free(res.get("thinking", ""), key)[:20], "cap": local_key_free(res.get("cap") or "", key)[:20],
+                     "context_window": cw if isinstance(cw, int) and not isinstance(cw, bool) and cw > 0 else None, "context_source": local_key_free(res.get("context_source") or "", key)[:20],
                      "message": local_key_free(res.get("message") or "", key)[:400]}}
 
 

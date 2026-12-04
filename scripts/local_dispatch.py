@@ -1,43 +1,74 @@
 #!/usr/bin/env python3
-"""local_dispatch - run one work order's implementer on a model server of the operator's own, as a headless process.
+"""local_dispatch - run one work order's implementer on a model server of the operator's own, in a window the operator can watch.
 
 Opt-in and invisible while off: with no `~/.claude/gitos-local.json` nothing here changes anything, and every command says "off".
 
     python local_dispatch.py settings [--repo HOME] [--json]
     python local_dispatch.py set [--repo HOME] [--key-stdin] KEY=VALUE ...
     python local_dispatch.py test [--url URL] [--model M] [--thinking T] [--key-stdin] [--json]
-    python local_dispatch.py dispatch WO-NNN[/SN] HOME --tier light|standard|deep [--detach]
+    python local_dispatch.py dispatch WO-NNN[/SN] HOME --tier light|standard|deep [--headless [--detach]]
     python local_dispatch.py status [HOME] [--json]
     python local_dispatch.py stop WO-NNN[/SN] HOME
 
 Two layers of configuration, both plain JSON:
-  machine  `~/.claude/gitos-local.json`  {enabled, base_url, model, api_key?, thinking, max_tier, slots, max_turns?, timeout_s?}
+  machine  `~/.claude/gitos-local.json`  {enabled, base_url, model, api_key?, thinking, max_tier, slots, max_turns?, timeout_s?,
+                                         context_window?, compact_at?}
            `thinking` is off | low | medium | high | <token count>; `max_tier` is light | standard (default light); `slots`
-           defaults to 1. The API key is write-only: no command prints, logs or returns it (`settings` shows set / unset).
+           defaults to 1. `context_window` is the model's real window and `compact_at` where Claude Code compacts, both whole
+           token counts the user sets for their own model (see "Context and compaction" in references/local-model.md); an unset
+           `context_window` is read from the server at dispatch (WO-199/R5). The API key is write-only: no command prints, logs or returns it (`settings` shows set / unset).
   repo     `<home>/local.json`            {mode: inherit | off | default-local}; a missing file is `inherit`.
 
 `dispatch` refuses unless the machine switch is on, the repo mode is not `off` and the tier the order was dispatched at is at or
 below `max_tier`; then (in this order) it checks the server answers, takes a slot, makes the order's worktree with `worktree.py new`,
-writes a dispatch record tagged `local` to the log the canary's tier distribution reads, and starts `claude -p` in that worktree:
+writes a dispatch record tagged `local` to the log the canary's tier distribution reads, and starts the run in that worktree. By default
+the run is an interactive Claude Code session in its own PowerShell window, opened through the launcher the sprint uses
+(`gitos_supervisor.launch_window`), with a driver in the window (`_window`) that ends the run from the session's own record (see "A
+visible run" below); `--headless` is the unattended form, `claude -p`:
 its own environment (every inherited ANTHROPIC_* / CLAUDE_CODE_* variable dropped, the server, the model for every alias and for
 subagents, the thinking budget), `--permission-mode acceptEdits` with an explicit `--allowedTools` list, the user's personal settings
 files left out (`--setting-sources project,local`: a broad allow rule of the operator's must not widen the list), `--max-turns`,
 `--output-format stream-json` into `<home>/local-runs/<order>.log`, and a time limit. It never passes `bypassPermissions` or
-`--dangerously-skip-permissions`. `dispatch` stays attached until the run exits (`--detach` returns at once and a supervising process
-records the end); `status` lists the runs and `stop` ends one.
+`--dangerously-skip-permissions`. A headless `dispatch` stays attached until the run exits (`--detach` returns at once and a supervising process
+records the end); a visible one returns once its window's driver has started the session. `status` lists the runs and `stop` ends one.
+
+A visible run: the session is the same worktree, environment, model and prompt as a headless one, but its permissions are a sprint's (no tool
+list, no `--setting-sources`: the operator's own settings apply; the permission mode is an explicit `acceptEdits`, never the operator's auto
+mode; the deny list stays; WO-199/R2, R3), but a `--settings` override file keeps those settings from changing the request (server, model,
+thinking, effort, credential) and the session gets one credential, ANTHROPIC_AUTH_TOKEN (WO-199/R3); the same override denies Edit/Write on the main
+checkout (`edit_deny_rules`, WO-199/R6) (the prompt is a file the
+session is told to read, since a command line cannot carry it). The end of the run is not the process exit, because an interactive session
+idles at its prompt when it finishes: the driver reads the session's transcript (Claude Code's own JSONL log, the file the sprint's driver
+watches) and calls the run ended when the last turn is an assistant turn that ended (no tool call pending) and the log has been still for
+`QUIET_SECONDS` of the supervisor; the state then comes from `classify_end` (`done`, or `context-full` / `server-lost` / `failed` when the
+last turn is an API error). The window stays open for the operator to read; closing the session ends the driver. There is no time limit
+(`timeout_s` is for `--headless` only); `max_turns` is counted by the driver from the transcript, because `--max-turns` exists only for
+`-p`. The key is read by the driver from the machine config and only ever reaches the session's environment: it is not in the window's
+title or command line, in the record or in the driver's log.
 
 How the thinking budget reaches the server (probed against Claude Code 2.1.334 with a recording stub): for a model name Claude Code does not
 recognise it sends `thinking: {type: adaptive}` and ignores the MAX_THINKING_TOKENS number, so a budget set that way never arrives. The
 budget is therefore sent through CLAUDE_CODE_EXTRA_BODY (`thinking: {type: enabled, budget_tokens: N}`, merged into the request body);
 `off` is MAX_THINKING_TOKENS=0, which omits the field; CLAUDE_CODE_EFFORT_LEVEL=auto stops Claude Code sending an `output_config.effort`.
+A visible window instead sets CLAUDE_CODE_EFFORT_LEVEL to the level of the thinking setting (WO-199/R4, below in `effort_for`), so the window's footer and the
+request both carry it; with `off` it stays `auto`.
 
-Exit codes: 0 done (dispatch: the run ended clean), 1 refused or failed (one line says why), 2 usage, 3 the server did not answer
-(no worktree was made; offer a normal dispatch), 4 the run failed, timed out or was stopped (the log says which).
-Test seams: GITOS_LOCAL_CLAUDE names the `claude` executable to run (a `.py` is run by this interpreter). Stdlib only.
+Context and compaction (probed against Claude Code 2.1.335 with a recording stub): for a model name Claude Code does not recognise it
+assumes a large window and compacts late. CLAUDE_CODE_MAX_CONTEXT_TOKENS sets the window it uses (the stream's `modelUsage.contextWindow`
+shows it) and CLAUDE_CODE_AUTO_COMPACT_WINDOW sets the window its compaction point is taken from; both are passed only when
+`context_window` is set or the server reports one at dispatch (`detect_window`: an ordered list of read-only probes for the engines'
+usual shapes; the first whole number wins, a per-slot value beats a total, a total is divided by the slot count; the window and its source go in
+the run record and the log). A set `context_window` that differs from what the server reports is refused. Claude Code raises a compaction point lower than about 66000 tokens to that, so `compact_at` below it is refused.
+
+Exit codes: 0 done (headless: the run ended clean; visible: the window is up), 1 refused or failed (one line says why), 2 usage, 3 the
+server did not answer (no worktree was made; offer a normal dispatch), 4 the run failed, timed out or was stopped (the log says which).
+Test seams: GITOS_LOCAL_CLAUDE names the `claude` executable to run (a `.py` is run by this interpreter); GITOS_LOCAL_POLL_S and
+GITOS_LOCAL_QUIET_S set how often a visible run's record is read and how still it must be. Stdlib only.
 """
 from __future__ import annotations
 
 import argparse
+import collections
 import hashlib
 import importlib.util
 import json
@@ -50,6 +81,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+import uuid
 from pathlib import Path
 
 CONFIG_NAME = "gitos-local.json"
@@ -62,15 +94,29 @@ MODES = ("inherit", "off", "default-local")
 LEVELS = {"low": 2048, "medium": 8192, "high": 16384}
 MIN_BUDGET, MAX_BUDGET = 1024, 31999        # the Messages API floor; Claude Code's default max output is 32000
 DEFAULTS = {"enabled": False, "base_url": "", "model": "", "thinking": "low", "max_tier": "light", "slots": 1,
-            "max_turns": 150, "timeout_s": 3600}
-MACHINE_KEYS = ("enabled", "base_url", "model", "api_key", "thinking", "max_tier", "slots", "max_turns", "timeout_s")
+            "max_turns": 150, "timeout_s": 3600, "context_window": None, "compact_at": None, "close_when_done": 10}
+MACHINE_KEYS = ("enabled", "base_url", "model", "api_key", "thinking", "max_tier", "slots", "max_turns", "timeout_s",
+                "context_window", "compact_at", "close_when_done")
+COMPACT_RATIO = 0.75                         # the one derived default: compact_at when only context_window is set (a ratio, not a size)
+COMPACT_FLOOR = 66000                        # probe, Claude Code 2.1.335: a compaction point below this still fires at 65000-67000 tokens
 PLACEHOLDER_TOKEN = "local"                  # Claude Code needs some credential, or it keeps a saved claude.ai login for the requests
 ALLOWED_TOOLS = ("Read", "Glob", "Grep", "Edit", "Write",
                  "Bash(git status *)", "Bash(git diff *)", "Bash(git log *)", "Bash(git show *)", "Bash(git rev-parse *)",
                  "Bash(git add *)", "Bash(git commit *)", "Bash(python *)", "Bash(python3 *)", "Bash(py *)")
 DENIED_TOOLS = ("Bash(git push *)", "Bash(git reset *)", "Bash(git clean *)", "Bash(git rebase *)", "Bash(git merge *)",
                 "Bash(git worktree *)", "Bash(git checkout *)", "Bash(git switch *)")
-FINAL = ("done", "failed", "timeout", "stopped")
+FINAL = ("done", "failed", "timeout", "stopped", "context-full", "server-lost")
+# Generic signals of a failed run's end, matched case-insensitively on the result text and the last lines of the stream. Context first:
+# an overflow can arrive together with a dropped connection. No server's own message is the only match.
+CONTEXT_FULL_RE = re.compile(r"prompt is too long|input is too long|context[ _-]?(length|window|size)[^\n]{0,80}(exceed|too (long|large)|limit|overflow)"
+                             r"|(exceed|over)[^\n]{0,60}(context|token limit)|maximum context|blocking_limit|too many tokens", re.IGNORECASE)
+SERVER_LOST_RE = re.compile(r"ECONNREFUSED|ECONNRESET|ETIMEDOUT|EHOSTUNREACH|connection (refused|reset|lost|closed|error)|unable to connect"
+                            r"|fetch failed|socket hang up|network error|connect(ion)? (failed|timed out)", re.IGNORECASE)
+END_TAIL_LINES = 40
+VISIBLE_POLL_S = 2.0                         # how often a visible run's session record is read
+WINDOW_WAIT_S = 45.0                         # how long `dispatch` waits for the window's driver to report the session started
+TURN_END_REASONS = ("end_turn", "stop_sequence")   # an assistant turn's stop_reason when it ended with no tool call pending
+PLATFORM = sys.platform                      # a seam: the window is a PowerShell console, Windows only
 SLOT_LOCK_STALE = 30.0
 ORDER_RE = re.compile(r"^(?:WO[-_]?)?(\d{3,})(?:/S(\d+[a-z]?))?$", re.IGNORECASE)
 
@@ -234,7 +280,39 @@ def validate(key: str, value):
         return parse_int("max_turns", value)
     if key == "timeout_s":
         return parse_int("timeout_s", value)
+    if key == "close_when_done":
+        return parse_int(key, value, low=0)
+    if key == "context_window":
+        n = parse_int(key, value)
+        check_window_floor(n)
+        return n
+    if key == "compact_at":
+        return parse_int(key, value)
     raise Refused(f"unknown setting {key!r} (settings: {', '.join(MACHINE_KEYS)}; with --repo also mode)")
+
+
+def compact_point(cfg: dict) -> "int | None":
+    """The compaction point to hand Claude Code: `compact_at`, else COMPACT_RATIO of the window; None while the window is unset."""
+    if not cfg.get("context_window"):
+        return None
+    return int(cfg["compact_at"]) if cfg.get("compact_at") else int(cfg["context_window"] * COMPACT_RATIO)
+
+
+def check_window_floor(window) -> None:
+    """Refuse a window below COMPACT_FLOOR: Claude Code will not compact before about that many tokens, so a smaller window overflows first."""
+    if window is not None and window < COMPACT_FLOOR:
+        raise Refused(f"context_window {window} is below {COMPACT_FLOOR}: Claude Code compacts no earlier than about {COMPACT_FLOOR} tokens, "
+                      "so a smaller window overflows first; a model this small is not supported for local runs")
+
+
+def check_context_pair(window, compact) -> None:
+    """Refuse a `compact_at` Claude Code would clamp (below the probed floor) or one at or above the window."""
+    if compact is None:
+        return
+    if compact < COMPACT_FLOOR:
+        raise Refused(f"compact_at must be {COMPACT_FLOOR} or more: Claude Code compacts no earlier than that whatever is set")
+    if window is not None and compact >= window:
+        raise Refused(f"compact_at ({compact}) must be below context_window ({window})")
 
 
 # ------------------------------------------------------------------------------------------------ settings / set
@@ -242,6 +320,7 @@ def view(home=None) -> dict:
     machine, problem = load_machine()
     cfg = effective(machine)
     out = {"config": str(machine_path()), "configured": machine_path().is_file(), "machine": mask(cfg),
+           "window_mode": "set" if cfg.get("context_window") else "detect",
            "default": [k for k in DEFAULTS if machine.get(k) is None]}
     if problem:
         out["machine"]["enabled"] = False
@@ -266,7 +345,11 @@ def cmd_settings(args) -> int:
         say("local model: off (no ~/.claude/gitos-local.json)")
     else:
         say(f"local model: {'on' if m['enabled'] else 'off'}; server {m['base_url'] or '(none)'}; model {m['model'] or '(none)'}; "
-            f"thinking {m['thinking']}; up to tier {m['max_tier']}; slots {m['slots']}; api_key {m['api_key']}")
+            f"thinking {m['thinking']}; up to tier {m['max_tier']}; slots {m['slots']}; api_key {m['api_key']}; "
+            f"close_when_done {m['close_when_done']}" + (" s" if m["close_when_done"] else " (never)"))
+        point = compact_point(m)
+        say("context: window " + (f"{m['context_window']} (set), compact at {point}" if point else
+                                  "not set: read from the server at dispatch (Claude Code's own guess if it reports none)"))
     if "problem" in v:
         say(f"problem: {v['problem']}")
     if "repo" in v:
@@ -324,6 +407,8 @@ def cmd_set(args) -> int:
             else:
                 machine[key] = value
         if changed:
+            if "context_window" in machine_new or "compact_at" in machine_new:
+                check_context_pair(machine.get("context_window"), machine.get("compact_at"))
             write_json(machine_path(), machine, private=True)
     if repo:
         write_json(Path(args.repo) / REPO_FILE, repo)
@@ -331,7 +416,7 @@ def cmd_set(args) -> int:
         shown = ("set" if machine_new.get(key) else "unset") if key == "api_key" else (machine_new.get(key, repo.get(key)))
         say(f"ok: {key} = {shown}")
     for key in unset:
-        say(f"ok: {key} unset (default {'none' if key == 'api_key' else DEFAULTS[key]!r})")
+        say(f"ok: {key} unset (default {'none' if key == 'api_key' or DEFAULTS[key] is None else DEFAULTS[key]!r})")
     return 0
 
 
@@ -385,6 +470,151 @@ def list_models(base: str, key: str):
     return ids, ""
 
 
+def whole(value) -> "int | None":
+    return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else None
+
+
+PROBE_TIMEOUT_S = 4.0                        # every window probe: a server that does not know a path answers at once, one that hangs is "no answer"
+
+
+def _dict(value) -> dict:
+    return value if isinstance(value, dict) else {}
+
+
+def _named_row(parsed, model: str) -> dict:
+    """The row of a `{"data": [...]}` (or `{"models": [...]}`) model list that names `model` by id, name or model; {} when none does."""
+    rows = _dict(parsed).get("data") or _dict(parsed).get("models") or []
+    for row in rows if isinstance(rows, list) else []:
+        if isinstance(row, dict) and model in (row.get("id"), row.get("name"), row.get("model")):
+            return row
+    return {}
+
+
+# Each probe takes `get(path)` (a read-only GET, cached, None unless the server answered 200 with JSON), `post_show()` (Ollama's POST) and the model,
+# and answers `(window, source, is_total)` or None. A per-slot value is the window one request has; a total is what the server holds for all of its
+# slots together, so it is divided when the server has more than one.
+def _probe_slots(get, post, model):                          # llama.cpp: every slot's own n_ctx
+    rows = get("/slots")
+    vals = [v for v in (whole(r.get("n_ctx")) for r in rows if isinstance(r, dict))] if isinstance(rows, list) else []
+    vals = [v for v in vals if v]
+    return (min(vals), "/slots", False) if vals else None
+
+
+def _probe_props(get, post, model):                          # llama.cpp: the default slot's n_ctx
+    v = whole(_dict(_dict(get("/props")).get("default_generation_settings")).get("n_ctx"))
+    return (v, "/props", False) if v else None
+
+
+def _probe_models_meta(get, post, model):                    # llama.cpp-shaped servers: data[].meta.n_ctx
+    v = whole(_dict(_named_row(get("/v1/models"), model).get("meta")).get("n_ctx"))
+    return (v, "/v1/models", True) if v else None
+
+
+def _probe_health(get, post, model):                         # a health route that reports the window it was started with
+    v = whole(_dict(get("/health")).get("max_context"))
+    return (v, "/health", True) if v else None
+
+
+def _probe_vllm(get, post, model):                           # vLLM: data[].max_model_len
+    v = whole(_named_row(get("/v1/models"), model).get("max_model_len"))
+    return (v, "max_model_len", False) if v else None
+
+
+def _probe_lmstudio(get, post, model):                       # LM Studio: the context it loaded the model with, else the model's maximum
+    row = _named_row(get("/api/v0/models"), model)
+    for field, source in (("loaded_context_length", "/api/v0 loaded"), ("max_context_length", "/api/v0/models")):
+        if whole(row.get(field)):
+            return row[field], source, False
+    return None
+
+
+def _probe_tgi(get, post, model):                            # text-generation-inference: the input plus output budget of one request
+    info = _dict(get("/info"))
+    for field in ("max_total_tokens", "max_input_tokens"):
+        if whole(info.get(field)):
+            return info[field], "/info", False
+    return None
+
+
+def _probe_ollama_ps(get, post, model):                      # Ollama: the context a loaded model runs with
+    v = whole(_named_row(get("/api/ps"), model).get("context_length"))
+    return (v, "/api/ps", False) if v else None
+
+
+def _probe_ollama_show(get, post, model):                    # Ollama: num_ctx from the model's parameters, else the model's trained maximum
+    shown = _dict(post())
+    m = re.search(r"^\s*num_ctx\s+(\d+)\s*$", str(shown.get("parameters") or ""), re.MULTILINE)
+    if m and whole(int(m.group(1))):
+        return int(m.group(1)), "/api/show num_ctx", False
+    for k, v in _dict(shown.get("model_info")).items():
+        if isinstance(k, str) and k.endswith(".context_length") and whole(v):
+            return v, "/api/show", False
+    return None
+
+
+WINDOW_PROBES = (_probe_slots, _probe_props, _probe_models_meta, _probe_health, _probe_vllm, _probe_lmstudio, _probe_tgi,
+                 _probe_ollama_ps, _probe_ollama_show)
+
+
+def detect_window(base: str, key: str, model: str) -> "tuple[int | None, str]":
+    """-> (the window the server reports, where it said so), from the first of `WINDOW_PROBES` that names a whole number; (None, "") when none does.
+    Read-only: GETs, and Ollama's POST /api/show, each with a short timeout; a 404, an error or a body that is not JSON is "no answer". A per-slot
+    value beats a total; a total is divided by the server's slot count (`total_slots` / `n_parallel` of /props, else the length of /slots) when that is
+    more than one, and the source then reads `<path> / N slots`. A suggestion only: nothing here writes the config (WO-199/R5)."""
+    cache = {}
+
+    def get(path):
+        if path not in cache:
+            status, parsed, _, _ = http("GET", base + path, key, timeout=PROBE_TIMEOUT_S)
+            cache[path] = parsed if status == 200 else None
+        return cache[path]
+
+    def post():
+        if "POST /api/show" not in cache:
+            status, parsed, _, _ = http("POST", base + "/api/show", key, {"model": model}, timeout=PROBE_TIMEOUT_S)
+            cache["POST /api/show"] = parsed if status == 200 else None
+        return cache["POST /api/show"]
+
+    for probe in WINDOW_PROBES:
+        found = probe(get, post, model)
+        if not found:
+            continue
+        window, source, total = found
+        if total:
+            props = _dict(get("/props"))
+            slots = whole(props.get("total_slots")) or whole(props.get("n_parallel")) or (len(get("/slots")) if isinstance(get("/slots"), list) else 1)
+            if slots > 1:
+                window, source = window // slots, f"{source} / {slots} slots"
+        return window, source
+    return None, ""
+
+
+def resolve_window(cfg: dict, base: str, key: str, model: str) -> "tuple[int | None, str]":
+    """-> (the window a run uses, where it came from) at dispatch (WO-199/R5). Unset in the config: what the server reports (refused when it is below
+    the floor or the config's `compact_at` is not under it); None when it reports nothing. Set in the config: that value, refused when the server
+    reports a different one, naming both (a window the server will not hold overflows it, a smaller one wastes it: the setting is for a server that
+    reports nothing)."""
+    found, source = detect_window(base, key, model)
+    if cfg.get("context_window"):
+        if found and found != cfg["context_window"]:
+            raise Refused(f"context_window is set to {cfg['context_window']} but the server reports {found} ({source}): unset the setting to use "
+                          f"the server's window, or set it to {found}")
+        return cfg["context_window"], "config"
+    if not found:
+        return None, ""
+    try:
+        check_window_floor(found)
+        check_context_pair(found, cfg.get("compact_at"))
+    except Refused as exc:
+        raise Refused(f"the server reports a window of {found} ({source}): {exc}") from None
+    return found, source
+
+
+def with_window(cfg: dict, rec: dict) -> dict:
+    """The config a run uses: the window dispatch settled on (recorded in the run's record, set or detected) in place of the machine file's."""
+    return {**cfg, "context_window": rec["window"]} if "window" in rec else cfg
+
+
 def server_answers(base: str, key: str) -> str:
     """"" when the server answers anything over HTTP (even an error status), else the reason it did not."""
     _, _, _, err = http("GET", base + "/v1/models", key, timeout=5)
@@ -393,7 +623,8 @@ def server_answers(base: str, key: str) -> str:
 
 def run_test(base: str, model: str, thinking, key: str) -> dict:
     """The Test: one models request and one short Messages request. -> a result dict; `ok` is the verdict, `message` the one line."""
-    res = {"ok": False, "models": [], "model": model, "latency_ms": None, "thinking": thinking, "cap": "n/a", "message": ""}
+    res = {"ok": False, "models": [], "model": model, "latency_ms": None, "thinking": thinking, "cap": "n/a", "message": "",
+           "context_window": None, "context_source": ""}
     if not base:
         res["message"] = "no server URL is set"
         return res
@@ -407,6 +638,7 @@ def run_test(base: str, model: str, thinking, key: str) -> dict:
     if not model:
         res["message"] = "the server lists no models: set `model` by name"
         return res
+    res["context_window"], res["context_source"] = detect_window(base, key, model)
     budget = thinking_budget(thinking)
     body = {"model": model, "max_tokens": budget + 256 if budget else 64,
             "messages": [{"role": "user", "content": "Reply with the single word OK."}]}
@@ -434,7 +666,10 @@ def run_test(base: str, model: str, thinking, key: str) -> dict:
     res["ok"] = True
     cap = {"honoured": "; the thinking cap looks honoured", "ignored": "; the server ignored the cap: set it server-side",
            "n/a": ""}[res["cap"]]
-    res["message"] = f"OK {res['latency_ms']} ms; models: {', '.join(ids) or '(none listed)'}; model {model}{cap}"
+    window = (f"; the server reports a window of {res['context_window']} ({res['context_source']}): used while context_window is unset "
+              f"(or set context_window={res['context_window']})"
+              if res["context_window"] else "; window not reported; set context_window yourself")
+    res["message"] = f"OK {res['latency_ms']} ms; models: {', '.join(ids) or '(none listed)'}; model {model}{cap}{window}"
     return res
 
 
@@ -452,8 +687,22 @@ def cmd_test(args) -> int:
 
 
 # ------------------------------------------------------------------------------------------------ the child process
-def child_env(cfg: dict, base: "dict | None" = None) -> dict:
-    """The environment of the headless run: nothing inherited that steers the endpoint, the model, thinking or the effort, then ours."""
+def effort_for(thinking) -> "str | None":
+    """The effort level a visible window carries for a `thinking` setting: the same word for low / medium / high, the nearest of those for a
+    token count (up to the low budget is low, up to the medium budget medium, above it high); None for off (WO-199/R4)."""
+    budget = thinking_budget(thinking)
+    if budget <= 0:
+        return None
+    return "low" if budget <= LEVELS["low"] else "medium" if budget <= LEVELS["medium"] else "high"
+
+
+def child_env(cfg: dict, base: "dict | None" = None, visible: bool = False) -> dict:
+    """The environment of the run: nothing inherited that steers the endpoint, the model, thinking or the effort, then ours. A visible session
+    gets exactly one credential, ANTHROPIC_AUTH_TOKEN: with both variables set Claude Code warns in the window and, for an API key it has
+    not seen, asks the operator to approve it (WO-199/R3). A visible session also carries the effort of the config's thinking (`effort_for`): left
+    at `auto` the window's status line reports `high` while the request says nothing, and set to a level the window and the request both say that
+    level (WO-199/R4); with thinking off, and for the headless run, it stays `auto`, which sends no effort field. The headless run keeps both
+    credentials, as before."""
     env = {k: v for k, v in (os.environ if base is None else base).items()
            if not (k.startswith(("ANTHROPIC_", "CLAUDE_CODE_")) or k == "MAX_THINKING_TOKENS")}
     model = cfg["model"]
@@ -467,10 +716,17 @@ def child_env(cfg: dict, base: "dict | None" = None) -> dict:
         "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
         "CLAUDE_CODE_EFFORT_LEVEL": "auto",
     })
+    if visible:
+        del env["ANTHROPIC_API_KEY"]
+        env["CLAUDE_CODE_EFFORT_LEVEL"] = effort_for(cfg["thinking"]) or "auto"
     budget = thinking_budget(cfg["thinking"])
     env["MAX_THINKING_TOKENS"] = str(budget)
     if budget:
         env["CLAUDE_CODE_EXTRA_BODY"] = json.dumps({"thinking": {"type": "enabled", "budget_tokens": budget}})
+    point = compact_point(cfg)
+    if point is not None:
+        env["CLAUDE_CODE_MAX_CONTEXT_TOKENS"] = str(int(cfg["context_window"]))
+        env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] = str(point)
     return env
 
 
@@ -488,6 +744,97 @@ def child_cmd(cfg: dict, claude: "list | None" = None) -> list:
         "--max-turns", str(cfg["max_turns"]), "--permission-mode", "acceptEdits",
         "--allowedTools", ",".join(ALLOWED_TOOLS), "--disallowedTools", ",".join(DENIED_TOOLS),
         "--setting-sources", "project,local"]
+    if any(w in " ".join(cmd) for w in ("bypassPermissions", "dangerously-skip-permissions")):
+        raise Refused("the run would skip permission checks; refused")
+    return cmd
+
+
+def opening_prompt(label: str, prompt_file) -> str:
+    """The one line a visible session starts from: a command line cannot carry the brief and the order, so it reads them from the prompt file."""
+    return (f"You are the gitos Implementer for {label}. Your role brief, rules and order are in {prompt_file}: read that file completely "
+            "with the Read tool, then carry them out. Do not ask the operator anything and do not wait for an answer.")
+
+
+# What a visible session takes from the operator's settings (WO-199/R3). Permission rules, hooks and the rest of the files apply (the operator is
+# watching). But a settings `env` block outranks the process environment, and `effortLevel`, `model`, `alwaysThinkingEnabled` and `apiKeyHelper`
+# can change the request, so the session also gets a `--settings` override (the highest source the operator does not control) that puts
+# back every value `child_env` sets and blanks every other variable that steers a request: the names below, and any ANTHROPIC_* /
+# CLAUDE_CODE_* name the operator's own settings files define (found by `settings_env_names`). Probed against Claude Code 2.1.336.
+REQUEST_ENV_BLANKED = ("ANTHROPIC_API_KEY", "ANTHROPIC_CUSTOM_HEADERS", "ANTHROPIC_BETAS", "ANTHROPIC_SMALL_FAST_MODEL", "ANTHROPIC_UNIX_SOCKET",
+                       "ANTHROPIC_BEDROCK_BASE_URL", "ANTHROPIC_VERTEX_BASE_URL", "ANTHROPIC_FOUNDRY_BASE_URL", "ANTHROPIC_FOUNDRY_RESOURCE",
+                       "ANTHROPIC_FOUNDRY_API_KEY", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY",
+                       "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_MAX_OUTPUT_TOKENS", "CLAUDE_CODE_DISABLE_THINKING",
+                       "CLAUDE_CODE_DISABLE_ADAPTIVE_THINKING", "CLAUDE_CODE_SKIP_BEDROCK_AUTH", "CLAUDE_CODE_SKIP_VERTEX_AUTH",
+                       "CLAUDE_CODE_SKIP_FOUNDRY_AUTH", "DISABLE_PROMPT_CACHING")
+
+
+def settings_env_names(worktree) -> set:
+    """The request-steering variable names (ANTHROPIC_*, CLAUDE_CODE_*, MAX_THINKING_TOKENS) the operator's user, project and local settings
+    files define in `env`. Names only, read-only, best effort: an unreadable file contributes none."""
+    config = Path(os.environ.get("CLAUDE_CONFIG_DIR") or (Path.home() / ".claude"))
+    names = set()
+    for path in (config / "settings.json", Path(worktree) / ".claude" / "settings.json", Path(worktree) / ".claude" / "settings.local.json"):
+        try:
+            block = json.loads(path.read_text(encoding="utf-8")).get("env")
+        except (OSError, ValueError, AttributeError):
+            continue
+        if isinstance(block, dict):
+            names.update(k for k in block if isinstance(k, str) and (k.startswith(("ANTHROPIC_", "CLAUDE_CODE_")) or k == "MAX_THINKING_TOKENS"))
+    return names
+
+
+def edit_deny_rules(root, home, worktree) -> list:
+    """The permission deny rules that keep a visible run from editing the main checkout (WO-199/R6): `acceptEdits` approves an edit only inside
+    the session's folder and its `--add-dir`s, but the prompt's absolute paths point into the main checkout's home (and the add-dir is its
+    `local-runs`, which the model could otherwise write), so a wrong-path edit would reach the operator as a question or, in `local-runs`, go
+    through. `Edit(<path>/**)` is the one rule form that refuses Edit, Write and NotebookEdit (a `Write(...)` rule matches nothing); reads stay
+    allowed. Claude Code 2.1.336 honours a Windows path written with forward slashes (`C:/x/y/**`), the same with backslashes, and `//c/x/y/**`,
+    whichever slash style or case the model uses, and refuses `..` detours; it does NOT honour `//C:/...` or `/C:/...` (they match nothing).
+    The widest folder that does not hold the worktree is denied: the whole checkout, else its home (a worktree under the checkout, the
+    legacy `.claude/worktrees` layout), else the run's `local-runs`. Parentheses are escaped, a rule's own delimiter."""
+    wt = Path(worktree).resolve()
+    for base in (Path(root), Path(home), runs_dir(home)):
+        base = base.resolve()
+        if wt == base or base in wt.parents or wt in base.parents:
+            continue
+        return ["Edit(" + base.as_posix().replace("(", "\\(").replace(")", "\\)") + "/**)"]
+    return []
+
+
+def visible_settings(cfg: dict, user_names=(), deny=()) -> dict:
+    """The `--settings` override of a visible session. Never carries the API key: with a key the credential rides in the process environment
+    only (and `Refused` if the operator's settings define ANTHROPIC_AUTH_TOKEN, which would win over it). `deny` are permission deny rules
+    (`edit_deny_rules`): they add to the operator's own, they never replace them."""
+    keyed = bool(cfg["api_key"])
+    if keyed and "ANTHROPIC_AUTH_TOKEN" in user_names:
+        raise Refused("your Claude settings define ANTHROPIC_AUTH_TOKEN, which would replace the local server's key in a visible run; "
+                      "remove it there or use --headless")
+    ours = child_env(cfg, {}, visible=True)
+    if keyed:
+        del ours["ANTHROPIC_AUTH_TOKEN"]
+    env = {name: "" for name in set(REQUEST_ENV_BLANKED) | set(user_names)}
+    env.update(ours)
+    out = {"env": env, "model": cfg["model"], "alwaysThinkingEnabled": thinking_budget(cfg["thinking"]) > 0, "apiKeyHelper": ""}
+    if effort_for(cfg["thinking"]):
+        out["effortLevel"] = effort_for(cfg["thinking"])
+    if deny:
+        out["permissions"] = {"deny": list(deny)}
+    return out
+
+
+def visible_cmd(cfg: dict, sid: str, opening: str, add_dir, claude: "list | None" = None, settings_file=None) -> list:
+    """The interactive session's command: no `-p`, no stream output and no `--max-turns` (those are print-mode options; the driver counts turns).
+    Launched like a sprint (`gitos_supervisor.build_command`): no tool list and no `--setting-sources`, so the operator's own user, project and
+    local settings apply, because the operator is watching (WO-199/R2); `--settings` is the override of `visible_settings` that keeps those
+    settings from changing what reaches the server (WO-199/R3). The permission mode is explicit, `acceptEdits`: with none the session starts in
+    the operator's default (auto mode), whose safety classifier needs Anthropic's servers and blocks on a dialog when the model is local. The
+    deny list stays: a local model never pushes, resets, merges or switches branches. The opening prompt comes first so the variadic
+    `--add-dir` cannot take it."""
+    cmd = (claude if claude is not None else claude_argv()) + [
+        opening, "--model", cfg["model"], "--session-id", sid, "--permission-mode", "acceptEdits"]
+    if settings_file is not None:
+        cmd += ["--settings", str(settings_file)]
+    cmd += ["--disallowedTools", ",".join(DENIED_TOOLS), "--add-dir", str(add_dir)]
     if any(w in " ".join(cmd) for w in ("bypassPermissions", "dangerously-skip-permissions")):
         raise Refused("the run would skip permission checks; refused")
     return cmd
@@ -725,10 +1072,28 @@ def order_text(wt_home: Path, nnn: str, sl, label: str) -> str:
     raise Refused(f"WO-{nnn} has no order file")
 
 
-def build_prompt(label: str, order: str, role: str) -> str:
+def notes_file(wt_home: Path, nnn: str, sl, label: str) -> "Path | None":
+    """The worktree's copy of the file the Implementer notes go in: the order file, or the slice's file. None when it cannot be found."""
+    try:
+        if sl:
+            spec = importlib.util.spec_from_file_location("_gitos_local_slice", here() / "slice.py")
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            found = mod.find_slice(wt_home, label)
+            return Path(found[2]).resolve() if found else None
+        pat = re.compile(rf"^(?:[A-Za-z]+[-_.]?)?{nnn}(?!\d)[-_.][A-Za-z0-9][\w.-]*\.md$")
+        files = sorted(f for f in (wt_home / "work-orders").glob("*.md") if pat.match(f.name))
+        return files[0].resolve() if files else None
+    except Exception:                                   # a prompt line is not worth a refused run
+        return None
+
+
+def build_prompt(label: str, order: str, role: str, visible: bool = False, notes_path=None) -> str:
+    who = ("running on a local model in a window the operator can watch. The operator watches but does not answer: "
+           "never ask a question and never wait for an answer" if visible else
+           "running headless on a local model. There is no operator in the loop: never ask a question and never wait for an answer")
     return (
-        f"You are the gitos Implementer for {label}, running headless on a local model. There is no operator in the loop: "
-        "never ask a question and never wait for an answer. Your role brief and your order follow; the order's scope is your contract.\n\n"
+        f"You are the gitos Implementer for {label}, {who}. Your role brief and your order follow; the order's scope is your contract.\n\n"
         "Rules for this run:\n"
         "- Plan first, then execute. Write the plan into the Implementer notes of your slice or order, not to a person.\n"
         "- Edit only what the scope names. When your work is complete, fill the Implementer notes under their five labels "
@@ -737,9 +1102,20 @@ def build_prompt(label: str, order: str, role: str) -> str:
         "- Commit on the branch you are on, naming each file: `git add <path> ...`, then "
         "`git commit -m \"WO-NNN: <what>\" -m \"<more>\"`. Write the message inline: no heredoc, no $(...), no backticks. "
         "Never push, check out another branch, reset, rebase or merge.\n"
-        "- Your tools: file read and edit, git status/diff/log/show/add/commit, and python. A command outside that list is refused; "
-        "do not try to work around a refusal, say it in the notes.\n"
-        "- Finish with a short final message: what changed, what ran, what is left.\n\n"
+        "- Your tools: file read and edit, git status/diff/log/show/add/commit, and python. A command outside that list is "
+        + ("held for the operator's answer in the window; do not try to work around it, say it in the notes. Run every command from the "
+           "current folder (never `git -C <path>`), one plain command per call: no `&&`, no `;`, no `$(...)`, no `echo` chains.\n" if visible else
+           "refused; do not try to work around a refusal, say it in the notes.\n")
+        + ((f"- The one file for your Implementer notes (and a slice's status) is the copy in your worktree: {notes_path}. " if notes_path else
+            "- The copy of your order in your worktree is the one file for your Implementer notes. ")
+           + "Write only inside your current folder: an edit of any file outside it, such as the main checkout's copy of the order or the "
+             "run's own `local-runs` files, is refused with an error and no question to the operator; take the same path under your "
+             "current folder instead. Reading outside it is allowed.\n" if visible else "")
+        + ("- Quiet window: every text reply between tool calls is the marker line alone, "
+           f"`[gitos · implementer · {label} · <step>]`. No narration, no restated plan, no summary of tool output; "
+           "the plan and findings go in the Implementer notes, not the window. Your final message stays but is at most "
+           "five lines: what changed, what ran, what is left.\n\n" if visible else
+           "- Finish with a short final message: what changed, what ran, what is left.\n\n") +
         f"=== ROLE BRIEF ===\n{role}\n\n=== YOUR ORDER ({label}) ===\n{order}\n")
 
 
@@ -806,9 +1182,24 @@ def state_of(rec: dict) -> str:
     return st if record_alive({"pid": rec.get("pid"), "start": rec.get("pid_start")}) else "lost"
 
 
+def classify_end(returncode, summary: dict, tail_lines) -> str:
+    """How a finished run ended, from the exit code, the `result` event and the last lines of its stream: `done`, or `failed` named
+    `context-full` (the request outgrew the model's window) or `server-lost` (the server went away) when the text says so. One place, so a
+    visible-window run can classify from its session record the same way. Never `done` for a run that did not end cleanly."""
+    if returncode == 0 and not summary.get("is_error"):
+        return "done"
+    text = "\n".join([str(summary.get("result", "")), *tail_lines])
+    if CONTEXT_FULL_RE.search(text):
+        return "context-full"
+    if SERVER_LOST_RE.search(text):
+        return "server-lost"
+    return "failed"
+
+
 def execute(home: Path, stem: str, cfg: dict, slot_path) -> int:
     """Run the child for the run record `stem`, attached to this process; record how it ended. -> the exit code of `dispatch`."""
     rec = load_run(home, stem)
+    cfg = with_window(cfg, rec)
     prompt = (runs_dir(home) / f"{stem}.prompt.txt").read_text(encoding="utf-8")
     key, log_path = cfg["api_key"], Path(rec["log"])
     state, summary, code = "failed", {}, 4
@@ -835,11 +1226,14 @@ def execute(home: Path, stem: str, cfg: dict, slot_path) -> int:
         except (OSError, ValueError):
             pass
 
+    tail = collections.deque(maxlen=END_TAIL_LINES)
+
     def drain():
         with open(log_path, "w", encoding="utf-8", newline="\n") as log:
             for line in proc.stdout:
                 log.write(scrub(line, key))
                 log.flush()
+                tail.append(line.rstrip("\n")[:2000])
                 if line.startswith("{"):
                     try:
                         obj = json.loads(line)
@@ -853,7 +1247,7 @@ def execute(home: Path, stem: str, cfg: dict, slot_path) -> int:
         t.start()
     try:
         proc.wait(timeout=cfg["timeout_s"])
-        state = "done" if proc.returncode == 0 and not summary.get("is_error") else "failed"
+        state = "done"                     # settled below, once the stream is drained
     except subprocess.TimeoutExpired:
         kill_tree(proc.pid)
         state = "timeout"
@@ -866,6 +1260,8 @@ def execute(home: Path, stem: str, cfg: dict, slot_path) -> int:
         kill_tree(proc.pid)
     for t in threads:
         t.join(timeout=10)
+    if state == "done":
+        state = classify_end(proc.returncode, summary, list(tail))
     latest = load_run(home, stem) or rec
     if latest.get("stop_requested") and state != "done":
         state = "stopped"
@@ -876,6 +1272,262 @@ def execute(home: Path, stem: str, cfg: dict, slot_path) -> int:
     release_slot(slot_path)
     say(f"local: {rec['order']} {state} (exit {proc.returncode}, {summary.get('num_turns', '?')} turns); log {log_path}")
     return code
+
+
+def supervisor():
+    """`gitos_supervisor.py` beside this script, loaded once: the sprint's launcher and the places it keeps session logs."""
+    global _SUPERVISOR
+    if _SUPERVISOR is None:
+        spec = importlib.util.spec_from_file_location("_gitos_local_supervisor", here() / "gitos_supervisor.py")
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = mod
+        spec.loader.exec_module(mod)
+        _SUPERVISOR = mod
+    return _SUPERVISOR
+
+
+_SUPERVISOR = None
+
+
+def visible_timing() -> "tuple[float, float]":
+    """-> (seconds between reads of a visible run's record, seconds it must be still before the run counts as ended). The sprint's own quiet
+    time is the default; the two environment seams exist for tests."""
+    def seam(name: str, default: float) -> float:
+        try:
+            value = float(os.environ.get(name, ""))
+        except ValueError:
+            return default
+        return value if value > 0 else default
+    return seam("GITOS_LOCAL_POLL_S", VISIBLE_POLL_S), seam("GITOS_LOCAL_QUIET_S", supervisor().QUIET_SECONDS)
+
+
+class SessionRecord:
+    """A session's own record, Claude Code's transcript JSONL, read as it grows. It keeps what the end of a visible run needs: the number of
+    assistant turns (distinct message ids), whether the last turn is `end` (an assistant turn that ended with no tool call pending), `error`
+    (an API error the session wrote) or `work`, the last assistant text, and the last assistant lines for `classify_end`. Only assistant text
+    is kept: the prompt the session was given (the role brief and the order) must never be matched as a failure's wording."""
+
+    def __init__(self, path):
+        self.path, self.pos, self.partial = Path(path), 0, b""
+        self.turn_ids, self.kind, self.text = set(), "", ""
+        self.tail = collections.deque(maxlen=END_TAIL_LINES)
+
+    @property
+    def turns(self) -> int:
+        return len(self.turn_ids)
+
+    def mtime(self) -> "float | None":
+        try:
+            return self.path.stat().st_mtime
+        except OSError:
+            return None
+
+    def poll(self) -> None:
+        """Read what was appended since the last call; a half-written last line waits for the next."""
+        try:
+            if self.path.stat().st_size < self.pos:
+                self.pos, self.partial = 0, b""
+            with open(self.path, "rb") as fh:
+                fh.seek(self.pos)
+                data = fh.read()
+        except OSError:
+            return
+        self.pos += len(data)
+        *lines, self.partial = (self.partial + data).split(b"\n")
+        for raw in lines:
+            self.take(raw)
+
+    def take(self, raw: bytes) -> None:
+        try:
+            obj = json.loads(raw.decode("utf-8", errors="replace"))
+        except ValueError:
+            return
+        if not isinstance(obj, dict) or obj.get("type") not in ("user", "assistant") or obj.get("isSidechain"):
+            return
+        if obj["type"] == "user":
+            self.kind = "work"
+            return
+        msg = obj.get("message") if isinstance(obj.get("message"), dict) else {}
+        blocks = msg.get("content") if isinstance(msg.get("content"), list) else []
+        text = " ".join(str(b.get("text", "")) for b in blocks if isinstance(b, dict) and b.get("type") == "text")
+        if isinstance(msg.get("content"), str):
+            text = msg["content"]
+        if obj.get("isApiErrorMessage"):
+            self.kind, self.text = "error", text
+            self.tail.append(text[:2000])
+            return
+        self.turn_ids.add(msg.get("id") or obj.get("uuid") or len(self.turn_ids))
+        calling = any(isinstance(b, dict) and b.get("type") == "tool_use" for b in blocks)
+        self.kind = "end" if msg.get("stop_reason") in TURN_END_REASONS and not calling else "work"
+        if text:
+            self.text = text
+            self.tail.append(text[:2000])
+
+
+def visible_verdict(view: SessionRecord, returncode, still_s: float, quiet_s: float, max_turns: int) -> "tuple[str, str, bool] | None":
+    """-> (state, why, kill) once a visible run has ended, else None. While the session is alive the run ends when its last turn ended (or
+    was an API error) and the record has been still for `quiet_s` (a reply is never cut by a late write); a run still working at `max_turns`
+    turns is failed and its session killed. A session that exited ends the run at once: cleanly after a finished turn is `done`, before one is
+    `stopped` (the operator closed it), with an error code it is read by `classify_end`. There is no time limit here: `timeout_s` is headless."""
+    if returncode is not None:
+        if view.kind == "error":
+            return classify_end(1, {"is_error": True, "result": view.text}, list(view.tail)), "", False
+        if returncode == 0:
+            return ("done", "", False) if view.kind == "end" else ("stopped", "the session was closed before its last turn ended", False)
+        return classify_end(returncode, {"is_error": True, "result": view.text}, list(view.tail)), "", False
+    if view.kind in ("end", "error") and still_s >= quiet_s:
+        code = 0 if view.kind == "end" else 1
+        return classify_end(code, {"is_error": code != 0, "result": view.text}, list(view.tail)), "", False
+    if view.turns >= max_turns and view.kind == "work":
+        return "failed", f"max_turns {max_turns} reached", True
+    return None
+
+
+def window_title(label: str, model: str) -> str:
+    return f"gitos local {label} on {model}"
+
+
+def launch_visible(home: Path, stem: str, label: str, slot: Path, cfg: dict) -> None:
+    """Open the window: the sprint's launcher runs `_window` (this script's driver) in a new PowerShell console, and this waits until the
+    driver reports the session started. The title and the command line carry the order and the model, never the key (the driver reads it from
+    the machine config). Raises Refused when the window did not start; nothing is left running then except what the window itself did."""
+    sup = supervisor()
+    argv = ["_window", str(home), stem, str(slot)]
+    code = sup.launch_window(argparse.Namespace(argv=argv), root_for_home(home), dict(os.environ), script=Path(__file__).resolve(),
+                             title=window_title(label, cfg["model"]), label=label, prog="local", argv=argv)
+    if code != 0:
+        rec = load_run(home, stem) or {}
+        rec.update(state="failed", ended=time.time(), note="the window could not be started")
+        save_run(home, stem, rec)
+        raise Refused("the window could not be started; nothing is running (--headless runs without a window)")
+    end = time.time() + WINDOW_WAIT_S
+    while time.time() < end:
+        cur = load_run(home, stem) or {}
+        if cur.get("state") == "running":
+            return
+        if cur.get("state") in FINAL:
+            raise Refused(f"{label}: the run ended as it started ({cur.get('state')}: {cur.get('note', '')})")
+        time.sleep(0.3)
+    raise Refused(f"{label}: the window opened but no session started within {WINDOW_WAIT_S:g} s: look at the window "
+                  "(a first-use question, such as trusting the folder, waits there)")
+
+
+def window_ops(home: Path):
+    """The sprint's `Ops` for closing a session. `GITOS_LOCAL_EXIT_FILE` (a test seam) replaces typing `/exit` into the console, which a test
+    process must never do to the console it shares."""
+    sup = supervisor()
+
+    class WindowOps(sup.Ops):
+        def send_exit(self) -> None:
+            seam = os.environ.get("GITOS_LOCAL_EXIT_FILE")
+            if seam:
+                Path(seam).write_text("/exit", encoding="utf-8")
+            else:
+                super().send_exit()
+
+    return WindowOps(root_for_home(home), home, dict(os.environ), "")
+
+
+def close_done_session(proc, view: SessionRecord, seconds: int, home: Path, note) -> None:
+    """A run recorded `done`: after `seconds` (`close_when_done`) close its session the way the managed driver does (`/exit` once idle, the
+    process tree only if that fails), so the window closes by itself. The record stays `done`. A session the operator went on with during the
+    wait (its record grew) or a Ctrl-C in the wait keeps the window open."""
+    sup = supervisor()
+    say(f"local: closing in {seconds} s (close_when_done)")
+    before = view.mtime()
+    try:
+        time.sleep(seconds)
+    except KeyboardInterrupt:
+        say("local: closing cancelled; the session stays open")
+        return
+    if proc.poll() is not None:
+        return
+    if view.mtime() != before:
+        say("local: the session was used again; it stays open")
+        return
+    try:
+        wait = float(os.environ.get("GITOS_LOCAL_EXIT_WAIT_S", "")) or sup.EXIT_WAIT_SECONDS
+    except ValueError:
+        wait = sup.EXIT_WAIT_SECONDS
+    info = sup.close_session(proc, window_ops(home), wait_s=wait)
+    note(f"closed by {info['method']} in {info['seconds']} s (close_when_done {seconds})")
+
+
+def execute_visible(home: Path, stem: str, cfg: dict, slot_path) -> int:
+    """The window's driver, for the run record `stem`: start the interactive session in the order's worktree (it shares this console), then
+    read its transcript until `visible_verdict` ends the run, record the state, free the slot, and leave the session open for the operator.
+    -> 0 when the run ended `done` (the window closes with the session), else 4 (the window stays open to be read)."""
+    sup = supervisor()
+    rec = load_run(home, stem)
+    if not rec:
+        raise Refused(f"no run record for {stem}")
+    cfg = with_window(cfg, rec)
+    key, log_path, worktree = cfg["api_key"], Path(rec["log"]), Path(rec["worktree"])
+    sid = str(uuid.uuid4())
+    transcript = sup.project_log_dir(worktree, os.environ) / f"{sid}.jsonl"
+
+    def note(text: str) -> None:
+        with open(log_path, "a", encoding="utf-8", newline="\n") as fh:
+            fh.write(scrub(f"{time.strftime('%H:%M:%S')} {text}", key) + "\n")
+
+    try:
+        settings_file = runs_dir(home) / f"{stem}.settings.json"
+        write_json(settings_file, visible_settings(cfg, settings_env_names(worktree), edit_deny_rules(root_for_home(home), home, worktree)))
+        cmd = visible_cmd(cfg, sid, opening_prompt(rec["order"], runs_dir(home) / f"{stem}.prompt.txt"), runs_dir(home), settings_file=settings_file)
+        proc = subprocess.Popen(cmd, cwd=str(worktree), env=child_env(cfg, visible=True))
+    except (OSError, Refused) as exc:
+        rec.update(state="failed", ended=time.time(), exit_code=None, note=scrub(f"could not start: {exc}", key))
+        save_run(home, stem, rec)
+        release_slot(slot_path)
+        say(f"local: {rec['order']}: could not start the session ({scrub(str(exc), key)})", sys.stderr)
+        return 4
+    me = os.getpid()
+    rec.update(mode="visible", state="running", pid=me, pid_start=process_start(me), child_pid=proc.pid, child_start=process_start(proc.pid),
+               session=sid, transcript=str(transcript), started=time.time())
+    save_run(home, stem, rec)
+    with slot_lock():                                   # the slot now follows this driver: it counts until the end is recorded
+        write_json(slot_path, {"order": stem, "home": str(home), "pid": me, "start": process_start(me), "since": time.time()})
+    note(f"session {sid} started on {cfg['model']}; record {transcript}")
+    note(f"window {cfg['context_window']} (from {rec.get('window_source')})" if cfg.get("context_window") else "window unset: compaction uses Claude Code's guess")
+    say(f"local: {rec['order']} running on {cfg['model']}; session {sid}")
+    poll, quiet = visible_timing()
+    view = SessionRecord(transcript)
+    verdict = None
+    while verdict is None:
+        try:
+            time.sleep(poll)
+            view.poll()
+            m = view.mtime()
+            verdict = visible_verdict(view, proc.poll(), time.time() - m if m else 0.0, quiet, int(cfg["max_turns"]))
+        except KeyboardInterrupt:              # Ctrl-C in the shared console reaches the session too: it decides (a second one exits it)
+            continue
+    state, why, kill = verdict
+    if kill and proc.poll() is None:
+        kill_tree(proc.pid)
+    latest = load_run(home, stem) or rec
+    if latest.get("stop_requested") and state != "done":
+        state, why = "stopped", why or "stop requested"
+    latest.update(state=state, ended=time.time(), exit_code=proc.poll(), num_turns=view.turns, note=scrub(why, key),
+                  result=scrub(view.text[:400], key))
+    save_run(home, stem, latest)
+    release_slot(slot_path)
+    note(f"{state}{': ' + why if why else ''} after {view.turns} turns")
+    say(f"local: {rec['order']} {state}{': ' + why if why else ''} ({view.turns} turns); session record {transcript}")
+    if proc.poll() is None and state == "done" and int(cfg.get("close_when_done") or 0) > 0:
+        close_done_session(proc, view, int(cfg["close_when_done"]), home, note)
+    if proc.poll() is None:
+        say("local: the session stays open to be read; close it (/exit) when done")
+        while proc.poll() is None:
+            try:
+                proc.wait()
+            except KeyboardInterrupt:
+                continue
+    return 0 if state == "done" else 4
+
+
+def cmd_window(args) -> int:
+    machine, _ = load_machine()
+    return execute_visible(Path(args.home).resolve(), args.stem, effective(machine), Path(args.slot))
 
 
 def cmd_dispatch(args) -> int:
@@ -896,16 +1548,25 @@ def cmd_dispatch(args) -> int:
         raise Refused("the local model has no server URL or model set")
     if sl is None and is_folder_order(home, nnn):
         raise Refused(f"WO-{nnn} is a folder order: name the slice (WO-{nnn}/SN)")
+    if not args.headless and PLATFORM != "win32":
+        raise Refused("a visible run opens a PowerShell window, which needs Windows: add --headless")
+    check_window_floor(cfg["context_window"])
     down = server_answers(cfg["base_url"], cfg["api_key"])
     if down:
         say(f"local: the server did not answer ({down}); offer a normal dispatch", sys.stderr)
         return 3
+    window, window_source = resolve_window(cfg, cfg["base_url"], cfg["api_key"], cfg["model"])
+    if window:
+        say(f"local: window {window} (from {window_source})")
+    else:
+        say("local: context_window unset: compaction will use Claude Code's guess")
     slot = reserve_slot(int(cfg["slots"]), stem, home)
     handed_off = False
     try:
         worktree = make_worktree(home, nnn, sl)
         wt_home = worktree / home.relative_to(root_for_home(home))
-        prompt = build_prompt(label, order_text(wt_home, nnn, sl, label), role_text())
+        prompt = build_prompt(label, order_text(wt_home, nnn, sl, label), role_text(), visible=not args.headless,
+                              notes_path=notes_file(wt_home, nnn, sl, label))
         record_dispatch(home, args.tier, label)
         ignore_runs(home)
         rdir = runs_dir(home)
@@ -913,8 +1574,14 @@ def cmd_dispatch(args) -> int:
         (rdir / f"{stem}.prompt.txt").write_text(prompt, encoding="utf-8", newline="\n")
         rec = {"order": label, "stem": stem, "tier": args.tier, "model": cfg["model"], "thinking": cfg["thinking"],
                "worktree": str(worktree), "log": str(rdir / f"{stem}.log"), "state": "starting", "since": time.time(),
+               "mode": "headless" if args.headless else "visible", "window": window, "window_source": window_source,
                "pid": os.getpid(), "pid_start": process_start(os.getpid())}
         save_run(home, stem, rec)
+        if not args.headless:
+            launch_visible(home, stem, label, slot, cfg)
+            handed_off = True                  # the window's driver owns the slot now and frees it when the end is recorded
+            say(f"local: {label} running on {cfg['model']} in a window; `status` and `stop` follow it; log {rec['log']}")
+            return 0
         if args.detach:
             kw = ({"creationflags": 0x00000008 | 0x00000200 | 0x08000000} if sys.platform == "win32" else {"start_new_session": True})
             sup = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "_supervise", str(home), stem, str(slot)],
@@ -1025,7 +1692,8 @@ def build_parser():
     p.add_argument("order")
     p.add_argument("home")
     p.add_argument("--tier", required=True, choices=TIERS, help="the tier the order was dispatched at")
-    p.add_argument("--detach", action="store_true")
+    p.add_argument("--headless", action="store_true", help="run `claude -p` with no window (unattended; has the time limit)")
+    p.add_argument("--detach", action="store_true", help="headless only: return at once; a visible run returns once its window is up")
     p = sub.add_parser("status")
     p.add_argument("home", nargs="?")
     p.add_argument("--json", action="store_true")
@@ -1036,13 +1704,17 @@ def build_parser():
     p.add_argument("home")
     p.add_argument("stem")
     p.add_argument("slot")
+    p = sub.add_parser("_window")
+    p.add_argument("home")
+    p.add_argument("stem")
+    p.add_argument("slot")
     return ap
 
 
 def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
     fn = {"settings": cmd_settings, "set": cmd_set, "test": cmd_test, "dispatch": cmd_dispatch, "status": cmd_status,
-          "stop": cmd_stop, "_supervise": cmd_supervise}[args.cmd]
+          "stop": cmd_stop, "_supervise": cmd_supervise, "_window": cmd_window}[args.cmd]
     try:
         return fn(args)
     except Refused as exc:

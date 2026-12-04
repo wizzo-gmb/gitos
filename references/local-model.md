@@ -1,14 +1,14 @@
 # Local model implementer
 
 Opt-in. One work order's implementer can run on a model server of the operator's own (llama.cpp, vLLM, a gateway) while the
-orchestrator stays on its frontier model. Absence is the normal case: with no `~/.claude/gitos-local.json`, nothing changes and
+orchestrator stays on its frontier model. The run opens in its own terminal window, as a sprint does, so the operator can watch it. Absence is the normal case: with no `~/.claude/gitos-local.json`, nothing changes and
 nothing is printed. The engine names no server, model or address; those live only in the operator's config.
 
 ## Configuration
 
 Two plain JSON files, set from the board's Models page or `python <SKILL_DIR>/scripts/local_dispatch.py set` (`settings` shows them):
 
-- **Machine**, `~/.claude/gitos-local.json`: `{enabled, base_url, model, api_key?, thinking, max_tier, slots, max_turns?, timeout_s?}`.
+- **Machine**, `~/.claude/gitos-local.json`: `{enabled, base_url, model, api_key?, thinking, max_tier, slots, max_turns?, timeout_s?, context_window?, compact_at?, close_when_done?}`.
   `max_tier` is `light` (default) or `standard`; `slots` defaults to 1 and is machine-wide. The key is write-only: no command or
   log shows it.
 - **Repo**, `<home>/local.json`: `{mode: "inherit" | "off" | "default-local"}`; a missing file is `inherit`.
@@ -33,22 +33,159 @@ ranking in `model-optimization.md`; that rule and the dispatch guard still gover
 `--reasoning-budget`; the Test button reports whether the server honoured the cap (an estimate from the thinking length). The
 server must speak the Anthropic Messages API; the Test says so when it answers only the OpenAI API.
 
+## Context and compaction
+
+For a model name Claude Code does not recognise it assumes a large window and compacts late, so a long run can outgrow the window
+your server really has and fail mid-order. Two optional whole-token settings put your own numbers in place; the engine has no
+built-in window and names no model or server:
+
+- `context_window`: the model's real window. Normally **leave it unset**: dispatch reads the window from the server (below). When set, the run
+  gets `CLAUDE_CODE_MAX_CONTEXT_TOKENS` with it.
+- `compact_at`: where Claude Code compacts, passed as `CLAUDE_CODE_AUTO_COMPACT_WINDOW`. Unset while `context_window` is set, it is
+  75% of the window. It must be below `context_window` and at least 66000: Claude Code does not compact earlier than about that
+  whatever it is given (probed on 2.1.335: points of 1000 to 60000 all fired at 65000 to 67000 tokens), so a smaller value is refused rather than
+  silently raised. Both are checked against each other when either is set.
+- `context_window` itself must be at least 66000, for the same reason: with a smaller window Claude Code would not compact until
+  after the server had already refused the request. `set` refuses it and dispatch refuses to start on a stored value below it.
+  Models with a window that small are not supported for local runs.
+- Neither is passed while there is no window at all (unset and the server reports none), and dispatch then prints one line saying compaction
+  will use Claude Code's guess. Claude Code still logs its own unrecognised-model notice either way.
+
+**The window comes from the server** (WO-199/R5). At dispatch, visible or headless, an unset `context_window` is read from the server, on any
+engine; dispatch prints `local: window N (from <source>)`, the run record keeps `window` and `window_source`, a visible run's log carries the same
+line, and compaction is `compact_at` or 75% of that window, with the 66000 floor unchanged (a server that reports less is refused, naming the source).
+A `context_window` that is set must equal what the server reports: when they differ dispatch is refused naming both, and the way out is to unset the
+setting or set the reported number. The setting is for a server that reports nothing, and that is the only case where a set value is used without a
+check. `test` prints the same value and source and never writes the setting; `settings` says whether the window is set or read from the server
+(`window_mode` `set` or `detect` in `--json`).
+
+The probes are read-only and tried in this order; the first whole positive number wins and the source is named. Each has a short timeout (4 s); a 404,
+an error status, a body that is not JSON or a value that is not a whole number is "no answer", never an error. A per-slot value is preferred over a
+total; a total is divided by the server's slot count when that is more than one (`total_slots` or `n_parallel` of `/props`, else the length of
+`/slots`), and the source then reads `<path> / N slots`.
+
+| Order | Source | Field | Engine | Kind |
+|---|---|---|---|---|
+| 1 | `/slots` | `[].n_ctx` (the smallest) | llama.cpp and servers shaped like it | per slot |
+| 2 | `/props` | `default_generation_settings.n_ctx` | llama.cpp and servers shaped like it | per slot |
+| 3 | `/v1/models` | `data[].meta.n_ctx` of the chosen model | servers shaped like llama.cpp that report their window there | total |
+| 4 | `/health` | `max_context` | servers that report the window they started with there | total |
+| 5 | `max_model_len` (`/v1/models`) | `data[].max_model_len` of the chosen model | vLLM | per request |
+| 6 | `/api/v0 loaded`, else `/api/v0/models` | `data[].loaded_context_length`, else `max_context_length` | LM Studio | per request |
+| 7 | `/info` | `max_total_tokens`, else `max_input_tokens` | text-generation-inference | per request |
+| 8 | `/api/ps` | `models[].context_length` of the chosen model | Ollama | per request |
+| 9 | `/api/show num_ctx`, else `/api/show` | `parameters` line `num_ctx N` (POST), else `model_info.*.context_length` | Ollama | per request |
+
+Engines with a different route report nothing and keep working with `context_window` set by hand. Caveats, so a window is never trusted past what
+the engine says: only the llama.cpp-shaped answers (rows 1 to 4) were captured from a real server; rows 5 to 9 follow the engines' documented formats
+and are fixture-tested only. LM Studio's and Ollama's last fallbacks (`max_context_length`, `model_info`) are the model's trained maximum, which can be
+larger than what the server loaded (a smaller `loaded_context_length` or `num_ctx` wins when it is given): if a run overflows, set `context_window`
+to what the server really loaded. A server that reports its total across slots in a field not listed here is read as a per-request value.
+
 ## Permissions
 
-The headless run uses `--permission-mode acceptEdits` and an explicit `--allowedTools` list (read, edit, `git status|diff|log|show|rev-parse|add|commit`,
+A headless run uses `--permission-mode acceptEdits` and an explicit `--allowedTools` list (read, edit, `git status|diff|log|show|rev-parse|add|commit`,
 and `python`, `python3`, `py`). It never uses `bypassPermissions` or `--dangerously-skip-permissions`, and the operator's user
 settings are not loaded, so a broad rule of theirs cannot widen the list. State this plainly: the list includes `python *`, and in
 practice that allows any command (a script can run anything). Non-python test runners (npm, cargo, go, pytest as a bare command) are
-not in the list. Operator decision 2026-12-02: kept as built. Pushes, resets, merges, rebases and worktree changes are denied.
+not in the list. Operator decision 2026-12-02: kept as built. Pushes, resets, merges, rebases and worktree changes are denied. A headless
+run is refused a command outside the list (nobody is there to answer).
+
+A visible run takes a sprint's permissions (operator ruling 2026-12-03, WO-199/R2: "copy whatever settings we have for the sprint runs"): no
+`--allowedTools`, no `--setting-sources`, so the operator's own user, project and local settings (their allow rules) apply, as in
+`gitos_supervisor.build_command`. The permission mode is the one difference: it is passed explicitly, `acceptEdits`, because with none the session
+starts in the operator's default (auto mode, whose safety classifier needs Anthropic's servers and blocks on a dialog when the model is local; WO-199/R3). The deny list (push, reset, clean, rebase, merge, worktree, checkout, switch) is kept, and
+`bypassPermissions` is never used. This reverses, for visible runs only, the choice above to leave the operator's settings out, because the
+operator is watching. The visible prompt tells the model to run commands from the current folder (never `git -C <path>`), one plain command per
+call (no `&&`, `;`, `$(...)`), so the operator's allow rules match; a command they do not allow is a question in the window (a run waiting on one
+has not ended: answer it or close the window).
+
+**What a visible run takes from the operator's settings, and what it never takes** (WO-199/R3; probed against Claude Code 2.1.336 with a recording
+stub on 127.0.0.1 and a throwaway `CLAUDE_CONFIG_DIR`). Taken: permission rules, hooks and the rest of the files. Never taken: anything that
+changes the request or the model shown. The probe found that a settings `env` block outranks the process environment (a settings
+`ANTHROPIC_BASE_URL` sent the request to another host; `CLAUDE_CODE_EFFORT_LEVEL`, `MAX_THINKING_TOKENS` and `CLAUDE_CODE_EXTRA_BODY` there sent
+`output_config.effort: xhigh` and a 31999-token thinking budget; a settings `ANTHROPIC_AUTH_TOKEN` replaced the credential), so the child
+environment alone is not enough. A top-level `effortLevel` is beaten by the child's `CLAUDE_CODE_EFFORT_LEVEL` and `model` by `--model`, but a
+top-level `apiKeyHelper` adds a second credential header. The window therefore starts with `--settings <home>/local-runs/<order>.settings.json`
+(the highest source the operator does not control): it puts back every variable the headless environment sets, blanks the request-steering names
+the operator's own settings files define (`ANTHROPIC_*`, `CLAUDE_CODE_*`, `MAX_THINKING_TOKENS`, found by name only) and a fixed list of provider
+and header switches, and sets `model`, `alwaysThinkingEnabled` (on only when `thinking` is not `off`) and `apiKeyHelper` (blank). Not touched
+because harmless to the request: `forceLoginMethod` (probed: no effect with a token set), `language`, `outputStyle` and hooks (they change the
+prompt text or add local actions, not the model parameters). The file never carries the API key: with a key the credential rides in the
+process environment only, and a run is refused when the operator's settings define their own `ANTHROPIC_AUTH_TOKEN`. A visible session gets exactly one
+credential, `ANTHROPIC_AUTH_TOKEN` (both set shows an "auth may not work" warning and an approval question for the key in the window); the headless
+run keeps both (`x-api-key` and `Authorization`), because a server that checks only `x-api-key` would otherwise refuse it: a keyed server must accept
+`Authorization: Bearer` for a visible run.
+
+**The effort a visible window shows and sends** (WO-199/R4; probed the same way, with the status line's JSON and the window's own header and footer
+read through a pseudo-terminal). Left at `CLAUDE_CODE_EFFORT_LEVEL=auto`, a model Claude Code does not know reports an effort of `high` to the
+status line while the request carries no effort at all, so a footer read `high` for a config whose `thinking` was `medium`. A visible window
+therefore sets the effort from the config's `thinking`: `low`, `medium` and `high` map to the same word, a token count to the nearest of them (up
+to the `low` budget is `low`, up to the `medium` budget `medium`, above that `high`). It is set as `CLAUDE_CODE_EFFORT_LEVEL` in the process
+environment and in the `--settings` override's `env` (the variable beats a `--effort` flag, so a flag would add nothing) and as the override's
+top-level `effortLevel`; the operator's own effort variable or `effortLevel` never wins. The window's header then reads `<model> with <level>
+effort`, the footer `<level> · /effort`, the status line's `effort.level` is the same level, and the request carries `output_config: {effort:
+<level>}` beside the `thinking` budget. A local server must ignore or accept that field; it is the only request field a visible run adds
+over a headless one. `thinking: off` keeps `auto`: no thinking field and no effort field in the request, the window's header and footer show no
+effort, but a custom status line that reads `effort.level` still gets the default `high` (Claude Code fills it in; the only values that change it
+make the request carry an effort, so it is left, and is not a claim about the request). The headless run keeps `auto` (it has no footer and its
+request never carried an effort), so nothing in it changed.
+
+**A visible run never edits the main checkout** (WO-199/R6; probed against Claude Code 2.1.336 with a recording stub that played scripted tool
+calls, and once in a real window through a pseudo-terminal). `acceptEdits` approves an edit only inside the session's folder and its `--add-dir`,
+so an edit of the main checkout's copy of the order (the prompt's absolute paths point there) was a question in the window, and the run's own
+`local-runs` folder, which is the `--add-dir`, was writable. The `--settings` override now carries `permissions.deny` with one rule,
+`Edit(<folder>/**)`; it adds to the operator's own rules and never replaces them. `Edit` is the form that works: it refuses Edit, Write and
+NotebookEdit alike (a `Write(...)` rule matched nothing, and an Edit rule did not stop Read, which stays allowed). The folder is written with
+forward slashes (`C:/x/repo/**`); backslashes and `//c/x/repo/**` also work; `//C:/x/repo/**` and `/C:/x/repo/**` match nothing, so the rule
+is never written in those forms. It holds whichever slash style or letter case the model uses and against `..` detours; a rule for `repo` does
+not touch the sibling `repo.worktrees`; parentheses in the path are escaped. The denied folder is the main checkout, or, when the worktree is
+inside it (the legacy `.claude/worktrees` layout), the checkout's `.gitos`, or, failing that, the run's `local-runs`; a rule never covers the
+worktree. A refused edit is a tool error to the model (`File is in a directory that is denied by your permission settings`) with no question to the
+operator; the model's retry on the worktree path goes through. The visible prompt names the worktree copy of the order (or the slice file) as the
+one file for the Implementer notes. Not covered: a Bash redirection into the main checkout is a Bash permission matter, not an edit rule.
+Headless is unchanged: it passes no `--add-dir`, so `acceptEdits` already refuses anything outside the worktree.
 
 ## Runs and failures
 
-- `dispatch WO-NNN[/SN] <home> --tier <tier>` makes the worktree, writes a dispatch record tagged `local` and runs the headless
-  `claude -p` until it exits; `--detach` returns at once. `status` lists runs, `stop` ends one. A detached run shows `lost` after
-  a reboot (its supervisor is gone).
+- `dispatch WO-NNN[/SN] <home> --tier <tier>` makes the worktree, writes a dispatch record tagged `local` and **opens the run as an
+  interactive Claude Code session in its own PowerShell window** (the sprint's launcher, `gitos_supervisor.launch_window`; Windows only),
+  titled `gitos local <order> on <model>`. It returns once the session has started. Same worktree, environment (the context variables
+  included), model and prompt as a headless run (permissions: a sprint's, see Permissions); the prompt is a file the session is told to read first (a command
+  line cannot carry it). `status` lists runs, `stop` ends one. The key is read by the window's driver from the machine config: it is
+  not in the title, any command line, the record or the log. A first window may ask once to trust the folder or accept the API key:
+  answer it there; the dispatch waits up to 45 s for the session to start and says so if it does not.
+  The visible prompt is quiet like a sprint window: every text reply between tool calls is the marker line alone, the final message at most five lines (the headless prompt is unchanged).
+- **How a visible run ends.** An interactive session idles at its prompt when it finishes, so the end is not the process exit. The
+  window's driver reads the session's own record (its transcript JSONL, the file a sprint's driver watches) and calls the run ended when
+  the last turn ended with no tool call pending and the record has been still for the supervisor's quiet time (a reply is never cut).
+  The state comes from `classify_end`, the same classifier as below, from the last assistant text: `done`, or `context-full` /
+  `server-lost` / `failed` when the last turn is an API error the session wrote; a session that exits on its own is read the same way
+  (a clean exit before a finished turn is `stopped`). The state and the freed slot are recorded while the window is still open, so the
+  board card and `status` say `done` without the operator closing anything; the session stays at its prompt to be read, and `/exit`
+  closes the window. Closing the window mid-run leaves the record `lost`.
+- **A done window closes itself.** Machine setting `close_when_done` (whole seconds, built-in 10, `0` = never; `set close_when_done=N`, the
+  board's Local model card, `settings`). Only a run recorded `done` closes: the window prints `local: closing in N s (close_when_done)`,
+  waits, then closes the session with the supervisor's own `close_session` (`/exit` typed once it is idle, the process tree killed only if that
+  fails), and the driver, so the window, exits 0. The record stays `done` (it is saved before the wait; the close never rewrites it, so it
+  is never `lost` or `stopped`). The window stays open for every other end (`failed`, `context-full`, `server-lost`, `stopped`, and a
+  `max_turns` stop), to be read. The wait is cancelled when the operator goes on with the session (its record grows) or presses Ctrl-C in it.
+  Headless is unaffected. A test seam, `GITOS_LOCAL_EXIT_FILE`, replaces typing `/exit` into the console (`GITOS_LOCAL_EXIT_WAIT_S` shortens its wait).
+- **No time limit when watched.** `timeout_s` applies to `--headless` only: an operator who can see a stuck tool or a looping model
+  stops it (close the window, or `stop` / the card's stop). `max_turns` is the backstop in both: headless passes `--max-turns`; a visible
+  session has no such option, so the driver counts assistant turns in the record and, past `max_turns`, kills the session and records
+  `failed` ("max_turns N reached"). A visible run holds its slot until its end is recorded.
+- `--headless` is the unattended form: the previous behaviour unchanged, `claude -p` with stream-json into the log, the key scrubbed from
+  it, the `timeout_s` limit, run until it exits; `--detach` (headless only) returns at once. A detached run shows `lost` after a reboot
+  (its supervisor is gone). Use it when no one is at the machine.
 - Server down: exit 3, nothing is made. One line to the operator and the offer of a normal dispatch. No silent fallback.
-- Exit codes: 0 done, 1 refused or failed, 2 usage, 3 server down, 4 run failed, timed out or stopped. A second dispatch over the slot
-  limit is refused.
+- Exit codes: 0 done (visible: the window is up), 1 refused or failed, 2 usage, 3 server down, 4 run failed, timed out or stopped. A
+  second dispatch over the slot limit is refused.
+- A run that ends badly is named, never `done`: `context-full` (the result or the end of the stream says the request exceeded the
+  context or prompt length) or `server-lost` (connection refused, reset or lost during the run); both are failed, exit 4, and `status`
+  shows the name. Matched on generic wording, context first; anything else that fails stays `failed`. A clean exit is `done` whatever
+  the stream mentions. In a visible run only the session's assistant text is
+  matched, never the prompt it was given. `context-full` is the cue to set `context_window` and `compact_at`.
 - A local landing gets the same verify as any: read the diff, the orchestrator's full selftest, adjudicate the notes, resolve.
 
 ## What it never does

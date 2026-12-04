@@ -194,6 +194,17 @@ def is_linked_worktree(root):
     return git_dir != common
 
 
+_ROTATION = None
+
+
+def rotation():
+    """The sibling rotation_gate.py loaded by path (the signal, the deferral, the inventory), or None."""
+    global _ROTATION
+    if _ROTATION is None:
+        _ROTATION = _sibling("rotation_gate")
+    return _ROTATION
+
+
 def _canary():
     """The sibling canary.py loaded by path, or None. Shared logic lives there, not here."""
     path = Path(__file__).resolve().parent / "canary.py"
@@ -527,9 +538,21 @@ def quiet_text(role):
             "answer in full again; to go quiet again they say `quiet`." + (QUIET_ASSESSOR_TAIL if role == "assessor" else ""))
 
 
-def managed_rotation_text(home, role, why=""):
+def inventory_ask(live=None):
+    """The checkpoint's inventory rule, as a clause of the ask: the section, its columns and, when the signal names live items, their rows."""
+    rot = rotation()
+    if rot is None:
+        return "the checkpoint carries a `Background inventory` section with one row per background item"
+    base = (f"the checkpoint carries a `{rot.INVENTORY_HEADING}` section: a table of {' | '.join(rot.COLUMNS)} with one row per background "
+            "item (subagent, watcher, run), and the rotation is refused without a complete row for each item still running")
+    if live:
+        base += "; these are running now, fill their rows: " + "; ".join(f"{t['kind']} {t['description'] or t['id']}" for t in live[:6])
+    return base
+
+
+def managed_rotation_text(home, role, why="", live=None):
     """What a managed session is told at the turn end of a pending rotation (references/managed.md). `why` is ROTATE_WHY_NOW for a rotation
-    the operator asked for, "" for the second compaction."""
+    the operator asked for, "" for the second compaction. `live` are the background items the turn end saw."""
     resume = Path(home) / MANAGED_RESUME[role]
     now = why == ROTATE_WHY_NOW
     reason = "operator asked to rotate now" if now else "second compaction"
@@ -542,7 +565,7 @@ def managed_rotation_text(home, role, why=""):
                   f"{'This window restarts now, as you asked,' if now else 'This window is full: it restarts now'} and the fresh one resumes from {resume.name}.`; ")
     lead = "was asked to rotate now, so it rotates" if now else "has compacted twice, so it rotates now"
     return (f"gitos compact_restore: this {role} window {lead}, at the end of this turn and not in the middle of "
-            f"one. Do exactly this, in order, and nothing else: {notice}(2) checkpoint {resume} (replace it wholesale); "
+            f"one. Do exactly this, in order, and nothing else: {notice}(2) checkpoint {resume} (replace it wholesale; {inventory_ask(live)}); "
             f"(3) write {managed_file(home, 'ROTATE', role)} with one line, the reason: {reason}; (4) end your turn. "
             "The managed driver closes this window once it is idle and starts the next one; do not start any other work.")
 
@@ -570,6 +593,11 @@ def managed_rotation_output(payload):
     session = payload.get("session_id")
     if isinstance(session, str) and isinstance(rec.get("session"), str) and rec["session"] != session:
         return None                          # a leftover of an earlier session
+    gate = RotationGate.managed(home, role)
+    tasks = gate.record(payload)             # a deferral is re-checked at every turn end and spends no ask
+    if tasks is not None and gate.hold_now(tasks):
+        return None
+    live = list(tasks or [])
     asked = rec.get("asked") if isinstance(rec.get("asked"), int) and not isinstance(rec.get("asked"), bool) else 0
     if asked >= MANAGED_ASK_MAX:
         return None
@@ -579,7 +607,7 @@ def managed_rotation_output(payload):
     except OSError:
         return None
     return json.dumps({"hookSpecificOutput": {"hookEventName": STOP_EVENT,
-                                              "additionalContext": managed_rotation_text(home, role, rec.get("why") if rec.get("why") == ROTATE_WHY_NOW else "")}}, ensure_ascii=False)
+                                              "additionalContext": managed_rotation_text(home, role, rec.get("why") if rec.get("why") == ROTATE_WHY_NOW else "", live)}}, ensure_ascii=False)
 
 
 def note_managed_rotation(home, role, session):
@@ -637,7 +665,7 @@ def window_status(home, role):
     return {"role": role, "running": lock is not None, "pid": lock.get("pid") if lock else None, "since": str(lock.get("since", ""))[:30] if lock else "",
             "mode": lock.get("mode") if lock else None, "name": lock.get("name") if lock else None, "quiet": is_quiet(home, role), "pending": rec is not None and int(rec.get("asked") or 0) < MANAGED_ASK_MAX,
             "why": "" if rec is None else (ROTATE_WHY_NOW if rec.get("why") == ROTATE_WHY_NOW else "second compaction"),
-            "rotating": managed_file(home, "ROTATE", role).exists(), "rotations": rotations, "resume": MANAGED_RESUME[role],
+            "rotating": managed_file(home, "ROTATE", role).exists(), "deferred": managed_file(home, "DEFER", role).is_file(), "rotations": rotations, "resume": MANAGED_RESUME[role],
             "resume_at": int(resume.stat().st_mtime) if resume.is_file() else 0}
 
 
@@ -660,6 +688,161 @@ def managed_note(home, role, kind, msg):
         pass
 
 
+class RotationGate:
+    """What stops a rotation (WO-200): live subagents hold it, and a checkpoint without an inventory row for each live item is refused.
+    One object for a managed window (`RotationGate.managed`) and a sprint (`RotationGate.sprint`); the `Stop` hook and the two drivers
+    ask the same question of the same files: the snapshot of what the last turn end saw (`BG`), the deferral record (`DEFER`) and the
+    checkpoint (`RESUME.md`, the assessor's resume file, or the sprint's `STATE.md`)."""
+
+    def __init__(self, signal, state, folder, tag, log, pending=None, sprint_root=None, sid=""):
+        self.signal, self.state, self.pending, self.log, self.sid, self.sprint_root = Path(signal), Path(state), pending, log, sid, sprint_root
+        self.bg, self.defer, self.nudge = (Path(folder) / (f"{n}{tag}" if tag else f"ROTATE-{n}.json") for n in ("BG", "DEFER", "NUDGE"))   # a sprint's are not valid ids
+
+    @classmethod
+    def managed(cls, home, role):
+        return cls(managed_file(home, "ROTATE", role), Path(home) / MANAGED_RESUME[role], Path(home) / MANAGED_DIR, f"-{role}",
+                   lambda kind, msg: managed_note(home, role, kind, msg), pending=managed_file(home, "ROTATE-PENDING", role))
+
+    @classmethod
+    def sprint(cls, home, sid=""):
+        """`home` is the one that holds `sprint/` (the main checkout's)."""
+        sdir = sprint_dir(home, sid)
+
+        def log(kind, msg):
+            try:
+                mod = _sibling("sprint_log")
+                mod.add_record(Path(home), kind, msg, sid=sid)
+            except Exception:
+                pass
+        return cls(sdir / "ROTATE", sdir / STATE_REL.name, sdir, "", log, sprint_root=home, sid=sid)
+
+    def override(self):
+        """Whether the operator's `rotate now` is what asked for this rotation (a sprint has no operator to type it)."""
+        return self.pending is not None and _file_json(self.pending).get("why") == ROTATE_WHY_NOW
+
+    def record(self, payload):
+        """At a turn end: keep what the client says still runs. -> the tasks, or None when the payload carries no such list."""
+        rot = rotation()
+        tasks = rot.tasks_of(payload) if rot else None
+        if tasks is not None:
+            rot.write_snapshot(self.bg, str(payload.get("session_id") or ""), tasks)
+        return tasks
+
+    def tasks(self, newer_than=0.0):
+        """The live items of the last snapshot, None when there is none or it is older than `newer_than` (it says nothing of now)."""
+        rot = rotation()
+        snap = rot.read_snapshot(self.bg) if rot else None
+        return snap["tasks"] if snap and float(snap.get("at", 0)) >= newer_than else None
+
+    def hold_now(self, tasks):
+        """Whether live subagents hold the rotation now; the deferral's log lines are written as they come."""
+        rot = rotation()
+        if rot is None or tasks is None:
+            return False
+        held, lines = rot.hold(self.defer, tasks, time.time(), self.override(), rot.defer_max())
+        for line in lines:
+            self.log("note", line)
+        return held
+
+    def blocker(self, tasks="snapshot"):
+        """-> ("", "") when the signal file may stand, else (why, text): `defer` (subagents in flight) or `inventory` (rows missing)."""
+        rot = rotation()
+        if rot is None:
+            return "", ""
+        if tasks == "snapshot":
+            try:
+                tasks = self.tasks(self.signal.stat().st_mtime - 2)
+            except OSError:
+                tasks = None
+        if self.hold_now(tasks):
+            subs = [t for t in tasks if t["kind"] == "subagent"]
+            return "defer", f"{len(subs)} agent(s) are still in flight ({rot.orders_text(subs)})"
+        try:
+            text = self.state.read_text(encoding="utf-8-sig", errors="replace")
+        except OSError:
+            text = ""
+        bad = rot.inventory_problems(text, tasks)
+        return ("inventory", "; ".join(bad[:4]) + (f" (+{len(bad) - 4} more)" if len(bad) > 4 else "")) if bad else ("", "")
+
+    def refuse(self, why, text):
+        """Remove the rotation signal, log it, and -> how many times the session has now been sent back for this (the hook nudges at most
+        NUDGE_MAX times)."""
+        try:
+            self.signal.unlink()
+        except OSError:
+            pass
+        if self.pending is not None and why == "defer":
+            rec = _file_json(self.pending)
+            rec["asked"] = 0                         # the deferral is not a failed ask: the ask is made again once the agents hand back
+            try:
+                self.pending.write_text(json.dumps(rec) + "\n", encoding="utf-8")
+            except OSError:
+                pass
+        n = int(_file_json(self.nudge).get("n") or 0) + 1
+        try:
+            self.nudge.write_text(json.dumps({"n": n}) + "\n", encoding="utf-8")
+        except OSError:
+            pass
+        self.log("note", f"rotation refused ({why}): {text}")
+        return n
+
+    def clear_nudges(self):
+        try:
+            self.nudge.unlink()
+        except OSError:
+            pass
+
+
+def refusal_text(gate, why, text, sprint=False):
+    rot = rotation()
+    fix = (f"wait for them: their hand-back wakes you; then checkpoint {gate.state} and write {gate.signal} again" if why == "defer" else
+           f"add the rows to the `{rot.INVENTORY_HEADING}` section of {gate.state} (one row per background item: kind, order, worktree, branch, last commit, "
+           f"model, effort, still valid if, and for a watcher or a run its command), then write {gate.signal} again")
+    return (f"gitos compact_restore: the rotation was refused and {gate.signal.name} removed: {text}. {fix}. "
+            f"{'Do not tell the operator anything. ' if sprint else ''}A subagent is never cut off by a rotation (references/orchestrator/checkpoint.md).")
+
+
+def snapshot_stop(payload):
+    """At every turn end of a managed window or a sprint session: the snapshot of the background work. Never raises."""
+    try:
+        gate = stop_gate(payload)
+        if gate is not None:
+            gate.record(payload)
+    except BaseException:
+        pass
+
+
+def stop_gate(payload):
+    """The RotationGate of the window or sprint session this `Stop` belongs to, or None (an ordinary window, no home)."""
+    role = managed_role() if not in_sprint() else ""
+    if not role and not in_sprint():
+        return None
+    found = locate(payload)
+    if found is None:
+        return None
+    if in_sprint():
+        return RotationGate.sprint(sprint_home(found[0]), sprint_id())
+    return RotationGate.managed(found[0], role) if managed_driver_alive() else None
+
+
+def rotation_refusal_output(payload):
+    """The `Stop` JSON that sends a session back when it wrote its rotation signal while subagents run or its checkpoint lacks an
+    inventory row. Runs even on a continuation (`stop_hook_active`): the turn that writes the signal is that continuation. The signal
+    is always removed (the drivers check the same thing); the session is sent back at most NUDGE_MAX times, then left refused."""
+    gate = stop_gate(payload)
+    if gate is None or not gate.signal.exists():
+        return None
+    tasks = gate.record(payload)
+    why, text = gate.blocker(tasks if tasks is not None else "snapshot")
+    if not why:
+        gate.clear_nudges()
+        return None
+    n = gate.refuse(why, text)
+    if why == "inventory" and n > rotation().NUDGE_MAX:
+        return None
+    return json.dumps({"hookSpecificOutput": {"hookEventName": STOP_EVENT, "additionalContext": refusal_text(gate, why, text, in_sprint())}}, ensure_ascii=False)
+
+
 def request_rotation(home, role, source, session=""):
     """Rotate now: mark the rotation of the managed `role` window pending, so that the next `Stop` (the turn end, never mid-turn) asks the
     session for the notice, the resume checkpoint and ROTATE, exactly as the second compaction does. `source` names who asked (the log
@@ -673,6 +856,15 @@ def request_rotation(home, role, source, session=""):
         return False, f"the {role} window is already rotating"
     pending = managed_file(home, "ROTATE-PENDING", role)
     if pending.is_file() and int(_file_json(pending).get("asked") or 0) < MANAGED_ASK_MAX:
+        gate = RotationGate.managed(home, role)
+        if gate.defer.is_file() and not gate.override():
+            rec = {**_file_json(pending), "asked": 0, "why": ROTATE_WHY_NOW}      # the operator's word ends a deferral
+            try:
+                pending.write_text(json.dumps(rec) + "\n", encoding="utf-8")
+            except OSError as e:
+                return False, f"could not mark the rotation ({e.__class__.__name__})"
+            managed_note(home, role, kind="rotate-requested", msg=f"rotate now asked by {source}; it overrides the deferral and happens at the next turn end")
+            return True, f"the {role} window rotates at its next turn end, subagents in flight or not"
         return False, f"a rotation of the {role} window is already pending: it happens at the next turn end"
     rec = {"asked": 0, "why": ROTATE_WHY_NOW, **({"session": session} if session else {})}
     try:
@@ -702,6 +894,89 @@ def _command_home(argv, root_at):
     if home is None:
         home = find_home(str(Path(rest[root_at] if len(rest) > root_at else ".").resolve()))
     return (home, "") if home is not None and home.is_dir() else (None, "gitos compact_restore: no gitos home found from here; nothing was changed")
+
+
+def inventory_plan(home, state_path, root, card=False):
+    """The fresh window's first reading of the checkpoint's `Background inventory` (WO-200): [verdict] from `rotation_gate.plan`, each
+    stale row also put on the owner board as a card when `card` (a board that does not answer changes nothing)."""
+    rot = rotation()
+    try:
+        text = Path(state_path).read_text(encoding="utf-8-sig", errors="replace")
+    except OSError:
+        return []
+    if rot is None or not rot.parse_inventory(text)[1]:
+        return []
+    canary, ledger = _canary(), _sibling("ledger_index")
+
+    def open_orders(h):
+        try:
+            return [r.split("|")[1].strip() for r in ledger.open_rows(Path(h))]
+        except Exception:
+            return []
+
+    def notes_waiting(worktree):
+        wt_home = find_home(str(worktree))
+        try:
+            return [f["wo"] for f in canary.open_notes_waiting(wt_home)] if wt_home is not None and canary else []
+        except Exception:
+            return []
+
+    verdicts = rot.plan(text, home, root, open_orders, notes_waiting, pid_alive)
+    board = Path(home) / "board" / "board.py"
+    for v in verdicts if card else ():
+        if v["verdict"] == "stale" and board.is_file():
+            r = v["row"]
+            try:
+                subprocess.run([sys.executable, str(board), "add-decision", f"stale background item: {r.get('order')}",
+                                f"The rotation checkpoint listed a {r.get('kind')} for {r.get('order')} (worktree {r.get('worktree')}, branch {r.get('branch')}) "
+                                f"that is no longer valid: {v['why']}. It was not re-dispatched.", "seen=Seen"], cwd=str(root), capture_output=True, timeout=60)
+            except (OSError, subprocess.SubprocessError):
+                pass
+    return verdicts
+
+
+def resume_inventory_text(home, state_path, root, card=True):
+    """One line for the prompt of a fresh session after a rotation: what the inventory of the checkpoint says to do first. "" when there is
+    no inventory (the prompt is then unchanged)."""
+    try:
+        verdicts = inventory_plan(home, state_path, root, card)
+        text = rotation().plan_text(verdicts) if verdicts else ""
+    except Exception:
+        return ""
+    if not text:
+        return ""
+    flat = "; ".join(" ".join(x.split()) for x in text.splitlines()).replace('"', " ").replace("'", " ")
+    return (f" The checkpoint carries a background inventory and the earlier session was rotated with this work running; read it before anything "
+            f"else and act on it: {flat}. A stale row is already on the board as a card.")
+
+
+def inventory_command(argv):
+    """`compact_restore.py inventory check|plan orchestrator|assessor|sprint [SID] [root | --home H] [--card]`: `check` tests a checkpoint's
+    inventory against what the last turn end saw still running (exit 1 with the sentences when a row is missing); `plan` prints what a fresh
+    window does with each row (redispatch, stale, restart, skip, follow, check), and with `--card` cards the stale ones."""
+    card = "--card" in argv
+    rest, _h = _take_home([a for a in argv if a != "--card"])
+    if len(rest) < 2 or rest[0] not in ("check", "plan") or rest[1] not in (*MANAGED_RESUME, "sprint"):
+        print("usage: compact_restore.py inventory check|plan orchestrator|assessor|sprint [SID] [root | --home H] [--card]", file=sys.stderr)
+        return 2
+    sprint = rest[1] == "sprint"
+    sid = rest[2] if sprint and len(rest) > 2 and SPRINT_ID_RE.fullmatch(rest[2]) else ""
+    home, why = _command_home([a for a in argv if a != "--card"], 3 if sprint and sid else 2)
+    if home is None:
+        print(why, file=sys.stderr)
+        return 3
+    gate = RotationGate.sprint(home, sid) if sprint else RotationGate.managed(home, rest[1])
+    if rest[0] == "plan":
+        text = rotation().plan_text(inventory_plan(home, gate.state, home.parent, card))
+        print(text or "gitos compact_restore: no inventory rows in " + str(gate.state))
+        return 0
+    try:
+        body = gate.state.read_text(encoding="utf-8-sig", errors="replace")
+    except OSError:
+        body = ""
+    bad = rotation().inventory_problems(body, gate.tasks())
+    print("gitos compact_restore: " + ("; ".join(bad) if bad else f"the inventory in {gate.state} is complete for what is running"), file=sys.stderr if bad else None)
+    return 1 if bad else 0
 
 
 def rotate_command(argv):
@@ -1051,8 +1326,10 @@ def build_output(payload):
     if count >= ROTATE_AT:
         if os.environ.get(SPRINT_ENV) == "1":
             tail.append("This is the second compaction or later in this window, which is a rotation "
-                        f"trigger in sprint mode: checkpoint {state} (never RESUME.md; the reattach line of any "
-                        f"worker in flight included), write {sprint_dir(sprint_home(home), sid) / 'ROTATE'} (one line, the "
+                        f"trigger in sprint mode: first, a subagent of yours that is still running holds the rotation (it is never cut "
+                        f"off): wait for its hand-back, then continue. Then checkpoint {state} (never RESUME.md; with a "
+                        f"`{rotation().INVENTORY_HEADING if rotation() else 'Background inventory'}` section, one row per subagent, watcher or run "
+                        f"still going, which the rotation is refused without), write {sprint_dir(sprint_home(home), sid) / 'ROTATE'} (one line, the "
                         "reason: second compaction) and end the session. Do not tell the operator a "
                         "fresh window is ready: the sprint driver starts the next one "
                         "(references/orchestrator/sprint.md, Rotation).")
@@ -1065,7 +1342,9 @@ def build_output(payload):
                         "(references/managed.md).")
         else:
             tail.append("This is the second compaction or later in this window, which is a "
-                        "rotation trigger: checkpoint RESUME.md, tell the operator a fresh window "
+                        "rotation trigger: if a subagent of yours is running, wait for its hand-back first (a rotation never cuts one off); "
+                        "checkpoint RESUME.md with its `Background inventory` section (one row per subagent, watcher or run still going; "
+                        "`compact_restore.py inventory check` tests it), tell the operator a fresh window "
                         "is ready, and stop (references/orchestrator/checkpoint.md, Rotation triggers).")
 
     if is_quiet(home, role):
@@ -1244,11 +1523,17 @@ def stop_output(payload):
     client also caps consecutive stop-hook continuations. Uses `additionalContext`, the
     non-error way to ask Claude for one more action. Never writes to the repo.
     """
-    if not isinstance(payload, dict) or payload.get("stop_hook_active"):
+    if not isinstance(payload, dict):
+        return None
+    refusal = rotation_refusal_output(payload)          # a rotation signal written over live subagents or a missing inventory (also on a continuation)
+    if refusal is not None:
+        return refusal
+    if payload.get("stop_hook_active"):
         return None
     rotation = managed_rotation_output(payload)         # a managed window's pending rotation, before the marker gate
     if rotation is not None:
         return rotation
+    snapshot_stop(payload)
     message = payload.get("last_assistant_message")
     if not isinstance(message, str) or not ORCHESTRATOR_MARKER_RE.search(message[:400]):
         return None
@@ -1527,6 +1812,8 @@ def main(argv=None):
         return quiet_command(argv[1:])
     if argv[:1] == ["rotate"]:
         return rotate_command(argv[1:])
+    if argv[:1] == ["inventory"]:
+        return inventory_command(argv[1:])
     if argv[:1] == ["windows"]:
         return windows_command(argv[1:])
     parser = argparse.ArgumentParser(description="Restore working state after compaction.")

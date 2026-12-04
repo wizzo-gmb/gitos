@@ -130,6 +130,34 @@ The trigger is the second compaction, and a rotation never cuts off a reply:
 3. The driver waits for the session to be idle, closes it, and starts a fresh one with a "resume" prompt; it reads the
    resume file (the orchestrator also folds an unfolded `sprint/STATE.md`, as at any start).
 
+A rotation never cuts off a live subagent, and it hands the background work over:
+
+- **Defer.** The signal is the `background_tasks` list of the client's own `Stop` payload (probed on the installed client: a
+  subagent is listed while it runs and gone from the next turn end after its hand-back; no extra hook event). At a turn end with a
+  rotation pending and a subagent listed, the hook asks for nothing, spends no ask and writes one line to `log-<role>.jsonl`:
+  `rotation deferred: N agent(s) in flight (<orders>); cap <s> s`. It re-checks at every turn end (a hand-back wakes the session, so
+  a turn end follows), logs `rotation deferral over` and asks at the first one with no subagent listed. **Cap:** the hold ends after
+  `GITOS_ROTATE_DEFER_MAX_S` seconds (built-in 7200; set it in the environment the driver is started from), logged
+  `rotation defer cap of <s> s reached`, so a hung agent cannot hold the window for ever. **Override:** typing `rotate now` (or the
+  command, or the board's button) ends the hold at once, logged `rotation deferral overridden by rotate now`;
+  `compact_restore.py windows` shows `deferred` while a hold stands. With no `background_tasks` in the payload (an older client) there is no signal and nothing is deferred.
+- **Inventory.** The checkpoint carries a `## Background inventory` table, one row per background item: `kind` (`subagent`, `watcher`
+  or `run`), `order/slice`, `worktree`, `branch`, `last commit`, `model`, `effort`, `still valid if` and, for a watcher or a run, its
+  `command`. A subagent holds the rotation; a watcher (a background shell polling something) does not; a run (a sprint or a
+  local-dispatch run) does not and is never restarted. A `ROTATE` written over a live item with no complete row, or over a live
+  subagent, is removed by the turn-end hook (the session is sent back, at most twice for a missing row) and again by the driver
+  before it closes the session, each logged `rotation refused (...)`. `compact_restore.py inventory check orchestrator|assessor`
+  runs the same test.
+- **Re-dispatch.** The fresh session's first prompt carries what `compact_restore.py inventory plan <role>` says of each row: a
+  subagent whose order is open, whose worktree has no hand-back and whose branch is unmerged is **re-dispatched** at the same
+  model and effort, briefed with the order plus what the branch already holds; any other subagent row is **stale** and goes to the
+  board as a card (the plan does it with `--card`, and the driver does); a watcher restarts only if its target (`pid:N`,
+  `order:WO-N`, `branch:NAME` in its `still valid if`) still runs; a run is followed, never restarted.
+- **What survives a close.** The close ends the session's process tree (`taskkill /T /F`), so a plain background shell of the
+  session dies with it. Shown with a real session on the installed client: a run whose starter process exits after starting it
+  survives, which is how `gitos-sprint.py --window` (a new console) and `local_dispatch.py run --detach` start theirs; the same
+  sprint started in the session's own shell dies with it, and the sprint driver says so when it finds the session's marker.
+
 The driver clears both ROTATE files before every launch. After a compaction, the restore hook prints the role's own
 resume file into the window, with the family line (and, in the side assessor, its open asks).
 

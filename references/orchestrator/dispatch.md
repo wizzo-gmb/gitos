@@ -150,7 +150,9 @@ Only when `~/.claude/gitos-local.json` exists and is enabled (`references/local-
 local when local is enabled for the repo AND (the operator said "local" for it OR `<home>/local.json` mode is `default-local`) AND its
 tier is at or below `max_tier`. A deeper order never goes local: say so in one line and dispatch normally. Marker:
 `[gitos · orchestrator · WO-007 dispatch · light: local]`. Launch it as a tracked background command, not an Agent call:
-`python <SKILL_DIR>/scripts/local_dispatch.py dispatch WO-NNN[/SN] <home> --tier <tier>` (a slice needs its `/SN`; `--detach` is optional).
+`python <SKILL_DIR>/scripts/local_dispatch.py dispatch WO-NNN[/SN] <home> --tier <tier>` (a slice needs its `/SN`). It opens the run in a
+window the operator can watch and returns once the session has started; follow it with `status`. `--headless` (with `--detach` to return
+at once) is the unattended form, for when no one is at the machine.
 Exit 3 (server down): one line and the offer of a normal dispatch, never a silent fallback. Verify the landing as for any other.
 
 ## Optional model optimization

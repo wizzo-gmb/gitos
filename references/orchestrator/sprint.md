@@ -188,14 +188,22 @@ Rotation in a sprint rides the second compaction and the marker slip only; the o
 
 On the compaction hook's rotation line (the second compaction in this window), or a **second marker slip** in this window:
 
+0. **A subagent of yours still running holds the rotation.** Wait for its hand-back (it wakes you), then go on; the hook removes a
+   `ROTATE` written over one (`sprint.md`, *Rotation*), capped at 7200 s and logged.
 1. Checkpoint, as in step 1 of the exit sequence (STATE.md with the reattach lines of any worker in flight, and the next step;
-   never RESUME).
+   never RESUME), with a `## Background inventory` table: one row per subagent, watcher or run still going (`kind`, `order/slice`,
+   `worktree`, `branch`, `last commit`, `model`, `effort`, `still valid if`, `command` for a watcher or a run). The `ROTATE` is refused
+   without a complete row for each live item; `compact_restore.py inventory check sprint [ID]` tests it.
 2. Write `<home>/sprint/ROTATE`: one line, the reason (`second compaction` or `marker slip`).
 3. End the session as in step 4 of the exit sequence: the marker line and the one-line reason of the ROTATE file.
 
 The hook's line also tells you to tell the operator a fresh window is ready: in a sprint, do not. The driver closes the session
 and starts a fresh one, which reads STATE.md (and RESUME for the rest) and carries on. Never delete `ROTATE` or `STOP` yourself; a `ROTATE` file you find at
 your start is the driver's to clear, and you ignore it.
+
+**After a rotation** your start prompt names what the earlier session left running (the inventory's plan): re-dispatch a valid subagent
+row at its model and effort (the order plus what its branch already holds), put a board card marked stale for any other subagent row,
+restart a watcher only if its target still runs, and follow a run, never restart it.
 
 ## First action in a sprint
 
