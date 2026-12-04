@@ -21,9 +21,11 @@ version exists in the range `(min_compatible_engine, target_version]`.
 ## v83 — 2026-12-03
 breaking: no
 
-- `local_dispatch.py`: the window's context size and compaction come from the machine settings, a window below the 66000 compaction floor is refused, and a run that ends on a full context or a lost server is named so (`context-full`, `server-lost`); the board card shows them (BOARD_VERSION 33) (WO-198)
-- `local_dispatch.py`: a local run opens in a visible window like a sprint (`--headless` keeps `claude -p`): quiet replies, sprint-style permissions with explicit acceptEdits, an override so the operator's settings never change the request (model, effort, credential, URL), the effort shown matches the effort sent, the window size read from the server on any engine (llama.cpp/Strata, vLLM, LM Studio, TGI, Ollama), edits to the main checkout denied, and a done window closes after `close_when_done` seconds (default 10, on the board's Settings page, BOARD_VERSION 34) (WO-199)
-- Managed and sprint orchestrators never rotate over a live subagent: the rotation is deferred (capped, logged, `rotate now` overrides), the checkpoint carries a background inventory, and the next window re-dispatches what is still valid (WO-200)
+- `local_dispatch.py`: context size from the machine settings, windows below the 66000 floor refused, `context-full` and `server-lost` end states (BOARD_VERSION 33) (WO-198)
+- `local_dispatch.py`: local runs open in a visible window like a sprint (`--headless` keeps `claude -p`); quiet replies, explicit acceptEdits, operator settings cannot change the request (WO-199 R1-R3)
+- `local_dispatch.py`: the effort shown matches the effort sent; the window size is read from the server on any engine (WO-199 R4-R5)
+- `local_dispatch.py`: edits to the main checkout denied; a done window closes after `close_when_done` s (default 10, board Settings, BOARD_VERSION 34) (WO-199 R6-R7)
+- Managed and sprint orchestrators never rotate over a live subagent: deferred rotation, background inventory, re-dispatch in the next window (WO-200)
 
 ## v82 — 2026-12-02
 breaking: no
