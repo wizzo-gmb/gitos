@@ -1068,7 +1068,16 @@ def order_text(wt_home: Path, nnn: str, sl, label: str) -> str:
     pat = re.compile(rf"^(?:[A-Za-z]+[-_.]?)?{nnn}(?!\d)[-_.][A-Za-z0-9][\w.-]*\.md$")
     files = sorted(f for f in wo.glob("*.md") if pat.match(f.name)) if wo.is_dir() else []
     if files:
-        return files[0].read_text(encoding="utf-8", errors="replace")
+        text = files[0].read_text(encoding="utf-8", errors="replace")
+        try:                                       # the memory keeper's live directives for the implementer (WO-203), one home each
+            spec = importlib.util.spec_from_file_location("_gitos_local_upkeep", here() / "upkeep.py")
+            mod = importlib.util.module_from_spec(spec)
+            sys.modules[spec.name] = mod
+            spec.loader.exec_module(mod)
+            keeper = mod.directives_block(wt_home, "implementer")
+        except Exception:
+            keeper = ""
+        return text + ("\n\n" + keeper if keeper else "")
     raise Refused(f"WO-{nnn} has no order file")
 
 

@@ -376,6 +376,18 @@ def durable_facts(text: str) -> "str | None":
     return None
 
 
+def _directives(home: Path) -> str:
+    """The memory keeper's live directives for the implementer (WO-203), as a block; "" when none applies or the keeper cannot run."""
+    try:
+        spec = importlib.util.spec_from_file_location("_gitos_slice_upkeep", Path(__file__).resolve().with_name("upkeep.py"))
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = mod
+        spec.loader.exec_module(mod)
+        return mod.directives_block(Path(home), "implementer")
+    except Exception:
+        return ""
+
+
 def slice_brief(home: Path, sid: str):
     hit = find_slice(home, sid)
     if not hit:
@@ -402,6 +414,9 @@ def slice_brief(home: Path, sid: str):
             continue
         facts = durable_facts(_read(d[2]))
         out += [f"## Durable facts of {dep} ({_rel(home, d[2])})", "", facts if facts else "(none recorded)", ""]
+    keeper = _directives(home)
+    if keeper:
+        out += [keeper]
     return "\n".join(out).rstrip("\n") + "\n", notes
 
 

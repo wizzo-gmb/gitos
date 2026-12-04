@@ -41,9 +41,22 @@ met or no longer true → delete; still live → keep; proved durable → promot
 comment); turned out to be work → a loose end or work-order. A note survives only by being carried forward on purpose, and its
 *until* must be checkable here ("until: later" is not). The canary reports more than 10 (`resume-notes-over-cap`).
 RESUME carries state only. If a line in it differs from the standing rules or the tier mapping, remove the line: the
-rules and the mapping win. List, as links, only the topic pages the work ahead touches (`references/brain-schema.md`,
+rules and the mapping win. **Five rules keep it small** (the canary advises on each; *Start-up files*, below): one fact lives in one
+section; rewrite in place, never append; a log holds the current window only; no rule and no procedure (they point at the brain or a
+reference); provenance stays in the ledger and git. List, as links, only the topic pages the work ahead touches (`references/brain-schema.md`,
 *Core rules and topic pages*), not every page.
 **Drain the loose ends** at each checkpoint, for the whole list (*Draining the loose ends*).
+**Admit, then consolidate on evidence** (the memory operations: `references/glossary.md`, *Memory operations*). Every new owner ask is
+**admitted** first: it lands in `## Notes (short-term)` as a directive with its scope, the roles it applies to and an end, `until: <event or
+date>`. It is **consolidated** to the brain's `standing-rules` page only on evidence: the owner's explicit word (a standing or cardinal
+ask), the repo's protected class (`standing-rules` names it), or reaffirmation across rotations; you never promote on your own reading of
+the stakes. A consolidated rule keeps a short *why* and its *origin* and carries `review: YYYY-MM-DD`; a cardinal rule carries no date and
+never retires by date. **Revise**: when two entries conflict the more entrenched wins (cardinal, standing, directive), then the more
+specific, then the newer, and the loser is marked superseded, not deleted. **Compile**: a rule a gate, hook or check now enforces is
+replaced by a pointer to it, and the mechanism is then protected. **Forget**: an end, else a maximum age, sends an entry out or to review.
+The memory keeper (`scripts/upkeep.py`) finds what is expired, held twice, contradicted or unkeyed and proposes the edits: `references/upkeep.md`.
+A doubtful call that has consequences goes to the owner with the rest on one batched card, never dropped silently; a migration of a repo's
+existing RESUME or rules drops nothing without a line in a removal table.
 **Sweep background work** at each checkpoint and before any `/clear`: watchers and wait loops are
 stopped; a test run or a server is stopped only after reading what it is doing; whatever stays running
 is a row in RESUME's *Serving / running* table. A worker's hand-back is not verified while it names a
@@ -64,7 +77,8 @@ running process that has no row. <!-- rule:background-sweep -->
    (Plus the one that already existed: a **second marker slip in the same window** —
    SKILL.md → *Canary* → *Slippage protocol*.)
 
-5. **A second compaction in the window.** Shipped, and measured by a hook: a `SessionStart`
+5. **A second compaction in the window** (a manual `/compact` counts like an automatic one), **or a context past its budget**
+   (110 % of the window, read from the transcript at a turn end by the same hook; `references/managed.md`, *Rotation*). Shipped, and measured by a hook: a `SessionStart`
    hook matched on `compact|clear|resume` (`scripts/compact_restore.py`) counts its own compaction runs per
    session, which is the number of compactions that session has had, and at the second it prints the rotation
    line into the compacted context. The same hook restores `RESUME.md`, its freshness, the
@@ -117,3 +131,17 @@ order and what the branch already holds; any other subagent row is stale, so put
 watcher restarts only if its target still runs; a run is followed, never restarted. `canary.py`'s `resume`
 category watches this file: `resume/stale` when it sits behind the durable state, and
 `resume/standing-rule` when it holds a rule instead of a pointer to one.
+
+## Start-up files (budgets and the consolidation pass)
+
+Each role reads a fixed set of files at every start (the *start-up manifest*; its budgets are the one table in `canary.py`: 8000
+characters for a RESUME, 10000 for a rules page or the brain index). The canary advises on a file over its budget and on a RESUME with a
+line over 400 characters, a section outside the template's set, a log line dated before the last checkpoint or a line twice
+(`resume-oversized`, `startup-budget`, `resume-line-oversized`, `resume-foreign-section`, `resume-log-carried`, `resume-duplicate-line`),
+and on a standing rule past its review date (`rule-review-due`: `references/canary.md`). On an overrun, run the **consolidation pass** at
+this checkpoint, on your own files only (each role slims its own):
+
+1. Write a removal table: each line or rule that leaves, tagged `duplicate-of <where>`, `expired`, `state` or `history`.
+2. A light-tier worker may draft the table and the slimmed file; you verify it against the table and commit it.
+3. Every dropped owner rule that is neither a duplicate nor self-expired goes to the owner on one plan card before it goes.
+4. Nothing runs the pass for you: the canary advises and you act.

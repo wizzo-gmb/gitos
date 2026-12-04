@@ -1097,7 +1097,7 @@ SETTING_SOURCE = "repo setting"                       # what a log line calls a 
 MODEL_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:\[\]/-]{0,79}")
 SPRINT_MARKERS = (compact_restore.SPRINT_ID_ENV, compact_restore.SPRINT_PID_ENV, compact_restore.SPRINT_WORKTREE_ENV,
                   compact_restore.SPRINT_ORDERS_ENV, compact_restore.SPRINT_ENV, compact_restore.SPRINT_HOME_ENV)
-MANAGED_MARKERS = (compact_restore.MANAGED_ROLE_ENV, compact_restore.MANAGED_PID_ENV, compact_restore.MANAGED_MODE_ENV)
+MANAGED_MARKERS = (compact_restore.MANAGED_ROLE_ENV, compact_restore.MANAGED_PID_ENV, compact_restore.MANAGED_MODE_ENV, compact_restore.WINDOW_ENV)
 
 
 def managed_dir(home: Path) -> Path:
@@ -1455,15 +1455,26 @@ class ManagedWindow:
         self.sessions: list = []
         self.live = None
         self.rotations = 0
+        self.keeper_note = ""
 
     def log(self, kind: str, msg: str, session: str = "") -> None:
         managed_log(self.home, self.role, kind, msg, session)
+
+    def keeper_at_rotation(self) -> str:
+        """The memory keeper at a rotation (WO-203): history, the counter and, on the Nth rotation or an over-budget or growth line, the full
+        pass. -> one line for the fresh window's prompt; "" when it could not run."""
+        try:
+            import upkeep
+            return upkeep.at_rotation(self.home, self.role)
+        except Exception:
+            return ""
 
     def say(self, text: str) -> None:
         self.ops.say(f"{self.prog}: {text}")
 
     def session_env(self) -> dict:
-        extra = {compact_restore.MANAGED_ROLE_ENV: self.role, compact_restore.MANAGED_PID_ENV: str(os.getpid()), **self.extra_env}
+        extra = {compact_restore.MANAGED_ROLE_ENV: self.role, compact_restore.MANAGED_PID_ENV: str(os.getpid()),
+                 compact_restore.WINDOW_ENV: str(self.args.autocompact), **self.extra_env}
         return child_env(self.env, extra, drop=(*SPRINT_MARKERS, *MANAGED_MARKERS))
 
     def transcript(self, sid: str) -> Path:
@@ -1477,13 +1488,14 @@ class ManagedWindow:
         """A new session: the signal files of the one before are cleared first, so its ROTATE can never close this one."""
         for f in (self.rotate_file, self.pending_file):
             remove_file(f)
-        for f in (self.gate.defer, self.gate.nudge, self.gate.bg):
+        for f in (self.gate.defer, self.gate.nudge, self.gate.bg, self.gate.ctx):
             remove_file(f)
         sid = str(uuid.uuid4())
         self.sessions.append(sid)
         text = self.prompt(self.rotations)
         if self.rotations:                        # a fresh window reads the checkpoint's background inventory first
             text += compact_restore.resume_inventory_text(self.home, self.gate.state, self.root)
+            text += (" " + self.keeper_note) if self.keeper_note else ""
         proc = self.ops.launch(build_command(self.claude, self.args, sid, text, self.name), self.session_env())
         self.live = proc
         return proc, sid
@@ -1559,6 +1571,7 @@ class ManagedWindow:
                     bad = self.rotation_problems() if self.rotation_problems else []
                     if bad:
                         return self.end("error", "refused at a rotation: " + "; ".join(plain_line(b) for b in bad), 1)
+                    self.keeper_note = self.keeper_at_rotation()
                     proc, sid = self.launch()
                     self.log("note", f"relaunched after rotation {self.rotations}: session {sid}", sid)
                     self.say(f"rotation {self.rotations}: {plain_line(reason)[:100]}; fresh session {sid} resumes from the checkpoint")

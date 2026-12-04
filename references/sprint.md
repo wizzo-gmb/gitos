@@ -203,7 +203,8 @@ worked is still a stop (`outward-action`, `operator-decision`).
 ## Rotation
 
 The orchestrator checkpoints and writes `<home>/sprint/ROTATE` at the second compaction of a session (the compaction hook
-tells it so in a sprint). A rotation never cuts off a live subagent (`references/managed.md`, *Rotation*, the same signal and rules):
+tells it so in a sprint), or when the turn-end hook finds the context past 110 % of the window (`GITOS_WINDOW_TOKENS`, the driver's
+`--autocompact`) and asks, at most 3 times. A rotation never cuts off a live subagent (`references/managed.md`, *Rotation*, the same signal and rules):
 the `ROTATE` of a session whose last turn end listed a subagent still running, or whose `STATE.md` has no complete row in its
 `## Background inventory` for each live item, is removed by the turn-end hook and again by the driver after its settle wait (a sprint log
 `note`: `rotation deferred: N agent(s) in flight (<orders>)`, then `rotation refused (defer)`); the session is told to wait for the
@@ -213,7 +214,7 @@ unchanged: it is written by the repo's tooling only, never for the session's own
 A sprint started inside another Claude session without `--window` ends with that session's close: the driver warns, and the documented
 launch is `--window`, whose starter exits and leaves the sprint running (shown with a real session). The driver then closes that session, confirms nothing it started is left running, deletes `ROTATE`
 and starts a fresh session, which reads `STATE.md` (and RESUME for the rest) and carries on. `STATE.md` stays through every
-rotation of one sprint.
+rotation of one sprint. The sprint driver runs the memory keeper's check at a rotation but never its pass: the next window runs it after its checkpoint commit (`references/upkeep.md`, *When it runs*).
 
 ## State
 
@@ -235,14 +236,18 @@ A repo may declare a check that says whether it is safe to run unattended, in `<
 ```
 
 `command` is an argv list run with no shell, in the repo root, with the environment the driver gives the session (it carries
-`GITOS_SPRINT=1`). `timeout_s` is optional: default 120, at most 900. Two more optional keys, `settle_s` and `busy_max_s`, are
-described under *The BUSY lease and the settle wait* below. The driver runs it **before every launch** (the first and
+`GITOS_SPRINT=1`). `timeout_s` is optional: default 120, at most 900 (a fixed limit). Two more optional keys, `settle_s` and
+`busy_max_s`, are described under *The BUSY lease and the settle wait* below. The file is the engine's and takes these four keys and
+nothing else: any other key is refused at launch, nothing launched. A guard's own settings go on its `command` argv or in a file of
+the repo's own, never in this one. The driver runs it **before every launch** (the first and
 each relaunch after a rotation) and **after every close** (a STOP, a ROTATE, an exit, Ctrl-C, and a session it had to kill).
 Only exit status 0 passes. Anything else, a non-zero exit, a timeout (the process tree is killed) or a command that is not
 found, launches nothing more: the sprint ends with the stop id `guard-failed` (exit status 1; 2 when nothing had been launched yet),
 a log line, a `STOP` file (unless one is there already) and a `STATE.md` note with the command, how it ended and the last lines
 of its output. A file that does not parse or has the wrong shape is a refusal like any malformed input; no file changes nothing.
-The file is read when the sprint starts, and checked again at each rotation. The engine ships no guard and gives it no
+The file is read once, when the sprint starts. At each rotation it is validated again but not reloaded: an edit made during a
+sprint that leaves it malformed ends the sprint there (refused), and a valid edit takes effect at the next sprint, not in the
+running one. The engine ships no guard and gives it no
 meaning: what it checks is the repo's.
 
 ## The BUSY lease and the settle wait

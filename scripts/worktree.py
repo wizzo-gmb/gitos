@@ -63,7 +63,10 @@ garbage). A holder that acquires again is refused: its own lock means an earlier
 LAND. Run in the sprint worktree, under the lock, in this order; the lock is released on every way out:
   1. merge the main branch into the sprint branch (the worktree must be clean). A conflict in a generated file (the board
      `INDEX.md`, the brain `wiki/index.md`) is kept as the sprint's and regenerated in step 2; a conflict anywhere else
-     aborts the merge and exits 1 naming the files.
+     aborts the merge and exits 1 naming the files. One exception, first (WO-205): a loose-ends row the sprint added whose id the main
+     branch holds as a different row is renumbered on the sprint branch (one commit, one line printed per row), the `L<n>` mentions in
+     the files the sprint changed under the home follow, and the two lists are merged row by row; a list the merge cannot reconcile
+     (a row changed differently on both sides) refuses before anything moves. No colliding row: nothing of this runs.
   2. regenerate `INDEX.md` (`ledger_index.py`) and, when the sprint changed the brain, `wiki/index.md`
      (`brain_lint.py --write-index`), and commit.
   3. the gate: the canary (`canary.py <home>`), then `<home>/sprint-gate.json` `{"command": [...], "timeout_s": N}` when
@@ -137,6 +140,7 @@ import argparse
 import contextlib
 from datetime import datetime, timezone
 import fnmatch
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -1746,6 +1750,62 @@ def _reap_own_workers(root, home, archive_home=None):
     return done, skipped
 
 
+def _show_text(root, ref, path):
+    """`path` as `ref` has it (bytes decoded as they are, line endings kept), or None when it is not there."""
+    cp = subprocess.run(["git", "-C", str(root), "show", f"{ref}:{path}"], capture_output=True, timeout=GIT_TIMEOUT)
+    try:
+        return cp.stdout.decode("utf-8") if cp.returncode == 0 else None
+    except UnicodeDecodeError:
+        return None
+
+
+def _renumber_loose_ends(root, home, rel, mbranch, br):
+    """Land step 1, before the merge (WO-205): a loose-ends row this branch added whose id the main branch already holds as a
+    different row is renumbered here, on the branch, and each reference to the old id in the files the branch changed under the home
+    follows (one commit). The two lists are then merged row by row, not by git's text merge (`loose_ends.py`). -> (plan, problem):
+    plan is None when no row collides (nothing is touched) or {"path", "text"} for the list the merge must end with."""
+    lp = f"{rel}/loose-ends.md".removeprefix("./")
+    ours, theirs = _show_text(root, "HEAD", lp), _show_text(root, mbranch, lp)
+    if ours is None or theirs is None:
+        return None, ""
+    try:
+        spec = importlib.util.spec_from_file_location("_gitos_loose_ends_land", SCRIPTS / "loose_ends.py")
+        le = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(le)
+    except (OSError, ImportError, SyntaxError) as e:
+        return None, f"loose_ends.py could not be loaded ({e})"
+    base_sha = (git_ok(root, "merge-base", "HEAD", mbranch) or "").strip()
+    base = _show_text(root, base_sha, lp) if base_sha else None
+    mapping = le.collisions(base, ours, theirs)
+    if not mapping:
+        return None, ""
+    try:
+        mine = le.renumber_list(ours, mapping)
+        merged = le.merge_lists(base, mine, theirs)
+    except le.LooseEndsError as e:
+        return None, f"{lp} cannot be merged ({e}) -> resolve it by hand, then run land again"
+    changed = [f for f in (git_ok(root, "diff", "--name-only", "-z", base_sha, "HEAD", "--", rel if rel != "." else ".") or "").split(chr(0)) if f]
+    todo, found = {lp: mine}, {}
+    for f in changed:
+        try:
+            text = (Path(root) / f).read_bytes().decode("utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        if f != lp and le.renumber_text(text, mapping) != text:
+            todo[f], found[f] = le.renumber_text(text, mapping), sorted({m.group(0) for m in le.REF_RE.finditer(text)} & set(mapping))
+    for f, text in todo.items():
+        (Path(root) / f).write_bytes(text.encode("utf-8"))
+    if git(root, "add", "--", *todo)[0] != 0 or git(root, "commit", "-m", f"land: renumber loose end(s) {', '.join(mapping)} before {br} lands",
+                                                    timeout=MERGE_TIMEOUT)[0] != 0:
+        git(root, "reset", "--hard", "HEAD")
+        return None, "could not commit the renumbered loose ends; nothing was landed"
+    for old, new in mapping.items():
+        where = sorted(f for f, ids in found.items() if old in ids)
+        print(f"worktree: land 1/4: renumbered loose end {old} -> {new} (the main branch holds {old}); references rewritten in "
+              + (", ".join(where) if where else "no other file"))
+    return {"path": lp, "text": merged}, ""
+
+
 def _land_locked(root, home, sid, main_root, mbranch, mhome):
     """Steps 1-4 of `land`, with the lock held; the lock record names the step that runs (merge, index, canary, gate, fast-forward).
     -> exit code."""
@@ -1774,23 +1834,35 @@ def _land_locked(root, home, sid, main_root, mbranch, mhome):
     step("merge")
     rel = _under(home, root) or "."
     generated = {f"{rel}/INDEX.md".removeprefix("./"), f"{rel}/brain/wiki/index.md".removeprefix("./")}
+    plan, why = _renumber_loose_ends(root, home, rel, mbranch, br)       # WO-205: ids both sides minted; None when nothing collides
+    if why:
+        err(why)
+        return 1
+    listed = plan["path"] if plan else None
     rc, out, e = git(root, "merge", "--no-edit", mbranch, timeout=MERGE_TIMEOUT)
     if rc != 0:
         unmerged = [ln.strip() for ln in (git_ok(root, "diff", "--name-only", "--diff-filter=U") or "").splitlines() if ln.strip()]
         merging = git(root, "rev-parse", "-q", "--verify", "MERGE_HEAD")[0] == 0
-        other = [f for f in unmerged if f not in generated]
+        other = [f for f in unmerged if f not in generated and f != listed]
         if not merging or other or not unmerged:
             _abort_merge(root)
             err("merging " + mbranch + " into " + br + " failed and was aborted: " +
                 (f"conflicts in {', '.join(other)} (not generated files: resolve them by hand)" if other else
                  (e or out).strip().splitlines()[0] if (e or out).strip() else "git gave no reason"))
             return 1
-        for f in unmerged:                    # a generated file: keep the sprint's, step 2 regenerates it
+        for f in [u for u in unmerged if u != listed]:     # a generated file: keep the sprint's, step 2 regenerates it
             if git(root, "checkout", "--ours", "--", f)[0] != 0 or git(root, "add", "--", f)[0] != 0:
                 _abort_merge(root)
                 err(f"could not set aside the generated conflict in {f}; the merge was aborted")
                 return 1
     merging = git(root, "rev-parse", "-q", "--verify", "MERGE_HEAD")[0] == 0
+    if plan:                                  # the merged list, row by row (the text merge of it conflicts, or doubles an id)
+        (Path(root) / listed).write_bytes(plan["text"].encode("utf-8"))
+        if git(root, "add", "--", listed)[0] != 0 or (not merging and git(root, "diff", "--cached", "--quiet")[0] == 1 and
+                                                      git(root, "commit", "-m", f"land: the merged loose-ends list before {br} lands")[0] != 0):
+            _abort_merge(root)
+            err("could not stage the merged loose-ends list; nothing was landed")
+            return 1
     print(f"worktree: land 1/4: merged {mbranch} into {br}" + (" (a conflict in a generated file is regenerated next)" if merging else ""))
     # 2. regenerate the indexes
     step("index")
@@ -1831,12 +1903,30 @@ def _land_locked(root, home, sid, main_root, mbranch, mhome):
     if git(root, "merge-base", "--is-ancestor", br, mbranch)[0] == 0:
         print(f"worktree: land: nothing to land: {mbranch} already has everything on {br}")
         return 0
+    # 2b. the memory keeper (WO-203): a key both sides minted with different text refuses the land, as a duplicate loose-ends id does
+    step("upkeep")
+    rc, out = _run([sys.executable, str(SCRIPTS / "upkeep.py"), "merge-check", "--home", str(home), "--base", mbranch], root, 120)
+    if rc == 1:
+        err(f"the memory keeper refused; nothing landed on {mbranch}: " + _tail(out))
+        return 1
+    print("worktree: land: memory keeper: " + ((out.strip().splitlines() or ["no output"])[-1] if rc == 0 else
+                                               f"could not run ({'exit ' + str(rc) if rc is not None else out}); not a refusal"))
     # 3. the gate
     why = _gate(root, home, main_root, mbranch, step)
     if why:
         err(f"the gate refused; nothing landed on {mbranch}: {why}")
         return 1
     print("worktree: land 3/4: the canary and the gate command passed")
+    # 3b. a lesson whose tests or files this landing touches is flagged for an independent review: advisory here, red in the canary after
+    flags = f"{rel}/upkeep/lesson-flags.json".removeprefix("./")
+    rc, out = _run([sys.executable, str(SCRIPTS / "upkeep.py"), "merge-check", "--home", str(home), "--base", mbranch, "--record"], root, 120)
+    for ln in out.splitlines():
+        if "lesson [" in ln:
+            print(f"worktree: land: {ln.strip()}")
+    if rc == 0 and (git_ok(root, "status", "--porcelain", "--", flags) or "").strip():
+        if git(root, "add", "--", flags)[0] != 0 or git(root, "commit", "-m", "land: record the lesson-review flags", "--", flags)[0] != 0:
+            err("could not commit the lesson-review flags; nothing was landed")
+            return 1
     # 4. the fast-forward, in the main checkout (checked again: it can change while the gate runs)
     step("fast-forward")
     why = _main_blocker(main_root, mbranch)

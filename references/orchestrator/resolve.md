@@ -75,7 +75,7 @@ Read this when a landing is verified and you adjudicate its notes (work-loop ste
    story — and a sweep you hid is a boundary failure with the evidence deleted. **A worktree
    landing:** merge the `wo-NNN` branch, verify on the merged result, then run
    `worktree.py reap NNN` *before* step 7 resolves the order, so the canary run that closes resolution
-   sees no leftover. Never stage a worktree path. For a single-file order, add `landed: <sha>` (the merge commit) to its front matter at the merge, so the board shows it as awaiting accept.
+   sees no leftover. Never stage a worktree path. On the merged result run `python <skill>/scripts/upkeep.py merge-check --base <main> --record` (`worktree.py land` does it for a sprint): a key both sides minted with different text refuses the merge, and a lesson whose tests or files the diff touches is flagged for an independent review. For a single-file order, add `landed: <sha>` (the merge commit) to its front matter at the merge, so the board shows it as awaiting accept.
    *Gate:* **nothing is committed before steps 4–5 pass** — no commit of an unverified or
    un-adjudicated landing — and **the staged set matches this work-order's scope.**
    **Landing on the main branch.** In a named sprint (`GITOS_SPRINT_ID` is set) you work in your own worktree on branch

@@ -144,7 +144,7 @@ The operator may start you with `scripts/gitos-assessor.py` instead of a bare wi
 role in an interactive window that the harness rotates at the session's second compaction. The environment then carries
 `GITOS_MANAGED_ROLE=assessor`. The driver starts **side mode** by default; `--assessment` starts assessment mode. Only
 assessment mode is refused, at launch and at every rotation, while a sprint runs or `<home>/sprint/STATE.md` is unfolded
-(the rule in *First action*). A side window is never refused for a sprint.
+(the rule in *First action*). A side window is never refused for a sprint. At each rotation the driver runs the memory keeper over the stores you read (`references/upkeep.md`).
 
 **The resume file is `<home>/assessments/RESUME.md`, written only by you** and never `<home>/RESUME.md`, which stays the
 orchestrator's and which you still only read as a claim. Replace it wholesale at a checkpoint. In assessment mode it holds, each under its own
@@ -208,7 +208,7 @@ brain's decisions, concepts and standing rules, plan, roadmap, map or scope docu
 not goal. `goal-sources.json` is a list of `{"id", "path", "stale"?}`, or `{"sources": [...]}`, or `{id: path}`.
 
 **Resume file (side).** `<home>/assessments/RESUME.md`, git-ignored, replaced wholesale, live state plus pointers only
-(`references/glossary.md` -> RESUME), under 150 lines. Headings: `## Framing`, `## Goal now` (at most 8 lines),
+(`references/glossary.md` -> RESUME), under 150 lines and its start-up budget (`orchestrator/checkpoint.md`, *Start-up files*; you slim only this file). Headings: `## Framing`, `## Goal now` (at most 8 lines),
 `## Open asks`, `## Live rulings` (an index of RL ids), `## Notes` (at most 10, each ending in an until), `## Pointers`.
 Settled or superseded items leave it; they stay in the rulings record. The `## Framing` line shape, one bullet or table row
 per goal source, id first:

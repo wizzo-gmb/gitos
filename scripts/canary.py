@@ -1551,6 +1551,7 @@ RESUME_POINTER_RE = re.compile(
     r"\]\(|\[\[|brain/|wiki/|work-orders/|INDEX\.md|HANDOFF\.md|handoff\.md|"
     r"references/|SKILL\.md")
 RESUME_LINE_CAP = 160          # how much of a flagged line is quoted back
+RESUME_INVENTORY_HEADING_RE = re.compile(r"^#{1,6}\s+Background inventory\b", re.IGNORECASE)
 # Two shapes of a COPIED rule the register above cannot see (no prohibition word, often a pointer
 # on the line): a worker/agent/dispatch line that carries a model name, an effort level or a numeric
 # cap (a value that lives in the mapping or the rules page, not here), and a `Per <rules page>: ...`
@@ -1576,10 +1577,12 @@ def resume_rule_lines(text: str) -> list[tuple[int, str]]:
     Shared by the check and by the selftest's fixtures so the rule and the thing that measures
     it cannot drift apart (`same_tool`'s precedent). Fenced code is skipped (a sample is not a
     rule) and so are headings and table separators; HTML comments are NOT skipped — an exempt
-    comment would be a bypass straight through the middle of the check.
+    comment would be a bypass straight through the middle of the check. The rows of the
+    `## Background inventory` table are skipped: they are required state (a dispatched worker's model and
+    effort), not a rule.
     """
     out: list[tuple[int, str]] = []
-    in_fence = False
+    in_fence = in_inventory = False
     for n, raw in enumerate(text.splitlines(), 1):
         if FENCE.match(raw):
             in_fence = not in_fence
@@ -1587,7 +1590,10 @@ def resume_rule_lines(text: str) -> list[tuple[int, str]]:
         if in_fence:
             continue
         line = raw.strip()
-        if not line or line.startswith("#") or set(line) <= set("|-: "):
+        if line.startswith("#"):
+            in_inventory = bool(RESUME_INVENTORY_HEADING_RE.match(line))
+            continue
+        if not line or set(line) <= set("|-: ") or (in_inventory and line.startswith("|")):
             continue
         if ((RESUME_RULE_RE.search(line) and not RESUME_POINTER_RE.search(line))
                 or _copied_rule(line)):
@@ -1680,6 +1686,163 @@ def resume_rules_section_lines(text: str) -> list[tuple[int, str]]:
         if in_rules and RESUME_BULLET_RE.match(raw) and not RESUME_POINTER_RE.search(raw):
             out.append((n, raw.strip()[:RESUME_LINE_CAP]))
     return out
+
+
+# The start-up manifest: the files each role reads at every start, with the budget (in characters) each is kept under. ONE table:
+# the RESUME checks and `startup-budget` read their numbers from here. A glob is relative to the home. Advisory everywhere: a file
+# over its budget is slimmed by the role that owns it at its checkpoint (`references/orchestrator/checkpoint.md`, *Consolidation pass*).
+STARTUP_RESUME_BUDGET = 8000
+STARTUP_RULES_BUDGET = 10000
+STARTUP_MANIFEST = {
+    "orchestrator": (("RESUME.md", STARTUP_RESUME_BUDGET),
+                     ("brain/wiki/**/standing-rules.md", STARTUP_RULES_BUDGET),
+                     ("brain/wiki/index.md", STARTUP_RULES_BUDGET)),
+    "side-assessor": (("assessments/RESUME.md", STARTUP_RESUME_BUDGET),),
+}
+RESUME_CHAR_BUDGET = STARTUP_RESUME_BUDGET
+RESUME_LINE_CHARS = 400          # a RESUME line past this is prose, not state or a pointer
+# The `##` headings a RESUME may carry: the template's set and the side assessor's set (`assets/RESUME.md.tmpl`,
+# `references/roles/assessor.md`), by leading words (`Notes` covers `Notes (short-term)`), plus a small NAMED allowance of
+# state-shaped headings an orchestrator adds by habit. A heading outside both is a section that is not state or a pointer.
+RESUME_ALLOWED_HEADINGS = ("serving", "in flight", "background inventory", "owner board", "waiting on whom", "next",
+                           "notes", "standing rules", "pointers", "framing", "goal now", "open asks", "live rulings")
+RESUME_HEADING_ALLOWANCE = ("now", "critical path")
+RESUME_LOG_HEADING_RE = re.compile(r"\b(?:log|history|journal|timeline|chronolog\w*|changelog|activity)\b", re.IGNORECASE)
+RESUME_REFRESHED_RE = re.compile(r"\bRefreshed\s*:\s*(\d{4}-\d{2}-\d{2})")
+RESUME_DATE_RE = re.compile(r"\b(\d{4}-\d{2}-\d{2})\b")
+RESUME_DUP_MIN = 24              # a normalized line shorter than this may repeat (`- ok`, a bare pointer)
+RULE_REVIEW_RE = re.compile(r"\breview(?:[\s-]*(?:date|by|on))?\s*[:=]?\s*(\d{4}-\d{2}-\d{2})\b", re.IGNORECASE)
+
+
+def _iso(s: str) -> "date | None":
+    try:
+        return date.fromisoformat(s)
+    except ValueError:
+        return None
+
+
+def _heading_allowed(title: str) -> bool:
+    t = re.sub(r"[^\w ]+", " ", title.lower()).strip()
+    return any(re.match(re.escape(stem) + r"\b", t) for stem in RESUME_ALLOWED_HEADINGS + RESUME_HEADING_ALLOWANCE)
+
+
+def resume_foreign_items(text: str, label: str) -> list[dict]:
+    """`resume-foreign-section`: a `##` heading outside the allowed set (RESUME_ALLOWED_HEADINGS plus RESUME_HEADING_ALLOWANCE)."""
+    out, in_fence = [], False
+    for n, raw in enumerate(text.splitlines(), 1):
+        if FENCE.match(raw):
+            in_fence = not in_fence
+            continue
+        m = None if in_fence else re.match(r"^##\s+(.*\S)", raw)
+        if m and not _heading_allowed(m.group(1)):
+            out.append({"kind": "resume-foreign-section", "advisory": True, "line": n, "text": raw.strip()[:RESUME_LINE_CAP],
+                        "finding": f"{label}:{n} is a section outside the resume's set -> state belongs in a section of the template, "
+                                   f"anything durable in the brain or the ledger and history in git; delete the section at the checkpoint"})
+    return out
+
+
+def resume_log_carried_items(text: str, label: str) -> list[dict]:
+    """`resume-log-carried`: under a log/history heading, a line dated before the `Refreshed:` date (the last checkpoint). A log holds
+    this window only. With no `Refreshed:` date nothing is judged."""
+    m = RESUME_REFRESHED_RE.search(text)
+    start = _iso(m.group(1)) if m else None
+    if start is None:
+        return []
+    out, in_fence, level = [], False, 0
+    for n, raw in enumerate(text.splitlines(), 1):
+        if FENCE.match(raw):
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            continue
+        h = re.match(r"^(#{1,6})\s+(.*)", raw)
+        if h:
+            if level and len(h.group(1)) <= level:
+                level = 0
+            if not level and RESUME_LOG_HEADING_RE.search(h.group(2)):
+                level = len(h.group(1))
+            continue
+        d = RESUME_DATE_RE.search(raw) if level else None
+        if d and (when := _iso(d.group(1))) is not None and when < start:
+            out.append({"kind": "resume-log-carried", "advisory": True, "line": n, "text": raw.strip()[:RESUME_LINE_CAP],
+                        "finding": f"{label}:{n} is a log line dated {when}, before the last checkpoint ({start}) -> a log holds the current "
+                                   f"window only; delete it (the ledger and git keep the history)"})
+    return out
+
+
+def resume_duplicate_items(text: str, label: str) -> list[dict]:
+    """`resume-duplicate-line`: the same normalized line (case, spacing, list marker and table bars ignored) twice; one fact, one place.
+    Fences, comments, headings and lines under RESUME_DUP_MIN characters are not judged."""
+    seen: dict[str, int] = {}
+    out, in_fence, in_comment = [], False, False
+    for n, raw in enumerate(text.splitlines(), 1):
+        if FENCE.match(raw):
+            in_fence = not in_fence
+            continue
+        line = raw.strip()
+        if in_comment or line.startswith("<!--"):
+            in_comment = "-->" not in line
+            continue
+        if in_fence or line.startswith("#"):
+            continue
+        norm = " ".join(re.sub(r"^[\s>*+\-|\d.)]+", "", line).replace("|", " ").lower().split())
+        if len(norm) < RESUME_DUP_MIN or set(norm) <= set("-: "):
+            continue
+        if norm in seen:
+            out.append({"kind": "resume-duplicate-line", "advisory": True, "line": n, "first": seen[norm], "text": line[:RESUME_LINE_CAP],
+                        "finding": f"{label}:{n} repeats line {seen[norm]} -> one fact lives in one section; keep one and point at it"})
+        else:
+            seen[norm] = n
+    return out
+
+
+def resume_long_line_items(text: str, label: str) -> list[dict]:
+    """`resume-line-oversized`: a line over RESUME_LINE_CHARS characters."""
+    return [{"kind": "resume-line-oversized", "advisory": True, "line": n, "chars": len(raw), "text": raw.strip()[:RESUME_LINE_CAP],
+             "finding": f"{label}:{n} is {len(raw)} characters, over {RESUME_LINE_CHARS} -> state is a short line and a pointer; "
+                        f"move the prose to the brain or the order and point at it"}
+            for n, raw in enumerate(text.splitlines(), 1) if len(raw) > RESUME_LINE_CHARS]
+
+
+def check_startup_budget(home: Path) -> list[dict]:
+    """`startup-budget` (advisory): a file of a role's start-up manifest over its budget. A RESUME is judged by `resume-oversized`, and a core
+    rules page that `rules-page-oversized` already names is not named twice. The remedy is the consolidation pass of the role that owns the file."""
+    flagged = {i["page"] for i in check_rules_pages(home) if i["kind"] == "rules-page-oversized"}
+    items: list[dict] = []
+    for role, entries in STARTUP_MANIFEST.items():
+        for pattern, budget in entries:
+            if pattern.endswith("RESUME.md"):
+                continue
+            for path in sorted(home.glob(pattern)):
+                text = _read(path)
+                if text is not None and len(text) > budget and path.name not in flagged:
+                    rel = path.relative_to(home).as_posix()
+                    items.append({"kind": "startup-budget", "advisory": True, "role": role, "file": rel, "chars": len(text),
+                                  "finding": f"{rel} is {len(text)} characters, over the {role} start-up budget of {budget} -> every window of the "
+                                             f"role reads it at every start; at its checkpoint it runs the consolidation pass "
+                                             f"(`references/orchestrator/checkpoint.md`), a table of what leaves and why"})
+    return items
+
+
+def check_rule_review(home: Path, today: "date | None" = None) -> list[dict]:
+    """`rule-review-due` (advisory): a line of a standing-rules page whose review date (`review: YYYY-MM-DD`, also `review by`, `review date`)
+    has passed. A rule with no date is never judged; a line tagged cardinal is not either (a cardinal rule is never retired by date)."""
+    today = today or date.today()
+    core, topics = rules_pages(home)
+    items: list[dict] = []
+    for page in ([core] if core is not None else []) + topics:
+        text = _read(page)
+        in_fence = False
+        for n, raw in enumerate((text or "").splitlines(), 1):
+            if FENCE.match(raw):
+                in_fence = not in_fence
+                continue
+            m = None if in_fence or re.search(r"\bcardinal\b", raw, re.IGNORECASE) else RULE_REVIEW_RE.search(raw)
+            if m and (due := _iso(m.group(1))) is not None and due < today:
+                items.append({"kind": "rule-review-due", "advisory": True, "page": page.name, "line": n, "text": raw.strip()[:RESUME_LINE_CAP],
+                              "finding": f"{page.name}:{n} passed its review date ({due}) -> at the checkpoint keep the rule (write a new "
+                                         f"date), retire it (a card to the owner if it is neither a duplicate nor self-expired) or promote it to cardinal"})
+    return items
 
 
 def _in_sprint_worktree(home: Path) -> bool:
@@ -2057,7 +2220,7 @@ def check_resume(home: Path) -> tuple[list[dict], str | None]:
 
 
 def resume_text_items(text: str, label: str, heading_re=RESUME_NOTES_HEADING_RE) -> list[dict]:
-    """The checks of a RESUME's TEXT (size, note cap, each note ends in an `until`, standing rules): the orchestrator's `<home>/RESUME.md`
+    """The checks of a RESUME's TEXT (size, long lines, foreign sections, a carried log, duplicate lines, note cap, each note ends in an `until`, standing rules): the orchestrator's `<home>/RESUME.md`
     and the side assessor's `<home>/assessments/RESUME.md` are judged by the same rules. `label` names the file in a finding."""
     items: list[dict] = []
     # 1b. size — the target existed only as prose; a resume past it is no longer a pointer file
@@ -2068,6 +2231,11 @@ def resume_text_items(text: str, label: str, heading_re=RESUME_NOTES_HEADING_RE)
                                  f"{RESUME_LINE_LIMIT}-line limit -> it is replaced wholesale at "
                                  f"every checkpoint, so keep volatile state and pointers only and "
                                  f"move anything durable to the brain or the ledger"})
+    elif len(text) > RESUME_CHAR_BUDGET:       # the byte budget is advisory; the line limit gates, as it always did
+        items.append({"kind": "resume-oversized", "advisory": True, "lines": n_lines, "chars": len(text),
+                      "finding": f"{label} is {len(text)} characters, over the {RESUME_CHAR_BUDGET} start-up budget -> every window reads it "
+                                 f"at every start; keep volatile state and pointers only, move anything durable to the brain or the "
+                                 f"ledger, and state each fact once"})
 
     # 1c. the short-term notes — a cap, so the restore hook's reprint stays small
     n_notes = resume_note_count(text, heading_re)
@@ -2099,6 +2267,8 @@ def resume_text_items(text: str, label: str, heading_re=RESUME_NOTES_HEADING_RE)
                                  f"pointer -> a rules section here holds pointers only; move "
                                  f"the content to the brain and point at it from here"})
     items.extend(resume_note_until_items(text, label, heading_re))
+    for check in (resume_long_line_items, resume_foreign_items, resume_log_carried_items, resume_duplicate_items):
+        items.extend(check(text, label))
     return items
 
 
@@ -3520,7 +3690,7 @@ def check_loose_ends(home: Path, today: "date | None" = None) -> tuple[list[dict
 # its own tab. Such a home keeps no board of its own and both pointers name the hub. `board-exposed` is advisory: a
 # board on 127.0.0.1 with Docker on the machine is the machine's fact, not a fault of the repo, and gating on it would
 # redden every board there (the descoping trap this file warns of for federation).
-OPTIONAL_CATEGORIES = OPTIONAL_CATEGORIES + ("board", "side")
+OPTIONAL_CATEGORIES = OPTIONAL_CATEGORIES + ("board", "side", "upkeep")
 BOARD_DIRNAME = "board"
 BOARD_FILES = ("board.py", "board.json")
 BOARD_CLAUDE_TOKEN = "board/board.py ensure"
@@ -3940,6 +4110,8 @@ def run(home: Path, skill_dir: Path | None, today: date, stale_days: int = 90,
     rs_items, rs_reason = check_resume(home)
     r["resume"].extend(rs_items)
     r["resume"].extend(check_rules_pages(home))
+    r["resume"].extend(check_startup_budget(home))
+    r["resume"].extend(check_rule_review(home, today))
     r["resume"].extend(check_side_resume(home))
     if rs_reason is None:
         checked.add("resume")
@@ -4007,6 +4179,12 @@ def run(home: Path, skill_dir: Path | None, today: date, stale_days: int = 90,
         r["board"] = b_items + check_board_copy(home, skill_dir) + owner_action_items(home)
         checked.add("board")
 
+    # memory keeper (WO-203): present only when a landing flagged a lesson (its tests or files were touched); red until the review is recorded
+    u_items = check_lesson_flags(home)
+    if u_items:
+        r["upkeep"] = u_items
+        checked.add("upkeep")
+
     active = CATEGORIES + tuple(k for k in OPTIONAL_CATEGORIES if k in r)
     for k in active:          # a category with findings is by definition checked
         if r[k]:
@@ -4014,6 +4192,36 @@ def run(home: Path, skill_dir: Path | None, today: date, stale_days: int = 90,
     r["checked"] = sorted(checked)
     r["total"] = sum(1 for k in active for it in r[k] if not (isinstance(it, dict) and it.get("advisory")))
     return r
+
+
+def check_lesson_flags(home: Path) -> list[dict]:
+    """`<home>/upkeep/lesson-flags.json` (written at land by `upkeep.py merge-check --record`): one finding per flag with no review recorded.
+    No file, or one that does not parse as a list of flags, is no finding here (the keeper's own check reports its files)."""
+    try:
+        flags = json.loads((home / "upkeep" / "lesson-flags.json").read_text(encoding="utf-8")).get("flags")
+    except (OSError, ValueError, AttributeError):
+        return []
+    return [{"kind": "lesson-review",
+             "finding": f"the lesson [{f.get('key')}] names files this landing touched ({', '.join(f.get('files') or [])[:160]}) and no independent "
+                        f"review is recorded -> have someone who did not write the change review it, then `python <SKILL_DIR>/scripts/upkeep.py "
+                        f"review {f.get('key')} --by <who>`"}
+            for f in (flags if isinstance(flags, list) else []) if isinstance(f, dict) and f.get("key") and not f.get("reviewed")]
+
+
+def upkeep_info(home: Path, skill_dir: Path | None) -> str | None:
+    """INFORMATIONAL (never in the total): the memory keeper's one-line summary of its `check`, pointing at `upkeep.py check`; None when the
+    keeper is not beside this canary or the installed skill, or cannot read the home."""
+    try:
+        here = Path(__file__).resolve().parent
+        found = next((p for p in (here / "upkeep.py", (skill_dir / "scripts" / "upkeep.py") if skill_dir else None) if p is not None and p.is_file()), None)
+        if found is None:
+            return None
+        up = _load_module("_gitos_canary_upkeep", found)
+        res = up.run_check(home, up.ROLES, Path.home() / ".claude", found.parent.parent / "references", date.today())
+        return (f"[info] Memory keeper: {up.summary(res).removeprefix('upkeep: ')}; the findings are listed by "
+                f"`python {found.as_posix()} check` (read only), applied by `upkeep.py pass`.")
+    except Exception:
+        return None
 
 
 def dispatch_distribution(home: Path, skill_dir: Path | None) -> str | None:
@@ -4166,6 +4374,8 @@ def print_report(r: dict) -> None:
         sections.append(("Owner board (<home>/board/ and its two pointers)", "board"))
     if "side" in r:
         sections.append(("Side assessor and session family (managed windows, hand-run practice)", "side"))
+    if "upkeep" in r:
+        sections.append(("Memory keeper (lessons a landing touched, review recorded)", "upkeep"))
     skips: dict[str, list[dict]] = {}
     for s in r["skipped"]:
         skips.setdefault(s["check"].split(":")[0], []).append(s)
@@ -4190,6 +4400,9 @@ def print_report(r: dict) -> None:
     info = dispatch_distribution(Path(r["home"]), Path(r["skill_dir"]) if r["skill_dir"] else None)
     if info:
         print(info)
+    keeper = upkeep_info(Path(r["home"]), Path(r["skill_dir"]) if r["skill_dir"] else None)
+    if keeper:
+        print(keeper)
     print(f"\n{'canary: CLEAN' if total == 0 else f'canary: {total} finding(s). The canary reports; fixes are normal orchestrator/implementer work - resolution stays gated while red.'}")
 
 

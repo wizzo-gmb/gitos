@@ -44,12 +44,65 @@ not the thesis's verb "hand off".
 
 **RESUME** (`<home>/RESUME.md`)
 The live session pointer: what is serving or running and how to stop it, what is in flight and how to reattach,
-who is waited on, the next three steps, pointers to the standing rules. Replaced wholesale at every checkpoint
-and deletable without loss: a line that would still be true in a fresh clone belongs in the brain, the ledger or
-the handoff, and RESUME only points at it. Its short-term notes each end in an *until* and are flushed at every checkpoint.
+who is waited on, the next three steps, the owner's *directives* (its Notes), pointers to the standing rules. State
+only, each fact in one section, rewritten in place at every checkpoint (never appended to) and deletable without loss:
+a line that would still be true in a fresh clone belongs in the brain, the ledger or the handoff, and RESUME only points
+at it. It holds no rule and no procedure, a log in it holds the current window only, and provenance stays in the ledger
+and git. The side assessor's resume file follows the same rules.
+
+**Memory kinds**
+Four stores by how they are kept. *Working*: what is live and ends (RESUME, a sprint's `STATE.md`, the assessor's resume file).
+*Episodic*: what happened, appended and never edited (git, the ledger, sprint logs, the owner board's answers). *Semantic*: what is
+held true (brain pages, standing rules, the handoff, CLAUDE.md, a harness's memory files). *Procedural*: whatever enforces by itself
+(gates, hooks, canary checks, templates, tools, tests, product code).
+
+**Memory operations**
+Five, each stated once in `references/orchestrator/checkpoint.md`. *Admit*: every new owner ask enters working memory with its scope,
+the roles it applies to and an end. *Consolidate*: to semantic memory only on evidence (the owner's explicit word, the repo's
+*protected class*, or reaffirmation across rotations); the orchestrator never promotes on its own reading of the stakes. *Revise*: a
+conflict resolves by entrenchment, then specificity, then recency, and the loser is marked superseded, not deleted. *Compile*: a rule a
+mechanism now enforces is replaced by a pointer to that mechanism, which is then protected. *Forget*: an end, else a maximum age, sends an
+entry out or to review; each store has a budget per role (*start-up budget*). The tool that does them: `references/upkeep.md`.
+
+**Entrenchment tier**
+How firmly an entry holds, weakest first. *Directive*: working memory, ends. *Standing rule*: semantic, carries a *review date*.
+*Cardinal rule*: semantic, by the owner's explicit word or the protected class, never auto-retired.
 
 **Standing rule**
-An operator rule, written to the brain (`concepts/standing-rules.md`) in the turn it is given; RESUME points at it.
+An owner rule that holds until retired, in the brain (`concepts/standing-rules.md`); RESUME points at it. It gets there by
+*consolidation* of a directive, never by the orchestrator's own reading, and carries a *review date*, a short why and its origin.
+
+**Directive**
+An owner ask in working memory: RESUME's `## Notes (short-term)`, first, each ending `until: <event or date>`, with its scope and the
+roles it applies to. It is not a rule and leaves at its end unless consolidated. Procedure: `references/orchestrator/checkpoint.md`.
+
+**Cardinal rule**
+The top tier: set by the owner's explicit word or by the *protected class*, never by the orchestrator. It carries no review date and never
+retires by date or in a consolidation pass without the owner's answer on a card.
+
+**Protected class**
+A slot each repo fills in its home (the standing-rules page) with what must never be bypassed. The engine names only its own: never
+bypass permissions, never touch the operator's settings, operator-only acceptance, no push without the word, release only with a clear
+loose-ends list. An entry in the class is cardinal.
+
+**Provenance**
+The short *why* and *origin* every memory entry keeps, so a reader in another repo can tell when it does not apply. The ledger and git
+hold the full story.
+
+**Review date**
+The date (`review: YYYY-MM-DD`) a standing rule is looked at again: kept with a new date, retired or made cardinal by the owner. The
+canary advises when it has passed (`rule-review-due`); a rule with no date is never flagged.
+
+**Start-up manifest** / **start-up budget**
+The files a role reads at every start (the orchestrator's RESUME, core rules page and brain index; the side assessor's
+resume file), each with a budget in characters, kept in one table in `canary.py`. A file over its budget is an advisory
+(`resume-oversized`, `startup-budget`); the role that owns the file slims it (*consolidation pass*).
+
+**Consolidation pass**
+The checkpoint work (the operations *forget* and *compile* on one file) that brings an over-budget start-up file back under its
+budget: a removal table in which each dropped line is tagged `duplicate-of` (where it lives), `expired` (its *until* or review date
+passed), `state` (belongs in RESUME or the ledger) or `history` (git and the ledger keep it). A light-tier worker may draft it; the
+role that owns the file verifies and commits it. Procedure: `references/orchestrator/checkpoint.md`.
 
 **Footprint**
 The paths a landing's commit touched: `git show --name-only <sha>`. An *out-of-scope footprint* is a touched path the
@@ -265,7 +318,9 @@ claim: the next sprint takes it over.
 
 **Land**
 `worktree.py land`: under the *merge lock*, merge the main branch into the sprint branch, regenerate the indexes, run the gate
-(the canary, then `<home>/sprint-gate.json`) and fast-forward the main branch. A refusal is a Stop card.
+(the canary, then `<home>/sprint-gate.json`) and fast-forward the main branch. A loose-end row the sprint added whose id the main
+branch already holds is renumbered by the land itself (its references in the sprint's changed files follow, one line each), never by hand.
+A refusal is a Stop card.
 
 **Scope bound**
 What the implementer may edit is what its order specifies, never what it designs; an approved plan of its own is not

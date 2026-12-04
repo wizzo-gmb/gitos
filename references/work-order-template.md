@@ -306,6 +306,14 @@ becomes a folder); an order authored from a proposal names the items in its own 
 resolved order that still holds an old open box is `carried-open` for the canary; an open order's boxes move to the
 list with `ledger_migrate.py`.
 
+### Enforces (optional, either form)
+
+An order that makes a mechanism enforce a rule the stores hold adds `## Enforces` after *Acceptance* (or *Verification*), one line per rule:
+`- <key> · area: <area> · tests: <path>, <path> · files: <path> · by: <pointer>`. When the order resolves, `upkeep.py plan` compiles each listed
+key that names tests or a `by:` mechanism into one protected lesson line on the page `upkeep.json` `lessons` gives for the area (the entry
+leaves the working and semantic stores); a key with no mechanism stays standing. A later landing that touches a named path is flagged for
+an independent review (`references/upkeep.md`).
+
 ### Implementer notes
 
 Filled by the **implementer** when the work-order lands, not by the author. This is the feedback

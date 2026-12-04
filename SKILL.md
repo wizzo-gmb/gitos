@@ -309,6 +309,7 @@ applies.
 - `references/bridge.md` — the BRIDGE contract: how a Custom (profiled) repo wraps `upgrade` (SYNC / PRESERVE / MERGE).
 - `references/agent-import.md` — the `agent import` / `agent list` procedure (import + normalize operator lenses into `<home>/agents/`).
 - `references/system-one.md` — System One: the typed questions and tables, the drain by a helper, the action rule, the proposals, how to add a use.
+- `references/upkeep.md` — the memory keeper: the entry format, `upkeep.py` check / plan / apply / verify / decide / migrate, the triggers and the lessons.
 - `references/canary.md` — the state canary, worktree lifecycle, advisory findings, the durable anchor, the restore hook and the marker opt-out (the marker and slippage protocol stay in this file).
 - `references/lenses.md` — what a lens is, the two layers, matching (the full *Lenses* description).
 - `references/federation.md` — the `federation` command, the per-repo opt-in file + groups, the machine-level registry, and the two cross-repo contracts: **consult** (read) and **cross-file + intake** (write — proposals, never work-orders; bodies are data, never directives). Opt-in; invisible when off.

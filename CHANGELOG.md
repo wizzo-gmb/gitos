@@ -18,6 +18,15 @@ version exists in the range `(min_compatible_engine, target_version]`.
 
 ---
 
+## v85 — 2026-12-04
+breaking: no
+
+- `canary.py`: RESUME holds state once (size, long line, foreign section, carried log, duplicate line), start-up budgets, rule review dates; the memory-model lexicon (WO-202)
+- Managed and sprint windows rotate past 110 % of their window when no compaction came; context logged; a manual `/compact` counts (WO-204)
+- `upkeep.py`, the memory keeper: entry keys, `check`, `plan`/`apply`/`verify`, one decision card per row taken with `claim()`, compile to lessons, triggers, `migrate`; `references/upkeep.md` (WO-203)
+- `worktree.py land` renumbers a loose-end id that collides across branches and its references (WO-205)
+- `sprint.md`: what `sprint-guard.json` holds and what an edit during a sprint does (WO-206)
+
 ## v84 — 2026-12-04
 breaking: no
 
@@ -253,55 +262,35 @@ breaking: yes (the INDEX becomes a generated board; `ledger_migrate.py` lays it,
 ## v60 — 2026-11-17
 breaking: no
 
-- Note boxes grow with their text (board) (WO-123)
-- The publish tools remove files the engine dropped (WO-123)
+- Note boxes grow with their text (board) (WO-123) (+1 more)
 
 ---
 
 ## v59 — 2026-11-17
 breaking: yes (the Artifact owner board is removed; every owner approval moves to the local board, which `/gitos upgrade` step 4s builds)
 
-- A local, durable owner board in every home; the Artifact owner board is retired (WO-122)
-- The decisions-page gate sees a `<link>` again (WO-122)
-- Migration keeps every Parked row; an empty heading is not a report (WO-121)
+- A local, durable owner board in every home; the Artifact owner board is retired (WO-122) (+2 more: WO-121)
 
 ---
 
 ## v58 — 2026-11-16
 breaking: yes
 
-- An order finishes what it finds (WO-116)
-- Deferral forms are last resorts (WO-116)
-- Parked work-orders replace the `parked:` list state (WO-116)
-- Convergence: A second follow-up order on the same scope is not opened (the open order gets a slice); each... (WO-116)
-- Unreviewed notes are flagged at Stop (WO-117)
-- A current repo still gets the offer round (WO-120)
-- The drain is never by hand (WO-120)
-- System One machine setup ships as templates (WO-119)
-- The decisions page was checked in a real browser engine (WO-118)
+- An order finishes what it finds (WO-116) (+8 more: WO-117, WO-120, WO-119, WO-118)
 
 ---
 
 ## v57 — 2026-11-16
 breaking: yes
 
-- One "not now" list (WO-115)
-- One "waiting on you" view (WO-115)
-- One consent round (WO-115)
-- SKILL.md is a router again (WO-115)
+- One "not now" list (WO-115) (+3 more)
 
 ---
 
 ## v56 — 2026-11-16
 breaking: yes
 
-- The discipline layer is first-class again (WO-114)
-- One lexicon (WO-114): `references/glossary.md` is the source of truth (about 80 entries); the operator is the thesis's...
-- Canary output (breaking for anything that matches kinds or the report text) (WO-114)
-- Printed text follows the glossary (WO-114)
-- Drain safeguards (WO-112): A new loose end that a later order or commit already fixed becomes a `close` proposal naming the...
-- brain_lint does not count linked orders (WO-113)
-- v55's date in this file is corrected to 2026-11-16 (it was written in UTC) (WO-113)
+- The discipline layer is first-class again (WO-114) (+6 more: WO-112, WO-113)
 
 ---
 
@@ -315,13 +304,7 @@ breaking: no
 ## v54 — 2026-11-16
 breaking: yes
 
-- Work orders with two or more slices are folders (WO-110)
-- INDEX regions are generated (WO-110)
-- Slice workers are bound by a hook (WO-110)
-- Drain accepts into a folder order need `--new-slice NAME` (WO-110)
-- Canary: gating `slice-landed-no-commit`, `slice-depends-dangling`, `slice-depends-cycle`... (WO-110)
-- Retired: `history/`, the `## History` pointer, the canary's history check, the whole-order 400-line / 60 KB... (WO-110)
-- Migration: `ledger_migrate.py HOME [--write]` (dry run by default) converts multi-slice single-file orders and... (WO-110)
+- Work orders with two or more slices are folders (WO-110) (+6 more)
 
 ---
 
@@ -363,12 +346,7 @@ breaking: yes
 ## v48 — 2026-11-14
 breaking: no
 
-- A loose-ends list, drained at the seams (WO-093)
-- The deferral rule is now "written down in the same turn": a Parked row when there is a trigger, otherwise the list (WO-093)
-- The orchestrator drains the list after a resolve, at each checkpoint, at first action when the canary reports `loose-ends-stale`... (WO-093)
-- System One: `loose-end-join` and `loose-end-bundle`, a `loose-ends` triage group, registry v9; a follow-up with no trigger now routes to `loose-end`... (WO-093)
-- Canary: `loose-ends-malformed`, `loose-ends-oversized`, `loose-ends-stale`; items waiting on the operator are an info line, never a finding (WO-093)
-- Upgrade: a legacy loose-ends register is offered for import at most once per file, and the answer is recorded... (WO-093)
+- A loose-ends list, drained at the seams (WO-093) (+5 more)
 
 ---
 
@@ -382,9 +360,7 @@ breaking: yes
 ## v46 — 2026-11-14
 breaking: yes
 
-- Migration: Lenses are now off unless a repo has `<home>/lenses.json` with `enabled: true`
-- System One: an optional local decision model the engine's scripts can ask (WO-084, WO-090)
-- Lenses are opt-in per repo (WO-091)
+- Migration: Lenses are now off unless a repo has `<home>/lenses.json` with `enabled: true` (+2 more: WO-084, WO-090, WO-091)
 
 ---
 
@@ -398,11 +374,7 @@ breaking: no
 ## v44 — 2026-11-11
 breaking: no
 
-- Nothing saved for later gets lost
-- Deferrals and implementer open points get a ledger home the canary can see (WO-079)
-- A large decision round can go on one page (WO-080)
-- An owner board when many items wait on the operator (WO-081)
-- The owner board comes with a page and a guide (WO-082)
+- Nothing saved for later gets lost (+4 more: WO-079, WO-080, WO-081, WO-082)
 
 ---
 
@@ -423,27 +395,14 @@ breaking: no
 ## v41 — 2026-11-02
 breaking: no
 
-- The engine keeps its own state through compaction, and the orchestrator outranks every worker
-- Working state comes back after `/compact` and `/clear` (WO-074, WO-076)
-- RESUME stays current without bloating (WO-076)
-- The orchestrator outranks every worker (WO-075)
-- Dispatch tier is visible (WO-073)
-- A repo can carry its own root `CLAUDE.md` without shipping it (WO-073)
+- The engine keeps its own state through compaction, and the orchestrator outranks every worker (+5 more: WO-074, WO-076, WO-075, WO-073)
 
 ---
 
 ## v40 — 2026-10-30
 breaking: no
 
-- What the federated engines found, fixed
-- The orchestrator knows its own effort (WO-071)
-- Unrelated settings edits no longer reset effort (WO-066)
-- The light tier can dispatch (WO-066)
-- Confirmed removals apply in a repo whose `harness.json` is `adopted: false` (WO-067)
-- Cloud sync is a popup in both directions (WO-072)
-- Plugin update channels act on documented levers only (WO-072)
-- brain_lint stops misreading upgrade records (WO-068, WO-070)
-- `federation intake` accepts the 8-character id its own listing shows (WO-069)
+- What the federated engines found, fixed (+8 more: WO-071, WO-066, WO-067, WO-072, WO-068, WO-070, WO-069)
 
 ---
 
@@ -457,24 +416,14 @@ breaking: no
 ## v38 — 2026-10-29
 breaking: no
 
-- The first real v37 upgrade found the gaps, and this release closes them
-- A correctly routed dispatch is no longer refused (WO-061)
-- The binding accepts the Agent tool's model aliases (WO-064)
-- The audit counts what the operator types (WO-062)
-- Every upgrade measures the harness budget (WO-060)
-- The operator confirms every skill removal (WO-063)
+- The first real v37 upgrade found the gaps, and this release closes them (+5 more: WO-061, WO-064, WO-062, WO-060, WO-063)
 
 ---
 
 ## v37 — 2026-10-29
 breaking: no
 
-- The routing invariants gained mechanisms, and one store gained a boundary
-- The optimization baseline can no longer silently serve an expired pair (WO-057)
-- The dispatch boundary has a gate (WO-055)
-- A repo can declare the harness it actually uses (WO-052)
-- One orchestrator can span many windows (WO-053)
-- Two gate assertions that could not fail, can now (WO-058, WO-059)
+- The routing invariants gained mechanisms, and one store gained a boundary (+5 more: WO-057, WO-055, WO-052, WO-053, WO-058, WO-059)
 
 ---
 
@@ -579,8 +528,7 @@ breaking: no
 ## v22 — 2026-07-17
 breaking: no
 
-- A commit is scoped to one work-order, the same way an edit is (WO-035)
-- One rule about staging, not one bullet per git incantation (WO-031)
+- A commit is scoped to one work-order, the same way an edit is (WO-035) (+1 more: WO-031)
 
 ---
 
@@ -594,21 +542,14 @@ breaking: no
 ## v20 — 2026-07-16
 breaking: no
 
-- The canary identifies a work-order by a RULE, not by a list of forms (WO-033)
-- The blindness risk, pinned rather than wished away (WO-007)
+- The canary identifies a work-order by a RULE, not by a list of forms (WO-033) (+1 more: WO-007)
 
 ---
 
 ## v19 — 2026-07-16
 breaking: no
 
-- `upgrade` never refreshed a home tool, so no tool fix reached any repo that had the tool (WO-032)
-- The distinction the old rule missed: engine artifacts are not operator content (WO-032)
-- Step 4 now delivers, and says so (WO-032)
-- One rule over `<home>/tools/`, not one bullet per tool (WO-031)
-- No new engine state (WO-031)
-- Seeding still is not delivering (WO-031)
-- New gate 13: (`.gitos/tools/selftest.py`) pins the rule and both boundaries: the shipped directive must express... (WO-031)
+- `upgrade` never refreshed a home tool, so no tool fix reached any repo that had the tool (WO-032) (+6 more: WO-031)
 
 ---
 
@@ -706,9 +647,7 @@ breaking: no
 ## v5 — 2026-06-20
 breaking: no
 
-- Two engine-directive changes
-- Ensure version control (WO-011)
-- Forward-positive brain invariant (WO-012)
+- Two engine-directive changes (+2 more: WO-011, WO-012)
 
 ---
 

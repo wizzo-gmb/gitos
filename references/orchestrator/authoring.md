@@ -64,7 +64,7 @@ INDEX honest about where each item sits.
 
 When the operator states a **standing instruction** — a permission, an authorised account, a
 quantity cap, a prohibition ("never mention X to Y"), a preference — write it to a **file in the
-same turn**, before doing the work it governs. Not at the end of the task, not at the next
+same turn** (admitted to RESUME's Notes first; the brain only on evidence: `checkpoint.md`), before doing the work it governs. Not at the end of the task, not at the next
 checkpoint: a rule that lives only in the conversation is a rule the next summarization can drop,
 and a dropped `don't do X` is indistinguishable from permission. This is one of your gates in
 practice, not a tidiness habit.

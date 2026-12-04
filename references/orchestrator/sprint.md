@@ -31,7 +31,7 @@ model-optimization mapping. Where this file and another step file differ, this f
 
 ## The state file
 
-`<home>/sprint/STATE.md` is replaced wholesale at every checkpoint, short and pointer-only like RESUME, with these sections and
+`<home>/sprint/STATE.md` is replaced wholesale at every checkpoint, short and pointer-only like RESUME (the same hygiene: `checkpoint.md`, *Start-up files*), with these sections and
 a `Refreshed:` line: **In flight** (each worker running: what it is, its branch or worktree and the reattach or verify line),
 **Background inventory** (the table of `checkpoint.md`: `kind | order/slice | worktree | branch | last commit | model | effort | still valid if | command`, one row per subagent, watcher or run still going; with none, the header and no rows), **Last order** (the order in progress or just finished and where it stands), **Stop or rotate** (the stop id or the rotation
 reason, and the exact next step) and **Notes for the operator** (what the person who folds it must know; the driver puts its notes
@@ -85,7 +85,8 @@ stay the operator's: a card and a stop, as before.
 1. `python <skill>/scripts/side_assessor.py find $GITOS_SPRINT_HOME`. `none: <reason>` (no live side assessor, or two) means no ask: raise
    the card and stop as before.
 2. Write the question into the order or slice under `## For the assessor's read (open points)` (the finding, lettered options, your
-   recommendation) and commit it there: the owner reads it in that place if the ask is carded.
+   recommendation) and commit it there: the owner reads it in that place if the ask is carded. The ask carries the live directives that
+   apply to the assessor (`python <skill>/scripts/upkeep.py directives --role assessor`), none copied by hand.
 3. `python <skill>/scripts/side_ask.py add $GITOS_SPRINT_HOME --kind K --ref WO-N[/SN] --from NAME --reply-to NAME` (K is `sign-plan`,
    `rule`, `clear-blocker`, `parked-decision` or `steer`; NAME is your session name), then SendMessage the `GITOS-ASK` message to the name
    `find` printed (shapes: the docstring of `side_assessor.py`). A send that fails: `add ... --not-sent`, and the driver cards it at once.
@@ -182,7 +183,7 @@ In this order, and nothing between them:
 
 ## Rotation
 
-Rotation in a sprint rides the second compaction and the marker slip only; the other rotation triggers in `checkpoint.md`
+Rotation in a sprint rides the second compaction (a manual one counts), a context past 110 % of the window (the turn-end hook asks, with reason `context past budget`) and the marker slip only; the other rotation triggers in `checkpoint.md`
 (an order resolved, an unrelated next task, a day boundary) do not rotate a sprint, and two failed corrections is
 `verify-failed-twice`.
 

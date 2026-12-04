@@ -56,7 +56,13 @@ the canary the shape.
 
 **`session-name-family` (advisory).** A live managed window (`<home>/managed/LOCK-*`, the process still running) whose lock `name` does not start with `<id6>·`. A window outside the family cannot be told from another repo's when sessions message each other. A lock with no `name` is not judged.
 
-**Side assessor resume.** When `<home>/assessments/RESUME.md` exists, it is judged by the orchestrator RESUME's checks: `resume-oversized`, `resume-notes-over-cap` (under its `## Notes` heading), `resume-standing-rule` and `resume-rules-section`. Findings name the file. No file, nothing.
+**Side assessor resume.** When `<home>/assessments/RESUME.md` exists, it is judged by the orchestrator RESUME's checks: `resume-oversized`, `resume-notes-over-cap` (under its `## Notes` heading), `resume-standing-rule`, `resume-rules-section` and the hygiene checks below. Findings name the file. No file, nothing.
+
+**RESUME hygiene (advisory, both RESUMEs; the budgets are one table, `STARTUP_MANIFEST` in `canary.py`).** `resume-oversized` also fires past 8000 characters (advisory when only the characters are over; past 150 lines it gates as before); `resume-line-oversized`: a line over 400 characters; `resume-foreign-section`: a `##` heading outside the template's set (`Serving`, `In flight`, `Background inventory`, `Owner board`, `Waiting on whom`, `Next`, `Notes`, `Standing rules`, `Pointers`, the side assessor's `Framing`, `Goal now`, `Open asks`, `Live rulings`) and a named allowance (`Now`, `Critical path`); `resume-log-carried`: under a log/history/journal/timeline heading, a line dated before the `Refreshed:` date (no `Refreshed:` date, nothing judged); `resume-duplicate-line`: the same line twice (case, spacing, list marker and table bars ignored; lines under 24 characters and comments and fences skipped). `resume-standing-rule` skips the rows of the `## Background inventory` table: a dispatched worker's model and effort are required state, not a rule.
+
+**`startup-budget` (advisory).** A file of a role's start-up manifest over its budget in characters: the core `standing-rules.md` page and the brain index (10000 each). A RESUME is judged by `resume-oversized`, and a core rules page that `rules-page-oversized` already names is not named twice. The remedy is the consolidation pass (`references/orchestrator/checkpoint.md`, *Start-up files*).
+
+**`rule-review-due` (advisory).** A line of a standing-rules page with `review: YYYY-MM-DD` (also `review by`, `review date`) earlier than today. A rule with no date is never flagged, and neither is a line tagged `cardinal`.
 
 **`resume-note-no-until` (advisory, both RESUMEs).** Each short-term note ends in a checkable `until` (`- <note> — until: WO-155 lands`, a date or an event; `until: later` is not one). No *until*, no note: at every checkpoint a note is kept, promoted or deleted, and an *until* is what lets the next checkpoint decide.
 

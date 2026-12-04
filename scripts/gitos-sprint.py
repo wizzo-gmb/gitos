@@ -851,10 +851,12 @@ def preflight(args, env, root: "Path | None", home: "Path | None", platform: str
 
 
 # ------------------------------------------------------------------------------------------------ launch
-def child_env(env, home: Path, sid: str = "", worktree: "Path | None" = None, orders: tuple = ()) -> dict:
+def child_env(env, home: Path, sid: str = "", worktree: "Path | None" = None, orders: tuple = (), window: int = 0) -> dict:
     extra = {"GITOS_SPRINT": "1",                    # compact_restore.py reads it
              "GITOS_SPRINT_HOME": str(home),         # the main checkout's home: sprint_log.py and the hooks find `sprint/` there
              compact_restore.SPRINT_PID_ENV: str(os.getpid())}   # every sprint session: its driver's pid, the hooks end the session when it is gone
+    if window:                                   # the session's auto-compact window: the context backstop's yardstick (compact_restore.context_backstop)
+        extra[compact_restore.WINDOW_ENV] = str(window)
     if orders:                                   # the orders this sprint works: its Stop hook asks about no other
         extra[compact_restore.SPRINT_ORDERS_ENV] = ",".join(orders)
     if sid:                                      # a named sprint: its id (the hooks and the merge lock read it with the pid)
@@ -863,7 +865,7 @@ def child_env(env, home: Path, sid: str = "", worktree: "Path | None" = None, or
             extra[compact_restore.SPRINT_WORKTREE_ENV] = str(worktree)
     # the exclusive sprint never inherits a named one's id: the four markers are dropped before the sprint's own are set
     return sup.child_env(env, extra, drop=(compact_restore.SPRINT_ID_ENV, compact_restore.SPRINT_PID_ENV,
-                                           compact_restore.SPRINT_WORKTREE_ENV, compact_restore.SPRINT_ORDERS_ENV))
+                                           compact_restore.SPRINT_WORKTREE_ENV, compact_restore.SPRINT_ORDERS_ENV, compact_restore.WINDOW_ENV))
 
 
 def session_label(sid: str = "") -> str:
@@ -877,6 +879,15 @@ def asks_text(name: str, sprint_dir: Path) -> str:
             f"goes to the side assessor first when one is live, and you keep working on other orders. Ask ledger commands take "
             f"$GITOS_SPRINT_HOME as the home. When only orders waiting on an open ask remain, end your turn after writing "
             f"{Path(sprint_dir).as_posix()}/{IDLE_FILE} (never a STOP for it) and delete that file the moment you take work again.")
+
+
+def keeper_hand_on(home) -> str:
+    """The memory keeper's check for the sprint role and the live directives that apply to it, one line (WO-203); "" when it cannot run."""
+    try:
+        import upkeep
+        return upkeep.hand_on(Path(home), "sprint")
+    except Exception:
+        return ""
 
 
 def start_prompt(skill_dir: Path = SKILL_DIR, orders: tuple = (), sid: str = "", worktree: "Path | None" = None,
@@ -899,6 +910,8 @@ def start_prompt(skill_dir: Path = SKILL_DIR, orders: tuple = (), sid: str = "",
                       "Land with worktree.py land --wait <seconds>; a land refusal is a Stop card, never a retry loop.")
     if name and home is not None:
         allow += asks_text(name, compact_restore.sprint_dir(home, sid))
+    if home is not None and (keeper := keeper_hand_on(home)):
+        allow += " " + keeper
     return (f"/gitos resume, sprint mode: an unattended run started by the sprint driver, operator away. "
             f"The gitos skill is at {s}; read {s}/references/orchestrator/sprint.md and follow it. "
             f"Reply with the marker line only (orchestrator/sprint.md, Output). "
@@ -1291,6 +1304,7 @@ class Sprint:
         self.live = None                         # the session process while one runs: the driver ends it on any way out
         self.clean_end = False                   # the sprint ended on a stop that leaves nothing for the operator to read
         self.rotations = 0
+        self.keeper_note = ""
 
     # -- the log
     def log(self, kind: str, msg: str, ref: str = "", session: str = "") -> None:
@@ -1429,16 +1443,27 @@ class Sprint:
             self.idle_file.unlink()              # an earlier session's idle mark is not this one's
         except OSError:
             pass
-        for f in (self.gate.bg, self.gate.defer, self.gate.nudge):
+        for f in (self.gate.bg, self.gate.defer, self.gate.nudge, self.gate.ctx):
             try:
                 f.unlink()                       # an earlier session's snapshot of its background work is not this one's
             except OSError:
                 pass
         extra = compact_restore.resume_inventory_text(self.home, self.gate.state, self.root) if self.rotations else ""
+        extra += (" " + self.keeper_note) if self.rotations and self.keeper_note else ""
         cmd = build_command(self.claude, self.args, sid, worktree=self.worktree, extra=extra, home=self.home, name=self.name)
         proc = self.ops.launch(cmd, self.session_env())
         self.live = proc
         return proc, sid
+
+    def keeper_at_rotation(self) -> str:
+        """The memory keeper at a rotation (WO-203): history, the counter and the line a fresh session reads. A sprint never runs the pass
+        itself (it would commit in the sprint's stores while the stuck count watches commits): when one is due the line tells the session
+        to run it after its checkpoint commit. -> "" when the keeper could not run."""
+        try:
+            import upkeep
+            return upkeep.at_rotation(Path(self.work_home or self.home), "sprint", run=False)
+        except Exception:
+            return ""
 
     def auto_start_side(self) -> None:
         """At launch: when the board's `auto_start` setting is on and no side assessor is live, start one (no wait). A refusal, or any
@@ -1457,8 +1482,8 @@ class Sprint:
     def session_env(self) -> dict:
         """The environment of the session and of the guard: a named sprint's id, driver pid, main home and worktree; the exclusive one's as before."""
         if self.sid:
-            return child_env(self.env, self.home, self.sid, self.worktree, tuple(self.args.orders))
-        return child_env(self.env, self.home, orders=tuple(self.args.orders))
+            return child_env(self.env, self.home, self.sid, self.worktree, tuple(self.args.orders), self.args.autocompact)
+        return child_env(self.env, self.home, orders=tuple(self.args.orders), window=self.args.autocompact)
 
     def transcript(self, sid: str) -> Path:
         return project_log_dir(self.work_root, self.env) / f"{sid}.jsonl"
@@ -1804,6 +1829,7 @@ class Sprint:
                 if failed:
                     return self.end_guard_failed(failed)
                 self.tidy_busy()
+                self.keeper_note = self.keeper_at_rotation()
                 proc, sid = self.launch()
                 self.log("note", f"relaunched after rotation {self.rotations}: session {sid}", session=sid)
         except KeyboardInterrupt:

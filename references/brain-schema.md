@@ -36,8 +36,8 @@ or a new one) or a loose end (`references/glossary.md` → *Loose end*), never a
 3. **Would a future window get something wrong without it?** No → do not write it.
 
 All three yes → the brain; if a page already covers it, **update that page**, do not add a second. An owner
-instruction that holds from now on ("always", "never", a standing permission) → the brain's `standing-rules` page,
-never RESUME. **Unsure → a RESUME note with an *until***: it costs little to lose and is promoted at a checkpoint if
+instruction that holds from now on ("always", "never", a standing permission) is admitted to RESUME's Notes as a directive the same
+turn and consolidated to the brain's `standing-rules` page only on evidence (`orchestrator/checkpoint.md`); the page is never RESUME. **Unsure → a RESUME note with an *until***: it costs little to lose and is promoted at a checkpoint if
 it lasts.
 
 What fails the test: a temporary instruction (it governs this plan or window), what was built (the code says), the

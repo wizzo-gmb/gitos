@@ -113,6 +113,10 @@ ASK_CAP = 8                                  # open asks a side-assessor restore
 MANAGED_DIR = "managed"                     # `<home>/managed/`: the managed drivers' lock, rotation and (later) quiet files
 MANAGED_RESUME = {"orchestrator": RESUME_FILENAME, "assessor": "assessments/RESUME.md"}     # role -> its resume file, relative to the home
 MANAGED_ASK_MAX = 3                         # times a pending rotation is asked for (one per `Stop`) before the hook stops asking
+WINDOW_ENV = "GITOS_WINDOW_TOKENS"          # the auto-compact window, in tokens, the driver launched a managed or sprint session with: the context backstop's yardstick
+BACKSTOP_PERCENT = 110                      # a session whose context passes this share of its window is rotated whether or not it compacted (WO-204)
+ROTATE_WHY_CONTEXT = "context past budget"  # the reason a rotation marked by the context backstop carries in its pending record
+CONTEXT_TAIL_BYTES = (1 << 20, 8 << 20)     # how much of a transcript's end is read for the last request's usage (the second try only when the first held none)
 PROMPT_EVENT = "UserPromptSubmit"
 PROMPT_MATCHERS = {PROMPT_EVENT: None}
 DRIVER_PROMPT = "/gitos resume, managed "   # how every prompt a managed driver sends begins: it is not the operator typing
@@ -218,6 +222,31 @@ def _canary():
         return module
     except Exception:
         return None
+
+
+def _upkeep():
+    """The sibling upkeep.py loaded by path, or None: the memory keeper's read-only fast path runs at the Stop hook."""
+    path = Path(__file__).resolve().parent / "upkeep.py"
+    if not path.is_file():
+        return None
+    try:
+        spec = importlib.util.spec_from_file_location("_gitos_restore_upkeep", path)
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = module
+        spec.loader.exec_module(module)
+        return module
+    except Exception:
+        return None
+
+
+def upkeep_stop_item(home, sprint):
+    """-> (state key, one clause) when the memory keeper's `check` finds something the session can act on, else None. Read only and under a
+    second (WO-203): a pass that commits or posts cards is never run from here; the clause points at `upkeep.py check`/`pass`."""
+    up = _upkeep()
+    if up is None:
+        return None
+    role = "sprint" if sprint else managed_role() if managed_role() in up.ROLES else "orchestrator"
+    return up.stop_item(Path(home), role)
 
 
 def _worktree_lines(root, home):
@@ -552,10 +581,10 @@ def inventory_ask(live=None):
 
 def managed_rotation_text(home, role, why="", live=None):
     """What a managed session is told at the turn end of a pending rotation (references/managed.md). `why` is ROTATE_WHY_NOW for a rotation
-    the operator asked for, "" for the second compaction. `live` are the background items the turn end saw."""
+    the operator asked for, ROTATE_WHY_CONTEXT for one the context backstop marked, "" for the second compaction. `live` are the background items the turn end saw."""
     resume = Path(home) / MANAGED_RESUME[role]
-    now = why == ROTATE_WHY_NOW
-    reason = "operator asked to rotate now" if now else "second compaction"
+    now, ctx = why == ROTATE_WHY_NOW, why == ROTATE_WHY_CONTEXT
+    reason = "operator asked to rotate now" if now else ROTATE_WHY_CONTEXT if ctx else "second compaction"
     if is_quiet(home, role):
         notice = (f"(1) the window is quiet, so no chat line: put the notice on the owner board as one card (`python <home>/board/board.py "
                   f"add-decision \"{role} window rotating\" \"{reason.capitalize()}: the window restarts and resumes from {resume.name}.\" seen=Seen`) "
@@ -563,7 +592,8 @@ def managed_rotation_text(home, role, why="", live=None):
     else:
         notice = (f"(1) say one line to the operator, `[gitos \u00b7 {role} \u00b7 rotating] "
                   f"{'This window restarts now, as you asked,' if now else 'This window is full: it restarts now'} and the fresh one resumes from {resume.name}.`; ")
-    lead = "was asked to rotate now, so it rotates" if now else "has compacted twice, so it rotates now"
+    lead = ("was asked to rotate now, so it rotates" if now else
+            "has grown past its context budget, so it rotates now" if ctx else "has compacted twice, so it rotates now")
     return (f"gitos compact_restore: this {role} window {lead}, at the end of this turn and not in the middle of "
             f"one. Do exactly this, in order, and nothing else: {notice}(2) checkpoint {resume} (replace it wholesale; {inventory_ask(live)}); "
             f"(3) write {managed_file(home, 'ROTATE', role)} with one line, the reason: {reason}; (4) end your turn. "
@@ -607,18 +637,18 @@ def managed_rotation_output(payload):
     except OSError:
         return None
     return json.dumps({"hookSpecificOutput": {"hookEventName": STOP_EVENT,
-                                              "additionalContext": managed_rotation_text(home, role, rec.get("why") if rec.get("why") == ROTATE_WHY_NOW else "", live)}}, ensure_ascii=False)
+                                              "additionalContext": managed_rotation_text(home, role, rec.get("why") if rec.get("why") in (ROTATE_WHY_NOW, ROTATE_WHY_CONTEXT) else "", live)}}, ensure_ascii=False)
 
 
-def note_managed_rotation(home, role, session):
-    """The second compaction of a managed window marks the rotation pending (once per session); the next `Stop` acts on it. -> True when
-    a pending record is there for this session."""
+def note_managed_rotation(home, role, session, why=""):
+    """The second compaction of a managed window (a manual `/compact` counts like an automatic one), or with `why` the context backstop,
+    marks the rotation pending (once per session); the next `Stop` acts on it. -> True when a pending record is there for this session."""
     pending = managed_file(home, "ROTATE-PENDING", role)
     try:
         if pending.is_file() and json.loads(pending.read_text(encoding="utf-8-sig")).get("session") == session:
             return True
         pending.parent.mkdir(parents=True, exist_ok=True)
-        pending.write_text(json.dumps({"session": session, "asked": 0}) + "\n", encoding="utf-8")
+        pending.write_text(json.dumps({"session": session, "asked": 0, **({"why": why} if why else {})}) + "\n", encoding="utf-8")
         return True
     except (OSError, ValueError, AttributeError):
         return False
@@ -664,7 +694,8 @@ def window_status(home, role):
         pass
     return {"role": role, "running": lock is not None, "pid": lock.get("pid") if lock else None, "since": str(lock.get("since", ""))[:30] if lock else "",
             "mode": lock.get("mode") if lock else None, "name": lock.get("name") if lock else None, "quiet": is_quiet(home, role), "pending": rec is not None and int(rec.get("asked") or 0) < MANAGED_ASK_MAX,
-            "why": "" if rec is None else (ROTATE_WHY_NOW if rec.get("why") == ROTATE_WHY_NOW else "second compaction"),
+            "why": "" if rec is None else (rec["why"] if rec.get("why") in (ROTATE_WHY_NOW, ROTATE_WHY_CONTEXT) else "second compaction"),
+            "context": context_status(RotationGate.managed(home, role).ctx),
             "rotating": managed_file(home, "ROTATE", role).exists(), "deferred": managed_file(home, "DEFER", role).is_file(), "rotations": rotations, "resume": MANAGED_RESUME[role],
             "resume_at": int(resume.stat().st_mtime) if resume.is_file() else 0}
 
@@ -696,7 +727,7 @@ class RotationGate:
 
     def __init__(self, signal, state, folder, tag, log, pending=None, sprint_root=None, sid=""):
         self.signal, self.state, self.pending, self.log, self.sid, self.sprint_root = Path(signal), Path(state), pending, log, sid, sprint_root
-        self.bg, self.defer, self.nudge = (Path(folder) / (f"{n}{tag}" if tag else f"ROTATE-{n}.json") for n in ("BG", "DEFER", "NUDGE"))   # a sprint's are not valid ids
+        self.bg, self.defer, self.nudge, self.ctx = (Path(folder) / (f"{n}{tag}" if tag else f"ROTATE-{n}.json") for n in ("BG", "DEFER", "NUDGE", "CTX"))   # a sprint's are not valid ids
 
     @classmethod
     def managed(cls, home, role):
@@ -841,6 +872,137 @@ def rotation_refusal_output(payload):
     if why == "inventory" and n > rotation().NUDGE_MAX:
         return None
     return json.dumps({"hookSpecificOutput": {"hookEventName": STOP_EVENT, "additionalContext": refusal_text(gate, why, text, in_sprint())}}, ensure_ascii=False)
+
+
+def sprint_rotation_text(lead, home, sid, reason):
+    """What a sprint session is told when its window must rotate: the steps (hold for a live subagent, checkpoint STATE.md with the inventory,
+    write ROTATE with `reason`, end the session), after `lead`, the sentence that says why (the second compaction, or the context backstop)."""
+    inventory = rotation().INVENTORY_HEADING if rotation() else "Background inventory"
+    return (f"{lead}: first, a subagent of yours that is still running holds the rotation (it is never cut "
+            f"off): wait for its hand-back, then continue. Then checkpoint {sprint_dir(sprint_home(home), sid) / STATE_REL.name} (never RESUME.md; with a "
+            f"`{inventory}` section, one row per subagent, watcher or run "
+            f"still going, which the rotation is refused without), write {sprint_dir(sprint_home(home), sid) / 'ROTATE'} (one line, the "
+            f"reason: {reason}) and end the session. Do not tell the operator a "
+            "fresh window is ready: the sprint driver starts the next one "
+            "(references/orchestrator/sprint.md, Rotation).")
+
+
+# ------------------------------------------------------------------------------------------------ the context backstop (WO-204)
+def _tokens_of(usage):
+    """The context a request carried: its `input + cache_creation + cache_read` tokens (what the client itself counts as the window's use), or 0."""
+    return sum(v for k, v in usage.items() if k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
+               and isinstance(v, int) and not isinstance(v, bool))
+
+
+def transcript_context(path):
+    """The context size a session's transcript ends with: the last request's tokens (`_tokens_of`), or, when a compaction record is
+    the newer line, what the compaction kept (`postTokens`). -> tokens, or None (no path, no readable file, nothing usable in the last
+    CONTEXT_TAIL_BYTES). A subagent's own rows (`isSidechain`) and a row with no usage are not the window's. Only the file's end is read."""
+    try:
+        size = os.path.getsize(path)
+    except (OSError, TypeError, ValueError):
+        return None
+    for span in CONTEXT_TAIL_BYTES:
+        try:
+            with open(path, "rb") as fh:
+                fh.seek(max(0, size - span))
+                lines = fh.read().splitlines()
+        except OSError:
+            return None
+        for raw in reversed(lines[1:] if size > span else lines):          # the first line of a cut read is a fragment
+            if b'"usage"' not in raw and b"compact_boundary" not in raw:
+                continue
+            try:
+                row = json.loads(raw)
+            except ValueError:
+                continue
+            if not isinstance(row, dict) or row.get("isSidechain"):
+                continue
+            if row.get("subtype") == "compact_boundary":
+                kept = (row.get("compactMetadata") or {}).get("postTokens")
+                if isinstance(kept, int) and not isinstance(kept, bool) and kept > 0:
+                    return kept
+                continue
+            message = row.get("message")
+            usage = message.get("usage") if row.get("type") == "assistant" and isinstance(message, dict) else None
+            if isinstance(usage, dict) and _tokens_of(usage) > 0:
+                return _tokens_of(usage)
+        if size <= span:
+            break
+    return None
+
+
+def context_status(ctx_file):
+    """{tokens, window, pct, at} of the context record a turn end left (what the board and a later reader show), or None."""
+    rec = _file_json(ctx_file)
+    if not isinstance(rec.get("tokens"), int) or isinstance(rec.get("tokens"), bool):
+        return None
+    return {k: rec.get(k) for k in ("tokens", "window", "pct", "at")}
+
+
+def note_context(gate, session, tokens, window, bad=""):
+    """Keep the session's context size where a later reader finds it (`gate.ctx`, rewritten at every turn end) and log it, bounded: one line when
+    the session first reports, one each time the size moves to another tenth of the window, one when it cannot be read. -> the record."""
+    old = _file_json(gate.ctx)
+    same = old.get("session") == session
+    pct = round(100 * tokens / window) if tokens is not None and window else None
+    rec = {"session": session, "tokens": tokens, "window": window or None, "pct": pct, "band": None if pct is None else pct // 10, "at": int(time.time()),
+           "asked": int(old.get("asked") or 0) if same else 0, "bad": bad}
+    try:
+        gate.ctx.parent.mkdir(parents=True, exist_ok=True)
+        gate.ctx.write_text(json.dumps(rec) + "\n", encoding="utf-8")
+    except OSError:
+        pass
+    if not same or old.get("band") != rec["band"] or old.get("bad") != bad:
+        if tokens is None:
+            gate.log("note", f"context unreadable: {bad}")
+        else:
+            gate.log("note", f"context {tokens} tokens" + (f" of {window} ({pct}%)" if window else " (no window known: the driver passed none)"))
+    return rec
+
+
+def context_backstop(payload):
+    """WO-204. At the turn end of a managed window or a sprint session: read the context size from the transcript the `Stop` payload names,
+    keep it (`note_context`), and past BACKSTOP_PERCENT of the window (`WINDOW_ENV`, the driver's `--autocompact`) start the rotation the
+    second compaction would: a managed window is marked pending (`managed_rotation_output` asks for it in this same turn end, held for a live
+    subagent as ever), a sprint session is asked directly (at most MANAGED_ASK_MAX times, held for a live subagent). It needs no compaction to
+    have happened. -> the `Stop` JSON for a sprint session's ask, else None. Never raises."""
+    try:
+        gate, session = stop_gate(payload), payload.get("session_id")
+        found = locate(payload)
+        if gate is None or found is None or not isinstance(session, str) or not session:
+            return None
+        raw = os.environ.get(WINDOW_ENV, "")
+        window = int(raw) if raw.isdigit() else 0
+        path = payload.get("transcript_path")
+        tokens = transcript_context(path) if isinstance(path, str) and path else None
+        if tokens is None:
+            note_context(gate, session, None, window, "the Stop payload names no transcript" if not path else "no request usage at the end of the transcript")
+            return None
+        rec = note_context(gate, session, tokens, window)
+        if not window or tokens * 100 < window * BACKSTOP_PERCENT or gate.signal.exists():
+            return None
+        why = f"context {tokens} tokens is past the budget of {window * BACKSTOP_PERCENT // 100} ({BACKSTOP_PERCENT}% of the {window}-token window)"
+        if not in_sprint():
+            pending = gate.pending
+            if not (pending.is_file() and _file_json(pending).get("session") == session) and note_managed_rotation(found[0], managed_role(), session, ROTATE_WHY_CONTEXT):
+                gate.log("note", f"{why}: rotation marked pending")
+            return None
+        sid = sprint_id()
+        if any((sprint_dir(sprint_home(found[0]), sid) / name).exists() for name in SPRINT_SIGNALS) or driver_gone():
+            return None
+        tasks = gate.record(payload)
+        if tasks is not None and gate.hold_now(tasks):
+            return None
+        if rec["asked"] >= MANAGED_ASK_MAX:
+            return None
+        rec["asked"] += 1
+        gate.ctx.write_text(json.dumps(rec) + "\n", encoding="utf-8")
+        gate.log("note", f"{why}: the session is asked to rotate ({rec['asked']} of {MANAGED_ASK_MAX})")
+        return json.dumps({"hookSpecificOutput": {"hookEventName": STOP_EVENT, "additionalContext": "gitos compact_restore: " + sprint_rotation_text(
+            f"this sprint session's {why}, which is a rotation trigger as the second compaction is", found[0], sid, ROTATE_WHY_CONTEXT)}}, ensure_ascii=False)
+    except BaseException:
+        return None
 
 
 def request_rotation(home, role, source, session=""):
@@ -1325,14 +1487,8 @@ def build_output(payload):
         tail.append(f"Compaction count for this session: {count}.")
     if count >= ROTATE_AT:
         if os.environ.get(SPRINT_ENV) == "1":
-            tail.append("This is the second compaction or later in this window, which is a rotation "
-                        f"trigger in sprint mode: first, a subagent of yours that is still running holds the rotation (it is never cut "
-                        f"off): wait for its hand-back, then continue. Then checkpoint {state} (never RESUME.md; with a "
-                        f"`{rotation().INVENTORY_HEADING if rotation() else 'Background inventory'}` section, one row per subagent, watcher or run "
-                        f"still going, which the rotation is refused without), write {sprint_dir(sprint_home(home), sid) / 'ROTATE'} (one line, the "
-                        "reason: second compaction) and end the session. Do not tell the operator a "
-                        "fresh window is ready: the sprint driver starts the next one "
-                        "(references/orchestrator/sprint.md, Rotation).")
+            tail.append(sprint_rotation_text("This is the second compaction or later in this window, which is a rotation trigger in sprint mode",
+                                             home, sid, "second compaction"))
         elif managed_role() and managed_driver_alive():
             sess = payload.get("session_id") if isinstance(payload.get("session_id"), str) else ""
             note_managed_rotation(home, managed_role(), sess)
@@ -1483,6 +1639,10 @@ def stop_state(home, canary, sprint=False, sid="", orders=frozenset()):
     for f in reap:
         keys.append(f"reap:{f['name']}")
         asks.append(f"the worktree {f['name']} is merged and clean")
+    keeper = upkeep_stop_item(home, sprint)
+    if keeper is not None:
+        keys.append(keeper[0])
+        asks.append(keeper[1])
     tail = []
     if resolve_asks and sprint:
         tail.append("finish the resolution now: move the order to work-orders/resolved/, update its "
@@ -1499,6 +1659,9 @@ def stop_state(home, canary, sprint=False, sid="", orders=frozenset()):
         target = reap[0]["wo"].replace("WO-", "") if len(reap) == 1 and reap[0]["wo"] else "--merged"
         tail.append(f"reap {'it' if len(reap) == 1 else 'them'} with "
                     f"`python <skill>/scripts/worktree.py reap {target}`")
+    if keeper is not None:
+        tail.append("list the memory keeper's findings with `python <skill>/scripts/upkeep.py check` (read only); its edit rows are applied by "
+                    "`upkeep.py pass` once your checkpoint is committed")
     if not keys:
         return None
     text = ("gitos compact_restore: " + "; ".join(asks) + ". If you are the orchestrator, "
@@ -1530,6 +1693,9 @@ def stop_output(payload):
         return refusal
     if payload.get("stop_hook_active"):
         return None
+    backstop = context_backstop(payload)                # the context size, and past the budget a rotation without a compaction (WO-204)
+    if backstop is not None:
+        return backstop
     rotation = managed_rotation_output(payload)         # a managed window's pending rotation, before the marker gate
     if rotation is not None:
         return rotation

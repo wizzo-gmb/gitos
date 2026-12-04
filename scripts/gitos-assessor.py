@@ -107,6 +107,15 @@ SIDE_ROTATION = ("This window rotates itself at its second compaction: at the en
                  "note ending in an until). Write only that file and the ruling record. ")
 
 
+def keeper_hand_on(home: "Path | None") -> str:
+    """The memory keeper's check for the assessor role and the live directives that apply to it, one line (WO-203); "" with no home."""
+    try:
+        import upkeep
+        return " " + upkeep.hand_on(Path(home), "assessor") if home is not None else ""
+    except Exception:
+        return ""
+
+
 def side_start_prompt(name: str = "", home: "Path | None" = None, skill_dir: Path = SKILL_DIR) -> str:
     """One line, no quote marks: what the side window is, its two-tier load (a first framing, or the maintenance load) and its rules."""
     s, h = Path(skill_dir).as_posix(), (Path(home).as_posix() if home else "<home>")
@@ -118,7 +127,8 @@ def side_start_prompt(name: str = "", home: "Path | None" = None, skill_dir: Pat
             f"to), the open orders and the rulings record ({h}/assessments/rulings/), then write assessments/RESUME.md with the sections Framing "
             f"(one line per goal source: id, path, fp:<12 hex> and the framed date), Goal now (at most 8 lines), Open asks, Live rulings (an "
             f"index), Notes and Pointers. Otherwise the maintenance load: read assessments/RESUME.md, check it against the goal sources, the "
-            f"directives and what has landed since, read only what changed, update it and carry on. " + SIDE_ROTATION +
+            f"directives and what has landed since, read only what changed, update it and carry on. " + SIDE_ROTATION + keeper_hand_on(home).lstrip() +
+            (" " if home is not None else "") +
             f"Keep the role marker line as the first line of every reply: {SIDE_MARKER}.")
 
 
@@ -130,7 +140,8 @@ def side_resume_prompt(rotation: int, name: str = "", home: "Path | None" = None
             f"{s}/SKILL.md and the assessor brief, then do the maintenance load: read assessments/RESUME.md first, check it against the goal "
             f"sources and what has landed since (no first framing unless a goal source changed or it asks for one), read only what changed, "
             f"say in one line that this is a fresh window resumed from it and carry on with its open asks. " + SIDE_RULES.format(s=s, h=h) +
-            SIDE_ROTATION + f"Keep the role marker line as the first line of every reply: {SIDE_MARKER}.")
+            SIDE_ROTATION + keeper_hand_on(home).lstrip() + (" " if home is not None else "") +
+            f"Keep the role marker line as the first line of every reply: {SIDE_MARKER}.")
 
 
 def prompt_for(rotation: int, assessment: bool = False, name: str = "", home: "Path | None" = None) -> str:

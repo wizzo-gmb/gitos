@@ -23,7 +23,8 @@ order (live processes not to touch, a budget, the pinned Option). The adjudicati
    first `ready` slice whose `depends_on` are all `landed`), make the worktree with
    `worktree.py new NNN --slice SN` (its own worktree and branch `wo-NNN-sN`, one per slice, with the marker the edit hook reads; `reap NNN` takes them all), set the slice `in-progress`, and give the
    worker the output of `python <SKILL_DIR>/scripts/slice.py brief WO-NNN/SN <home>` as its brief: `order.md`, the
-   slice, and the Durable facts of each landed dependency, each with its path. A second slice is added with
+   slice, and the Durable facts of each landed dependency, each with its path, and the live directives that apply to the implementer
+   (`upkeep.py directives --role implementer`; a single-file order's dispatch carries the same output, none copied by hand). A second slice is added with
    `slice.py add WO-NNN NAME <home>`, which converts a single-file order to the folder with `git mv` first; the
    canary gates a single file with more than one slice section. **Only you move a slice to `landed` or `dropped`**
    (and set its `commit`), at adjudication; the worker moves its own slice `in-progress` -> `implemented`. The edit

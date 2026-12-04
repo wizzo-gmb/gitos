@@ -20,7 +20,7 @@ refusals) is named here once and is not repeated.
 
 - **You never edit code.** Every executable change goes to an implementer (*Role boundary*, below).
 - **Record before acting.** A decision, an owner answer or a standing instruction is written in the same turn, before
-  the work it governs, to the file its kind names: a standing instruction to the brain's `standing-rules` page, an answer
+  the work it governs, to the file its kind names: an owner ask to RESUME's Notes (`orchestrator/checkpoint.md`), an answer
   or a decision to the order or a loose end (a decision page only if it passes the brain's write test), a note for this
   plan alone to RESUME (`orchestrator/authoring.md`).
 - **A single in-window question goes in chat; a plan, a send, a `claim()` action and anything asked while the operator is away

@@ -10,7 +10,8 @@ out-of-scope reason in the row (`<item> · fix: <fix> · not now: <why>`, at mos
 
     | ID | Added | Source | Item | State |
 
-`ID` is `L<n>`, never reused (the next id lives in `<!-- next: L<n> -->` under the table).
+`ID` is `L<n>`, never reused (the next id lives in `<!-- next: L<n> -->` under the table). Two branches that each `add` take the
+same id; `worktree.py land` renumbers the sprint's colliding row (`collisions`, `renumber_list`, `merge_lists`; WO-205).
 `Source` is `WO-NNN`, `P<n>`, `chat`, `proposal:<id>` or `import:<old id>`. The list is the one place "not now"
 lives (WO-115); a row's State is one of four:
 
@@ -270,6 +271,103 @@ def _append_rows(text: str, new_rows: list) -> str:
     else:
         k = at + len(add)
         lines[k:k] = [eol, comment + eol]
+    return "".join(lines)
+
+
+# ------------------------------------------------------------------ the land (WO-205)
+# Two branches that each `add` a row take the same id from their own copy of the counter. `worktree.py land` meets that at the merge:
+# a row the branch added whose id main already holds as a different row (or has minted and since routed: ids are never reused) is
+# renumbered on the branch before the merge, its references follow, and the two lists are then merged row by row. All pure text.
+CELLS = ("id", "added", "source", "item", "state")
+REF_RE = re.compile(r"(?<![\w#.])L(\d+)(?!\w)")
+
+
+def _by_id(p: dict) -> dict:
+    return {r["id"]: r for r in p["rows"]}
+
+
+def _same_row(a, b) -> bool:
+    return a is not None and b is not None and all(a[k] == b[k] for k in CELLS)
+
+
+def collisions(base_text, ours_text, theirs_text) -> dict:
+    """{old id: new id} for each row the branch (`ours`) added since `base` whose id main (`theirs`) holds as a different row, or has
+    already minted (its counter is past it). The new ids come from the next free one of either list, in the old ids' order. {} when
+    nothing collides, or when either side has no list (`base_text` None: the list is new on this branch). The same row on both
+    sides is not a collision."""
+    if ours_text is None or theirs_text is None:
+        return {}
+    base = _by_id(parse(base_text or ""))
+    ours, theirs = parse(ours_text), parse(theirs_text)
+    taken = _by_id(theirs)
+    clash = []
+    for r in ours["rows"]:
+        lid = r["id"]
+        if not ID_RE.fullmatch(lid) or lid in base:
+            continue
+        t = taken.get(lid)
+        if (t is not None and not _same_row(r, t)) or (t is None and int(lid[1:]) < (theirs["next"] or 1)):
+            clash.append(lid)
+    nxt = max(_next_id(ours), _next_id(theirs))
+    return {old: f"L{nxt + i}" for i, old in enumerate(sorted(set(clash), key=lambda s: int(s[1:])))}
+
+
+def renumber_text(text: str, mapping: dict) -> str:
+    """`text` with every mention of an old id (`L<n>`, not part of a longer word or a `#L<n>` anchor) turned into its new id, all at once;
+    the `<!-- next: L<n> -->` counter line is left alone."""
+    return "".join(ln if NEXT_RE.search(ln) else REF_RE.sub(lambda m: mapping.get(m.group(0), m.group(0)), ln)
+                   for ln in text.splitlines(keepends=True))
+
+
+def renumber_list(text: str, mapping: dict) -> str:
+    """The list `text` with the renumbering applied and the counter moved past the new ids."""
+    out = renumber_text(text, mapping)
+    p = parse(out)
+    if p["next_line"] is not None:
+        out = "".join(NEXT_RE.sub(f"<!-- next: L{_next_id(p)} -->", ln, count=1) if k == p["next_line"] else ln
+                      for k, ln in enumerate(p["lines"]))
+    return out
+
+
+def _frame(p: dict) -> list:
+    """The lines of a list outside its rows and counter: what a row-by-row merge cannot reconcile."""
+    rows = {r["line"] for r in p["rows"]}
+    return [ln.rstrip("\r\n") for k, ln in enumerate(p["lines"]) if k not in rows and k != p["next_line"]]
+
+
+def merge_lists(base_text, ours_text, theirs_text) -> str:
+    """The three lists merged row by row (git's textual merge cannot: both sides appended at the same place). A row changed on one
+    side only (an added, edited or removed row) takes that side; the same change on both sides, once. A LooseEndsError when a row
+    changed differently on both sides, or the list's text outside the table did."""
+    base = parse(base_text) if base_text is not None else None
+    ours, theirs = parse(ours_text), parse(theirs_text)
+    if theirs["table"] is None or ours["table"] is None:
+        raise LooseEndsError(f"{NAME} has no `| ID | Added | Source | Item | State |` table: fix it first")
+    if _frame(ours) not in ([_frame(base)] if base else []) + [_frame(theirs)]:
+        raise LooseEndsError("the text around the table changed on both sides: merge it by hand")
+    b, o, t = (_by_id(base) if base else {}), _by_id(ours), _by_id(theirs)
+    eq = lambda x, y: (x is None and y is None) or _same_row(x, y)       # noqa: E731
+    eol, rows = _eol(theirs_text), []
+    for lid in [r["id"] for r in theirs["rows"]] + [r["id"] for r in ours["rows"] if r["id"] not in t]:
+        bb, oo, tt = b.get(lid), o.get(lid), t.get(lid)
+        if eq(oo, tt) or eq(oo, bb):                # the same change on both sides, or only main changed (None: removed)
+            pick, src = tt, theirs
+        elif eq(tt, bb):                            # only the branch changed
+            pick, src = oo, ours
+        else:
+            raise LooseEndsError(f"{lid} was changed differently on both sides: merge it by hand")
+        if pick is not None:
+            rows.append(src["lines"][pick["line"]].rstrip("\r\n") + eol)
+    lines = list(theirs["lines"])
+    start = theirs["rows"][0]["line"] if theirs["rows"] else theirs["end"]
+    lines[start:theirs["end"]] = rows
+    ids = [int(r["id"][1:]) for r in list(ours["rows"]) + list(theirs["rows"]) if ID_RE.fullmatch(r["id"])]
+    comment = f"<!-- next: L{max([ours['next'] or 1, theirs['next'] or 1] + [i + 1 for i in ids])} -->"
+    if theirs["next_line"] is not None:
+        k = theirs["next_line"] + len(rows) - (theirs["end"] - start)
+        lines[k] = NEXT_RE.sub(comment, lines[k], count=1)
+    else:
+        lines[start + len(rows):start + len(rows)] = [eol, comment + eol]
     return "".join(lines)
 
 

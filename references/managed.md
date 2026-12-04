@@ -53,7 +53,7 @@ sets the load by two tiers: a **first framing** (read the brain, HANDOFF, the go
 the picture to the resume file) when the file is missing or invalid, its framed date is over 14 days old, a goal source's
 `fp:` fingerprint changed or a `reframe requested` line is in it; otherwise the **maintenance load** (read the resume file,
 check it against the goal sources and what has landed, read only what changed). The same rotation rule holds as for any
-managed window. The mode reaches the session as `GITOS_MANAGED_MODE` (`side` or `assessment`), so the restore hook can tell
+managed window, and its resume file keeps the start-up budget (it slims only its own file: `orchestrator/checkpoint.md`, *Start-up files*). The mode reaches the session as `GITOS_MANAGED_MODE` (`side` or `assessment`), so the restore hook can tell
 the windows apart; the reply marker of the side window is `[gitos · assessor · <phase>]` (read while framing or maintaining, ask while answering, write while recording).
 
 ## Session names and delivery
@@ -130,6 +130,16 @@ The trigger is the second compaction, and a rotation never cuts off a reply:
 3. The driver waits for the session to be idle, closes it, and starts a fresh one with a "resume" prompt; it reads the
    resume file (the orchestrator also folds an unfolded `sprint/STATE.md`, as at any start).
 
+A manual `/compact` counts toward the second compaction exactly as an automatic one does (the hook counts every compaction
+of the session). The **context backstop** does not wait for a compaction: at every turn end the `Stop` hook reads the context
+size from the session's transcript (the last request's input, cache-creation and cache-read tokens, the figure the client itself
+compacts on) and, past 110 % of the window the driver passed (`--autocompact`, given to the session as `GITOS_WINDOW_TOKENS`),
+writes the same `ROTATE-PENDING-<role>` (reason `context past budget`) and the ask of step 2 follows at that turn end, held for a
+live subagent as below. The size is kept in `<home>/managed/CTX-<role>` (the board's window status carries it) and logged in
+`log-<role>.jsonl` once per tenth of the window. A session that was started with no window passed is logged as such and never
+rotated by the backstop. A status line that rescales the client's `used_percentage` is not this figure: that field is already
+a share of the auto-compact window, and the client's `total_input_tokens` is the current context, not a cumulative total.
+
 A rotation never cuts off a live subagent, and it hands the background work over:
 
 - **Defer.** The signal is the `background_tasks` list of the client's own `Stop` payload (probed on the installed client: a
@@ -157,6 +167,8 @@ A rotation never cuts off a live subagent, and it hands the background work over
   session dies with it. Shown with a real session on the installed client: a run whose starter process exits after starting it
   survives, which is how `gitos-sprint.py --window` (a new console) and `local_dispatch.py run --detach` start theirs; the same
   sprint started in the session's own shell dies with it, and the sprint driver says so when it finds the session's marker.
+
+At each rotation the driver also runs the memory keeper's check, and its full pass on every fifth (`references/upkeep.md`, *When it runs*).
 
 The driver clears both ROTATE files before every launch. After a compaction, the restore hook prints the role's own
 resume file into the window, with the family line (and, in the side assessor, its open asks).
