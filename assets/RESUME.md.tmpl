@@ -31,6 +31,19 @@ Refreshed: {{DATE}} · Home: `{{HOME}}/` · Ledger: `{{HOME}}/INDEX.md` · Brain
 
 ---
 
+## Background inventory
+
+<!-- One row per background item still going when the window rotates: a subagent, a watcher or a
+     run. A subagent holds a rotation; a ROTATE written over a live item with no complete row is
+     refused (`references/orchestrator/checkpoint.md`, `compact_restore.py inventory check`).
+     kind is `subagent`, `watcher` or `run`; a watcher or a run also names its `command`.
+     No rows means no background work, and an empty table is valid. -->
+
+| kind | order/slice | worktree | branch | last commit | model | effort | still valid if | command |
+|---|---|---|---|---|---|---|---|---|
+
+---
+
 ## Owner board
 
 <!-- The owner's answer page for this home (references/owner-board.md). A fresh window runs the start command

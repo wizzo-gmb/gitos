@@ -143,7 +143,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import NamedTuple
 
-BOARD_VERSION = 34
+BOARD_VERSION = 35
 DEFAULT_HOST = "127.0.0.1"
 PORT_LO, PORT_HI = 8800, 8999
 BASE_TABS = ("decisions",)
@@ -2380,7 +2380,7 @@ def settings_raw_windows(rp: "Repo") -> tuple:
     wins = st.get("windows")
     if not isinstance(wins, dict) or sorted(wins) != sorted(WINDOW_ROLES):
         raise SettingsRefused(503, "compact_restore.py windows did not name both managed windows")
-    return st, _digest({r: [bool(w.get(k)) for k in ("running", "quiet", "pending", "rotating")] for r, w in sorted(wins.items())})
+    return st, _digest({r: [bool(w.get(k)) for k in ("running", "quiet", "pending", "rotating", "deferred")] for r, w in sorted(wins.items())})
 
 
 def settings_sessions_flags(rp: "Repo") -> tuple:
@@ -2658,7 +2658,7 @@ def local_test(body: dict, rp: "Repo") -> dict:
 
 
 def local_runs(rp: "Repo") -> list:
-    """The repo's local runs from `local_dispatch.py status HOME --json`: order, state, seconds elapsed, model, thinking, tier, exit code."""
+    """The repo's local runs from `local_dispatch.py status HOME --json`: order, state, seconds elapsed, model, mode (visible / headless), thinking, tier, exit code."""
     try:
         rows = json.loads(owner_run(rp, "local_dispatch.py", ["status", "--json", str(rp.home)]))
     except ValueError:
@@ -2671,7 +2671,7 @@ def local_runs(rp: "Repo") -> list:
             continue
         el, ec = r.get("elapsed_s"), r.get("exit_code")
         out.append({"order": r["order"], "state": clean(r.get("state", ""))[:20], "elapsed_s": el if isinstance(el, int) and not isinstance(el, bool) else 0,
-                    "model": clean(r.get("model", ""))[:200], "thinking": clean(r.get("thinking", ""))[:20], "tier": clean(r.get("tier", ""))[:20],
+                    "model": clean(r.get("model", ""))[:200], "mode": clean(r.get("mode", ""))[:20], "thinking": clean(r.get("thinking", ""))[:20], "tier": clean(r.get("tier", ""))[:20],
                     "exit_code": ec if isinstance(ec, int) and not isinstance(ec, bool) else None})
     return sorted(out, key=lambda r: r["order"])[-LOCAL_RUNS_SHOWN:]
 

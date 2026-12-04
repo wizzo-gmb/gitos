@@ -178,6 +178,10 @@ Headless is unchanged: it passes no `--add-dir`, so `acceptEdits` already refuse
 - `--headless` is the unattended form: the previous behaviour unchanged, `claude -p` with stream-json into the log, the key scrubbed from
   it, the `timeout_s` limit, run until it exits; `--detach` (headless only) returns at once. A detached run shows `lost` after a reboot
   (its supervisor is gone). Use it when no one is at the machine.
+- **Started from inside a Claude session, a local run needs `--detach` (headless) or the visible window.** A run that is a plain child of the
+  session's shell dies when the session closes. `--detach` starts it apart from the session; the visible window is its own console and
+  survives too. Neither is the default for a bare headless start, so name one (an orchestrator's checkpoint records it as a `run` row in the
+  `## Background inventory`; `references/orchestrator/checkpoint.md`).
 - Server down: exit 3, nothing is made. One line to the operator and the offer of a normal dispatch. No silent fallback.
 - Exit codes: 0 done (visible: the window is up), 1 refused or failed, 2 usage, 3 server down, 4 run failed, timed out or stopped. A
   second dispatch over the slot limit is refused.

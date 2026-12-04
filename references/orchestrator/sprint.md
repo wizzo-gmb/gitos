@@ -33,7 +33,7 @@ model-optimization mapping. Where this file and another step file differ, this f
 
 `<home>/sprint/STATE.md` is replaced wholesale at every checkpoint, short and pointer-only like RESUME, with these sections and
 a `Refreshed:` line: **In flight** (each worker running: what it is, its branch or worktree and the reattach or verify line),
-**Last order** (the order in progress or just finished and where it stands), **Stop or rotate** (the stop id or the rotation
+**Background inventory** (the table of `checkpoint.md`: `kind | order/slice | worktree | branch | last commit | model | effort | still valid if | command`, one row per subagent, watcher or run still going; with none, the header and no rows), **Last order** (the order in progress or just finished and where it stands), **Stop or rotate** (the stop id or the rotation
 reason, and the exact next step) and **Notes for the operator** (what the person who folds it must know; the driver puts its notes
 here, only while no session is running). It is local and git-ignored, like the log. A sprint never commits it; an interactive
 window folds it into RESUME at its first action and moves it to `<home>/sprint/archive/` (`first-action.md`), and the driver

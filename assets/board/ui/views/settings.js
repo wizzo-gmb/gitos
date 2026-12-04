@@ -259,7 +259,7 @@ class Local extends Section {
         this.field("Max turns", this.text("max_turns", "Max turns", { size: 8, inputmode: "numeric", placeholder: this.dflt("max_turns") ? "default (" + this.data.machine.max_turns + ")" : "default" })),
         this.field("Timeout (s)", this.text("timeout_s", "Timeout in seconds", { size: 8, inputmode: "numeric", placeholder: this.dflt("timeout_s") ? "default (" + this.data.machine.timeout_s + ")" : "default" })),
         this.field("Close when done (s)", this.text("close_when_done", "Close the window when done, in seconds", { size: 8, inputmode: "numeric", placeholder: this.dflt("close_when_done") ? "default (" + this.data.machine.close_when_done + "), 0 = never" : "default, 0 = never" })),
-        this.field("Context window", this.text("context_window", "Context window", { size: 10, inputmode: "numeric", placeholder: "unset: Claude Code's guess" })),
+        this.field("Context window", this.text("context_window", "Context window", { size: 10, inputmode: "numeric", placeholder: "unset: the server's, read at dispatch" })),
         this.field("Compact at", this.text("compact_at", "Compact at", { size: 10, inputmode: "numeric", placeholder: "default: 75% of the window" })),
         this.field("API key", h("span", { class: "st-model" }, keyBox, h("span", { class: "st-pill" + (this.data.machine.api_key === "set" && !d.clear ? "" : " off"), "data-key-state": this.data.machine.api_key }, d.clear ? "will be removed" : this.data.machine.api_key),
           this.data.machine.api_key === "set" ? h("button", { class: "btn sm", type: "button", "aria-pressed": String(d.clear), onclick: () => this.edit(() => { d.clear = !d.clear; if (d.clear) d.key = ""; }) }, "Remove key") : null)),
@@ -291,10 +291,10 @@ class Local extends Section {
     const head = h("h3", { class: "st-h" }, "Local runs", h("span", { class: "st-src" }, "local_dispatch.py status · stop"));
     if (!this.runs.length) { this.runsBox.replaceChildren(head, h("p", { class: "muted small" }, this.runsError || "No local runs in this repo yet.")); return; }
     const rows = this.runs.map((r) => h("tr", { "data-run": r.order }, h("td", null, h("b", null, r.order)), h("td", null, h("span", { class: "st-pill" + (LIVE_RUN.includes(r.state) ? "" : FAILED_RUN.includes(r.state) ? " bad" : " off") }, r.state)),
-      h("td", null, clock(r.elapsed_s)), h("td", null, r.model || "—"),
+      h("td", null, clock(r.elapsed_s)), h("td", null, r.model || "—"), h("td", { "data-run-mode": "" }, r.mode || "—"),
       h("td", { class: "st-choice" }, h("button", { class: "btn sm", type: "button", "aria-pressed": String(this.logOrder === r.order), onclick: () => this.openLog(r.order) }, "View log"),
         h("button", { class: "btn sm", type: "button", disabled: !LIVE_RUN.includes(r.state), onclick: () => this.stop(r.order) }, "Stop"))));
-    this.runsBox.replaceChildren(head, h("div", { class: "st-scroll" }, h("table", { class: "st-table" }, h("thead", null, h("tr", null, ["Order", "State", "Elapsed", "Model", ""].map((x) => h("th", null, x)))), h("tbody", null, rows))));
+    this.runsBox.replaceChildren(head, h("div", { class: "st-scroll" }, h("table", { class: "st-table" }, h("thead", null, h("tr", null, ["Order", "State", "Elapsed", "Model", "Mode", ""].map((x) => h("th", null, x)))), h("tbody", null, rows))));
   }
   async stop(order) {
     const r = await api("POST", "local", { action: "stop", order }, this.scope);
@@ -419,7 +419,7 @@ class Windows extends Section {
   view() {
     const cards = WINDOW_ROWS.map(([role, label, script]) => {
       const w = this.data.windows[role], busy = this.busy;
-      const state = w.rotating ? "rotating now" : w.pending ? "rotation pending: at the next turn end" + (w.why ? " (" + w.why + ")" : "") : w.running ? "running" : "not running";
+      const state = w.rotating ? "rotating now" : w.deferred ? "rotation deferred: live subagents" : w.pending ? "rotation pending: at the next turn end" + (w.why ? " (" + w.why + ")" : "") : w.running ? "running" : "not running";
       const age = w.resume_at ? new Date(w.resume_at * 1000).toLocaleString() : "none yet";
       return h("div", { class: "card st-card", "data-window": role },
         h("h2", { class: "st-h" }, label, h("span", { class: "st-src" }, script)),

@@ -82,7 +82,7 @@ class ViewManaged extends HTMLElement {
   }
 
   stateLine(running, w, extra) {
-    return h("div", { class: "st-row" }, h("div", { class: "st-lbl" }, h("b", null, running ? "running" : "stopped"), h("small", null, extra)),
+    return h("div", { class: "st-row" }, h("div", { class: "st-lbl" }, h("b", null, running && w && w.deferred ? "running · rotation deferred" : running ? "running" : "stopped"), h("small", null, extra)),
       h("span", { class: "st-pill" + (running ? "" : " off") }, running ? (w && w.quiet ? "quiet" : "talking") : "stopped"));
   }
   where(role) {

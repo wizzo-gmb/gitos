@@ -1625,7 +1625,7 @@ def list_runs(home) -> list:
         began = rec.get("started") or rec.get("since") or time.time()
         end = rec.get("ended") if st in FINAL else time.time()
         out.append({"order": rec["order"], "state": st, "elapsed_s": int((end or time.time()) - began), "model": rec.get("model", ""),
-                    "thinking": rec.get("thinking", ""), "tier": rec.get("tier", ""), "exit_code": rec.get("exit_code"),
+                    "mode": rec.get("mode", ""), "thinking": rec.get("thinking", ""), "tier": rec.get("tier", ""), "exit_code": rec.get("exit_code"),
                     "log": rec.get("log", ""), "worktree": rec.get("worktree", "")})
     return out
 

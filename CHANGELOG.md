@@ -18,6 +18,13 @@ version exists in the range `(min_compatible_engine, target_version]`.
 
 ---
 
+## v84 — 2026-12-04
+breaking: no
+
+- Owner board: Local model runs show their mode (visible / headless); a managed window shows `rotation deferred`; an empty Context window reads from the server (BOARD_VERSION 35) (WO-201/S1, L41, L43, L45)
+- RESUME template and the sprint state file carry an empty `## Background inventory` table; `local-model.md`: a run started from a session needs `--detach` or a window (WO-201/S2, L42, L44)
+- Selftest: the WO-199/R7 close gate waits for the "closed by" log note; steady under load (L46)
+
 ## v83 — 2026-12-03
 breaking: no
 
