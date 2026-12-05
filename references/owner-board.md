@@ -202,8 +202,10 @@ width, and everything is reachable from the keyboard.
   PID (a running window's Start is disabled, a stopped one pre-fills its last PID); what the side assessor works from (goal
   sources, framed date) with **Re-frame** (writes `reframe requested <date> (owner)` into `assessments/RESUME.md` through
   `side_assessor.py reframe`); its activity (open asks, last ruling, rulings today); the ask timings and the auto-start
-  switch (`managed/side-settings.json`, written by `side_ask.py write-settings`); and **Run assessment**, the one console the
-  board opens itself (an interactive `claude` at the repo root, owner click only, refused while a sprint runs). Every click
+  switch, and the assessor's **model** and **effort** (`managed/side-settings.json`, written by `side_ask.py write-settings`; empty = the
+  repo's `managed-defaults.json` row, else fable / medium; they apply to the side assessor and to Run assessment); and **Run assessment**, which runs
+  `gitos_supervisor.py start assessor --target console` (the assessor driver in assessment mode: its model, effort, window, name and lock;
+  owner click only, refused while a sprint runs or an assessor window runs). Every click
   runs the owning script (`gitos_supervisor.py start|stop|ping|targets`, `side_ask.py`, `side_assessor.py`) behind the page
   token and a version check, and leaves one line in `data/settings-audit.jsonl`; a refusal shows the script's own sentence.
 - **Sprint decisions** (the sprint tab of Decisions): **For you** (open cards) and **Settled with the assessor**. The settled view, on every card

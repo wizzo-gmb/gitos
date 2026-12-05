@@ -37,9 +37,11 @@ owner's answer.
 | `merge-check --base B [--record]`, `review KEY --by WHO` | The land and merge step (below). |
 
 Budgets and ages are `<home>/upkeep.json` (every value overridable; the file is optional): RESUME `resume_chars` 8000, a line `line_chars` 400, a
-semantic page `page_chars` 10000, a role's start-up total `role_chars` 40000, growth `growth_pct` 25 over `growth_rotations` 3, `directive_days` 14,
+semantic page `page_chars` 10000, a role's start-up total `role_chars` 40000, a role's on-demand total `ondemand_chars` 120000, growth `growth_pct` 25 over `growth_rotations` 3, `directive_days` 14,
 `review_days` 60, `history_rotations` 20, `pass_rotations` 5; `protected` (the home's own protected class, items `{id, text}`); `lessons` (area to
 page, below). The tool never opens a settings file and never writes an external store.
+
+**Two totals per role.** The start-up total counts the stores a session reads at start (the canary's start-up manifest: the core standing-rules page, RESUME and the like); it is checked against `role_chars` and is the baseline of `growth`. The topic pages the core page links are **on-demand**: opened when the work needs them, so they are summed apart, checked against `ondemand_chars` as their own advisory (`role:<role>:on-demand`, which never triggers the rotation pass), and left out of the history. They keep every per-page check (keys, review dates, line and page budgets). `check --json` carries `roles` (start-up) and `ondemand`.
 
 ## Migrating a home
 
@@ -68,7 +70,7 @@ At land, `merge-check` flags a landing whose diff touches a path a lesson names 
 
 - **Stop hook**: the read-only `check` for the session's role, once per distinct finding set; the clause points at `check` (read only) and `pass`
   (after the checkpoint commit). The hook never commits and never posts.
-- **Each managed rotation** (orchestrator, assessor, sprint): `check --rotation` appends the role totals to `upkeep/history.jsonl` (the baseline of
+- **Each managed rotation** (orchestrator, assessor, sprint): `check --rotation` appends the role start-up totals (never the on-demand ones) to `upkeep/history.jsonl` (the baseline of
   `growth`) and counts rotations in `managed/upkeep-<role>.json`; the **full pass** runs on every `pass_rotations`-th rotation and on any
   over-budget or growth line. The orchestrator's and the assessor's drivers run it themselves. **The sprint driver never does** (it would commit
   inside the sprint's stores while its stuck count watches commits): its next window is told to run `upkeep.py pass` after its checkpoint commit.

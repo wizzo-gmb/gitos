@@ -31,7 +31,8 @@ GITOS_MANAGED_ROLE=assessor and the driver's pid. The shared parts (claude disco
 in `gitos_supervisor.py`, the sprint driver's own core.
 
 Defaults: --autocompact 500k, --effort medium, --model fable, --max-rotations 20; a row `assessor` of `<home>/managed-defaults.json`
-(when that file exists) replaces the first three, and a flag beats both. They are read once per run and kept through every rotation.
+(when that file exists) replaces the first three; the board's Managed windows card (`managed/side-settings.json`: `model`, `effort`) beats
+the row in both modes, and a flag beats both. They are read once per run and kept through every rotation.
 The assessor dispatches no worker of its own, so the repo's model-optimization ceiling is not checked against --model. Permission mode
 is never passed (the operator's own setting applies) and no permission-bypass flag is ever passed.
 Exit status: 0 the operator ended the session, 1 an error, an interruption, a refused rotation or the rotation cap, 2 nothing was launched.
@@ -189,10 +190,12 @@ def main(argv=None, env=None, ops_factory=None) -> int:
     env = sup.claude_on_path(env, claude)
     row, defaults_problem = sup.managed_defaults(home, ROLE) if home is not None else ({}, "")
     sources = sup.apply_defaults(args, row, LONG_OPTIONS)
-    if home is not None and not args.assessment and sources.get("model") != "flag":
-        side_model = side_ask.settings_full(home)[0].get("model")
-        if side_model:
-            args.model, sources["model"] = side_model, "board setting"
+    if home is not None:
+        card = side_ask.settings_full(home)[0]
+        for key in ("model", "effort"):
+            if card.get(key) and sources.get(key) != "flag":
+                setattr(args, key, card[key])
+                sources[key] = "board setting"
     advisory = sup.path_advisory_line()
     if advisory:
         print(f"{PROG}: {advisory}", file=sys.stderr)

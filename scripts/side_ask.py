@@ -7,7 +7,7 @@
     python side_ask.py due HOME [--now ISO] [--json]       asks that need a re-send or a card (read only)
     python side_ask.py ready HOME [--json]                 asks with a ruling not yet written into their order or slice (read only)
     python side_ask.py settings HOME                       the timings in force, as JSON (read only)
-    python side_ask.py settings-full HOME                  the timings plus `auto_start` and `model`, as JSON (read only)
+    python side_ask.py settings-full HOME                  the timings plus `auto_start`, `model` and `effort`, as JSON (read only)
     python side_ask.py write-settings HOME --file F.json   the board's writer: validates and writes side-settings.json (F is a JSON object)
 
 The ledger is `<HOME>/managed/side-asks.jsonl` (`managed/` is runtime state: never tracked). One JSON line per change; each line is the whole
@@ -37,7 +37,7 @@ from pathlib import Path
 LEDGER_REL = Path("managed") / "side-asks.jsonl"
 SETTINGS_REL = Path("managed") / "side-settings.json"
 DEFAULT_SETTINGS = {"resend_min": 10, "card_min": 30, "idle_min": 10}
-EXTRA_DEFAULTS = {"auto_start": False, "model": ""}     # also in side-settings.json; "" = the driver's own default model
+EXTRA_DEFAULTS = {"auto_start": False, "model": "", "effort": ""}     # also in side-settings.json; "" = the driver's own default model / effort
 MODEL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:\[\]/-]{0,79}")
 KINDS = ("sign-plan", "rule", "clear-blocker", "parked-decision", "steer")     # what an ask may be; anything else is the owner's
 STATES = ("sent", "not-sent", "ruled", "pushback", "carded", "recorded", "need")
@@ -146,8 +146,17 @@ def settings(home) -> "tuple[dict, list]":
     return out, problems
 
 
+def _efforts() -> tuple:
+    """The efforts the drivers accept (`gitos_supervisor.EFFORTS`), imported on use: the supervisor reaches this module through compact_restore."""
+    here = str(Path(__file__).resolve().parent)
+    if here not in sys.path:                      # the board runs this script isolated (-I): its own folder is not on the path
+        sys.path.insert(0, here)
+    from gitos_supervisor import EFFORTS
+    return tuple(EFFORTS)
+
+
 def settings_full(home) -> "tuple[dict, list]":
-    """-> (the timings plus `auto_start` (default off: the sprint launcher starts a side assessor only when true) and `model`, problems)."""
+    """-> (the timings plus `auto_start` (default off: the sprint launcher starts a side assessor only when true), `model` and `effort`, problems)."""
     out, problems = settings(home)
     out.update(EXTRA_DEFAULTS)
     try:
@@ -159,13 +168,15 @@ def settings_full(home) -> "tuple[dict, list]":
             out["auto_start"] = True
         if isinstance(doc.get("model"), str) and MODEL_RE.fullmatch(doc["model"].strip()):
             out["model"] = doc["model"].strip()
+        if isinstance(doc.get("effort"), str) and doc["effort"].strip() in _efforts():
+            out["effort"] = doc["effort"].strip()
     return out, problems
 
 
 def write_settings(home, change: dict) -> dict:
     """The board's writer for `side-settings.json`: merges `change` into the file (a value of None removes the key, so the default holds),
-    refusing a key it does not know, a timing that is not a positive number, an `auto_start` that is not true/false and a `model` that is not
-    one word. Written whole in one replace. -> the settings in force after the write."""
+    refusing a key it does not know, a timing that is not a positive number, an `auto_start` that is not true/false, a `model` that is not
+    one word and an `effort` that is not one of `gitos_supervisor.EFFORTS`. Written whole in one replace. -> the settings in force after the write."""
     if not isinstance(change, dict) or not change:
         raise AskError("nothing to write: the change must be a non-empty JSON object")
     for key, v in change.items():
@@ -178,6 +189,9 @@ def write_settings(home, change: dict) -> dict:
         elif key == "model":
             if v is not None and not (isinstance(v, str) and MODEL_RE.fullmatch(v.strip())):
                 raise AskError("model must be one word such as fable or opus")
+        elif key == "effort":
+            if v is not None and not (isinstance(v, str) and v.strip() in _efforts()):
+                raise AskError("effort must be one of " + ", ".join(_efforts()))
         else:
             raise AskError(f"{key!r} is not a side assessor setting")
     path = Path(home) / SETTINGS_REL

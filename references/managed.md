@@ -107,8 +107,10 @@ Exit 0 done, 1 refused or not seen (each sentence printed), 2 usage.
 `assessor`), each row with `autocompact`, `effort`, `model`. Each value comes from, in order:
 
 1. a **flag** on the command line,
-2. the **repo setting** (the role's row in the file),
-3. the **built-in** (what `--help` shows).
+2. for the assessor only, the **board setting** (`model` and `effort` on the Managed windows card, `managed/side-settings.json`;
+   it applies to the side assessor and to a board-started assessment alike),
+3. the **repo setting** (the role's row in the file),
+4. the **built-in** (what `--help` shows).
 
 The driver reads the file once at launch and keeps those values through every rotation, so an edit applies to the next
 run. The start line in `<home>/managed/log-<role>.jsonl` names each value with its source, for example

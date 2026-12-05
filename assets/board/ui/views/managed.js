@@ -15,7 +15,8 @@ async function call(method, section, body, scope) {
   return { ok: r.ok, status: r.status, json };
 }
 
-const MODELS = [["", "default (fable)"], ["fable", "fable"], ["opus", "opus"], ["sonnet", "sonnet"]];
+const EFFORTS = [["", "default"], ["low", "low"], ["medium", "medium"], ["high", "high"], ["xhigh", "xhigh"], ["max", "max"]];
+const MODELS = [["", "default"], ["fable", "fable"], ["opus", "opus"], ["sonnet", "sonnet"]];
 const clock = (s) => { const d = new Date(s); return isNaN(d) ? String(s || "") : d.toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }); };
 
 class ViewManaged extends HTMLElement {
@@ -147,15 +148,18 @@ class ViewManaged extends HTMLElement {
     const num = (k) => { const i = h("input", { class: "input", type: "number", min: "1", step: "1", "aria-label": k, style: { width: "6rem" }, onchange: () => set(k, Number(i.value)) }); i.value = dr[k]; return i; };
     const row = (lbl, sub, ctl) => h("div", { class: "st-row" }, h("div", { class: "st-lbl" }, h("b", null, lbl), h("small", null, sub)), ctl);
     const box = h("input", { type: "checkbox", "aria-label": "auto start", onchange: () => set("auto_start", box.checked) }); box.checked = !!dr.auto_start;
-    const model = h("select", { class: "select", "aria-label": "side model", onchange: () => set("model", model.value) }, MODELS.map(([v, l]) => h("option", { value: v }, l)));
+    const model = h("select", { class: "select", "aria-label": "assessor model", onchange: () => set("model", model.value) }, MODELS.map(([v, l]) => h("option", { value: v }, l)));
     model.value = dr.model || "";
+    const effort = h("select", { class: "select", "aria-label": "assessor effort", onchange: () => set("effort", effort.value) }, EFFORTS.map(([v, l]) => h("option", { value: v }, l)));
+    effort.value = dr.effort || "";
     const changed = () => Object.fromEntries(Object.keys(dr).filter((k) => dr[k] !== this.data.settings[k]).map((k) => [k, dr[k]]));
     return h("div", { class: "card st-card", "data-card": "settings" }, h("h2", { class: "st-h" }, "Settings", h("span", { class: "st-src" }, "managed/side-settings.json")),
       row("Start the side assessor when a sprint launches", "Off: you start it here. On: the sprint launcher starts it if none is running.", h("label", { class: "st-sw" }, box, h("span"))),
       row("Re-send an unanswered ask after (minutes)", "The sprint keeps working meanwhile.", num("resend_min")),
       row("Turn an unanswered ask into a card for you after (minutes)", "It lands on Sprint decisions.", num("card_min")),
       row("When only orders waiting on asks remain, the sprint idles for (minutes)", "Then it stops and the open asks become cards.", num("idle_min")),
-      row("Side assessor model", "Assessment mode stays fable.", model),
+      row("Assessor model", "Applies to the side assessor and to Run assessment. Default: the repo's managed-defaults.json row, else fable.", model),
+      row("Assessor effort", "Applies to the side assessor and to Run assessment. Default: the repo's managed-defaults.json row, else medium.", effort),
       h("div", { class: "st-actions" }, h("span", { class: "muted small" }, "Takes effect at each window's next start or rotation."),
         this.btn("Save", () => { const v = changed(); if (!Object.keys(v).length) { toast({ title: "Nothing changed", kind: "info", icon: "bell", life: 2500 }); return; } this.act({ action: "settings", values: v }, "Settings saved"); }, false, "btn primary")));
   }
@@ -180,7 +184,7 @@ class ViewManaged extends HTMLElement {
       h("p", { class: "muted small" }, "Each window starts in a new console, or typed into a terminal you already have open (for example a VS Code terminal), named by its PID."),
       ...rows.map(line),
       h("div", { class: "st-actions" }, h("span", { class: "muted small" }, "Run a full project assessment (assessment mode) in a visible console at the repo root. It refuses while a sprint runs."),
-        this.btn("Run assessment", () => this.ask({ title: "Run a project assessment?", body: "Opens a visible console at the repo root with an interactive session told to assess this project and write the report.", confirm: "Open console" }, { action: "assess" }, "Console opened"), !!d.sprints_unknown)),
+        this.btn("Run assessment", () => this.ask({ title: "Run a project assessment?", body: "Starts the assessor in a new console with the model and effort set under Settings, told to assess this project and write the report.", confirm: "Open console" }, { action: "assess" }, "Console opened"), !!d.sprints_unknown)),
       d.sprints_unknown ? h("p", { class: "st-msg bad", "data-unknown": "sprints" }, `The sprint state is unknown (${d.sprints_unknown}): an assessment is refused until the sprint reader works.`) : null);
   }
 }

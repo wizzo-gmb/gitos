@@ -143,7 +143,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import NamedTuple
 
-BOARD_VERSION = 35
+BOARD_VERSION = 36
 DEFAULT_HOST = "127.0.0.1"
 PORT_LO, PORT_HI = 8800, 8999
 BASE_TABS = ("decisions",)
@@ -2796,13 +2796,11 @@ MANAGED_STOP_ROLES = ("side-assessor", "assessor", "orchestrator")   # Stop name
 MANAGED_TARGETS = ("console", "pid")
 MANAGED_ACTIONS = ("start", "stop", "ping", "reframe", "assess", "settings")
 MANAGED_PING_ROLES = ("side-assessor", "orchestrator")
-SIDE_KEYS = ("resend_min", "card_min", "idle_min", "auto_start", "model")
+SIDE_KEYS = ("resend_min", "card_min", "idle_min", "auto_start", "model", "effort")
 SIDE_MODEL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:\[\]/-]{0,79}")
+SIDE_EFFORTS = ("low", "medium", "high", "xhigh", "max")   # gitos_supervisor.EFFORTS (a test pins them equal)
 PID_MIN, PID_MAX = 5, 4194304
 SUPERVISOR_WAIT = "15"            # s the supervisor may wait to see the window (the owning script's own bound; SETTINGS_LIMIT is 30)
-LAUNCH_CONSOLE = None             # a selftest sets a fake callable(argv, cwd); None opens a visible console on Windows
-ASSESS_PROMPT = ("Assess this project: follow the gitos assessor brief in assessment mode, write the whole-direction report under "
-                 "assessments/ and put one card on Decisions. Do not start unless no sprint is running.")
 
 
 def _read_json_file(path: Path) -> dict:
@@ -2886,15 +2884,6 @@ def _supervisor(args: list, rp: "Repo") -> dict:
     return res
 
 
-def launch_console(argv: list, cwd: str) -> None:
-    """Open a visible console running argv (the one deliberate window the board opens)."""
-    if LAUNCH_CONSOLE is not None:
-        return LAUNCH_CONSOLE(argv, cwd)
-    if sys.platform != "win32":
-        raise SettingsRefused(503, "a visible console can be opened only on Windows; start the assessment in a terminal instead")
-    subprocess.Popen(argv, **no_window({"cwd": cwd, "creationflags": subprocess.CREATE_NEW_CONSOLE, "close_fds": True}))   # NO_WINDOW is ignored beside NEW_CONSOLE
-
-
 def settings_save_managed(body: dict, client: dict, rp: "Repo") -> dict:
     """One owner click on the Managed windows page: start, stop, ping (Check), reframe, assess or settings. Checked against the page's
     version first; the work is the owning script's. A done click leaves one audit line."""
@@ -2946,11 +2935,9 @@ def settings_save_managed(body: dict, client: dict, rp: "Repo") -> dict:
             raise SettingsRefused(409, "a sprint is running: an assessment reads a moving repo, so run it after the sprint stops")
         if cur["assessment_running"] or cur["side"]["running"]:
             raise SettingsRefused(409, "an assessor window is already running; stop it first")
-        claude = CLAUDE_CMD or ([shutil.which("claude")] if shutil.which("claude") else None)
-        if not claude:
-            raise SettingsRefused(503, "the claude client was not found on PATH")
-        launch_console(list(claude) + [ASSESS_PROMPT], str(rp.root))
-        note, audit = "a console is open at the repo root", ("managed.assessment", "-", "console opened")
+        res = _supervisor(["start", "assessor", "--target", "console", "--wait", SUPERVISOR_WAIT], rp)    # the assessor driver: its model, effort, window, name and lock
+        note = clean(str(res.get("note") or res.get("how") or "started"))[:200]
+        audit = ("managed.assessor.start", "stopped", "console")
     else:
         values = body.get("values")
         if not isinstance(values, dict) or not values or any(k not in SIDE_KEYS for k in values):
@@ -2959,6 +2946,10 @@ def settings_save_managed(body: dict, client: dict, rp: "Repo") -> dict:
         for k, v in values.items():
             if k == "auto_start":
                 ok = isinstance(v, bool)
+            elif k == "effort":
+                v = v.strip() if isinstance(v, str) else v
+                ok = v == "" or v in SIDE_EFFORTS
+                v = v or None
             elif k == "model":
                 v = v.strip() if isinstance(v, str) else v
                 ok = v == "" or (isinstance(v, str) and SIDE_MODEL_RE.fullmatch(v) is not None)

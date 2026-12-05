@@ -18,6 +18,12 @@ version exists in the range `(min_compatible_engine, target_version]`.
 
 ---
 
+## v86 — 2026-12-04
+breaking: no
+
+- Board Run assessment starts the assessor through the supervisor; the Managed windows card's model and a new effort setting apply in both modes (BOARD_VERSION 36) (WO-208)
+- `upkeep.py`: a role's start-up total excludes linked topic pages; they count in an on-demand total with its own budget `ondemand_chars` (WO-209)
+
 ## v85 — 2026-12-04
 breaking: no
 

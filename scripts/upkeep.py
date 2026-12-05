@@ -95,7 +95,7 @@ ENGINE_PROTECTED = {
     "no-push-without-word": "no push without the word",
     "release-needs-loose-ends-list": "release only with a clear loose-ends list",
 }
-DEFAULTS = {"resume_chars": 8000, "line_chars": 400, "page_chars": 10000, "role_chars": 40000, "growth_pct": 25,
+DEFAULTS = {"resume_chars": 8000, "line_chars": 400, "page_chars": 10000, "role_chars": 40000, "ondemand_chars": 120000, "growth_pct": 25,
             "growth_rotations": 3, "directive_days": 14, "review_days": 60, "history_rotations": 20, "protected": [],
             "pass_rotations": 5, "lessons": {}}
 KEY_RE = re.compile(r"[a-z][a-z0-9]*(?:[-._][a-z0-9]+)*")
@@ -265,6 +265,7 @@ class Store:
     kind: str                  # working | semantic | external
     budget: "int | None" = None
     rules: bool = False
+    startup: bool = True       # False: opened when the work needs it (a linked topic page), counted in the on-demand total, not the start-up one
     text: str = field(default="", repr=False)
 
 
@@ -293,13 +294,17 @@ def role_stores(home: Path, role: str, claude_dir: Path, cfg: dict) -> list:
     STARTUP_MANIFEST (the globs; the budgets are this tool's config); the rest is this tool's manifest. Never a settings file."""
     cn, root, out = canary(), home.parent, []
 
-    def put(path: Path, kind: str, budget=None, rules=False):
+    def put(path: Path, kind: str, budget=None, rules=False, startup=True):
+        if startup:
+            for s in out:
+                if s.path == path:
+                    s.startup = True
         if path.is_file() and all(s.path != path for s in out):
             if kind == "external":
                 label = f"global:{path.name}" if path.parent == claude_dir else f"harness:{path.name}"
             else:
                 label = path.relative_to(home).as_posix() if home in path.parents else path.relative_to(root).as_posix()
-            out.append(Store(path, label, kind, budget, rules))
+            out.append(Store(path, label, kind, budget, rules, startup=startup))
 
     for pattern, _ in cn.STARTUP_MANIFEST.get({"orchestrator": "orchestrator", "assessor": "side-assessor"}.get(role), ()):
         for p in sorted(home.glob(pattern)):
@@ -311,8 +316,10 @@ def role_stores(home: Path, role: str, claude_dir: Path, cfg: dict) -> list:
         for p in sorted(home.glob("sprint/STATE.md")) + sorted(home.glob("sprint/*/STATE.md")):
             put(p, "working", cfg["resume_chars"])
     core, topics = cn.rules_pages(home)
-    for p in ([core] if core else []) + topics:
+    for p in ([core] if core else []):
         put(p, "semantic", cfg["page_chars"], rules=True)
+    for p in topics:
+        put(p, "semantic", cfg["page_chars"], rules=True, startup=False)
     if role != "implementer":
         for p in lesson_pages(home, cfg):
             put(p, "semantic", cfg["page_chars"])
@@ -461,7 +468,7 @@ def _group_findings(live: list, c: Ctx) -> list:
     return out
 
 
-def check_stores(stores: list, ctx: Ctx, refs: tuple, role_totals: dict, history: dict) -> list:
+def check_stores(stores: list, ctx: Ctx, refs: tuple, role_totals: dict, history: dict, ondemand: "dict | None" = None) -> list:
     """All findings over `stores` (read), the engine's references `refs` and per-role start-up totals/history."""
     cfg, prot, today, cn = ctx.cfg, ctx.prot, ctx.today, canary()
     findings, entries = [], []
@@ -545,6 +552,10 @@ def check_stores(stores: list, ctx: Ctx, refs: tuple, role_totals: dict, history
             findings.append(F("growth", "advisory", store=f"role:{role}", chars=total, was=past[-n], pct=pct,
                               detail=f"the {role}'s start-up total grew {pct}% over {n} rotations ({past[-n]} -> {total}), past the "
                                      f"{cfg['growth_pct']}% advisory"))
+    for role, total in sorted((ondemand or {}).items()):
+        if total > cfg["ondemand_chars"]:
+            findings.append(F("over-budget", "advisory", store=f"role:{role}:on-demand", chars=total, budget=cfg["ondemand_chars"],
+                              detail=f"the {role}'s on-demand stores (linked topic pages) total {total} characters, over {cfg['ondemand_chars']}"))
     return findings
 
 
@@ -604,23 +615,24 @@ def run_check(home: Path, roles=ROLES, claude_dir: "Path | None" = None, refs_di
     cfg, problem = load_config(home)
     ctx = Ctx(home, today or date.today(), cfg)
     claude_dir = claude_dir or Path.home() / ".claude"
-    cache, totals = {}, {}
+    cache, totals, ondemand = {}, {}, {}
     for r in roles:
         rs = role_stores(home, r, claude_dir, cfg)
         for s in rs:
             if s.path not in cache:
                 cache[s.path] = read_store(s)
-        totals[r] = sum(len(cache[s.path].text) for s in rs)
+        totals[r] = sum(len(cache[s.path].text) for s in rs if s.startup)
+        ondemand[r] = sum(len(cache[s.path].text) for s in rs if not s.startup)
     stores = list(cache.values())
     refs = engine_refs(refs_dir or HERE.parent / "references")
     findings = ([F("config", "advisory", store="upkeep.json", detail=problem)] if problem else [])
-    findings += check_stores(stores, ctx, refs, totals, read_history(home))
+    findings += check_stores(stores, ctx, refs, totals, read_history(home), ondemand)
     if rotation:
         append_history(home, totals, ctx.today, cfg["history_rotations"])
     counts: dict = {}
     for f in findings:
         counts[f["kind"]] = counts.get(f["kind"], 0) + 1
-    return {"home": str(home), "date": ctx.today.isoformat(), "stores": [s.label for s in stores], "roles": totals,
+    return {"home": str(home), "date": ctx.today.isoformat(), "stores": [s.label for s in stores], "roles": totals, "ondemand": ondemand,
             "counts": counts, "findings": findings}
 
 
@@ -1574,7 +1586,8 @@ def at_rotation(home: Path, role: str, run: bool = True, claude_dir: "Path | Non
             n = int(json.loads(path.read_text(encoding="utf-8")).get("since_pass", 0)) + 1
         except (OSError, ValueError, TypeError, AttributeError):
             n = 1
-        trigger = [k for k in ("over-budget", "growth") if res["counts"].get(k)]
+        trigger = [k for k in ("over-budget", "growth")
+                   if any(f["kind"] == k and not str(f["store"]).endswith(":on-demand") for f in res["findings"])]
         why = (f"rotation {n} since the last pass" if n >= cfg["pass_rotations"] else "") or (", ".join(trigger) + " reported" if trigger else "")
         text = f"Memory keeper at this rotation: {summary(res)}."
         if why:
@@ -1891,6 +1904,8 @@ def main(argv=None) -> int:
         print(summary(res))
         for f in res["findings"]:
             print(f"[{f['kind']}/{f['action']}] {f['detail']}")
+        for r_, n_ in res["roles"].items():
+            print(f"{r_}: start-up {n_}, on-demand {res['ondemand'].get(r_, 0)}")
     return 1 if res["findings"] else 0
 
 
