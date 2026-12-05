@@ -209,7 +209,7 @@ def src_board(home: Path) -> dict:
     on a home's own board: absent. A summary that fails, times out or is not JSON, or a route or hub that cannot be
     read, is said as `not read`."""
     route = _board_route(home)
-    board_py = Path(route["board"]) / "board.py" if route else home / "board" / "board.py"
+    board_py = (Path(route["board"]) / "board.py" if route else home / "board" / "board.py").resolve()   # absolute: the child runs with cwd=board dir
     if not board_py.is_file():
         if route:
             raise RuntimeError(f"the hub's board.py is missing at {board_py}")

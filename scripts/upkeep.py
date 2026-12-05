@@ -327,7 +327,7 @@ def role_stores(home: Path, role: str, claude_dir: Path, cfg: dict) -> list:
     put(root / "CLAUDE.md", "semantic")
     mem = _memory_dir(root, claude_dir)
     for p in sorted(mem.glob("*.md")) if mem.is_dir() else []:
-        put(p, "external")
+        put(p, "external", startup=p.name == "MEMORY.md")      # the harness loads the index at start; its topic files when relevant
     put(claude_dir / "CLAUDE.md", "external")
     return out
 
@@ -555,7 +555,7 @@ def check_stores(stores: list, ctx: Ctx, refs: tuple, role_totals: dict, history
     for role, total in sorted((ondemand or {}).items()):
         if total > cfg["ondemand_chars"]:
             findings.append(F("over-budget", "advisory", store=f"role:{role}:on-demand", chars=total, budget=cfg["ondemand_chars"],
-                              detail=f"the {role}'s on-demand stores (linked topic pages) total {total} characters, over {cfg['ondemand_chars']}"))
+                              detail=f"the {role}'s on-demand stores (linked topic pages, harness memory topic files) total {total} characters, over {cfg['ondemand_chars']}"))
     return findings
 
 

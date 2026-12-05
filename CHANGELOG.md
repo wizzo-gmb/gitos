@@ -18,6 +18,12 @@ version exists in the range `(min_compatible_engine, target_version]`.
 
 ---
 
+## v87 — 2026-12-04
+breaking: no
+
+- `upkeep.py`: of the harness memory folder only `MEMORY.md` counts in a role's start-up total; its other files count in the on-demand total (WO-210)
+- `waiting.py`: the board source reads a home given as a relative path (WO-211)
+
 ## v86 — 2026-12-04
 breaking: no
 
