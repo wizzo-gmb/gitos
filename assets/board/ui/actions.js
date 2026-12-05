@@ -20,6 +20,8 @@ export function actionLabel(a) {
     case "note": return `Note: ${a.value}`;
     case "accept": return "Accept";
     case "send-back": return `Send back: ${a.value}`;
+    case "intake-accept": return "Accept the proposal";
+    case "intake-decline": return `Decline the proposal: ${a.value}`;
     default: return a.kind;
   }
 }
@@ -86,6 +88,31 @@ export async function requestAction(kind, order) {
     return false;
   }
   toast({ title: `Requested: ${label} on WO-${order.id}`, body: "Pending until the orchestrator applies it. The board never edits an order file.", kind: "action", icon: "history", life: 4200 });
+  try { await store.reload(); } catch { /* recorded; the stream brings the new state */ }
+  return true;
+}
+
+/* A federation proposal (WO-212): Accept, or Decline with a reason. A request like any other: the orchestrator authors the native work-order for an
+   accept (the proposal is never the order), runs the federation command and closes the action; the board runs neither. `p` is a row of the
+   Proposals view, {id, from, title}. Resolves true when the board recorded it. */
+export async function requestIntake(kind, p) {
+  if (!p || (kind !== "intake-accept" && kind !== "intake-decline")) return false;
+  const what = `proposal ${String(p.id).slice(0, 8)} from ${p.from}`;
+  const accept = kind === "intake-accept", tab = store.scope;   // the repo the owner is looking at now, not where the page is after the confirm
+  const answer = await confirmDialog({ title: accept ? `Accept ${what}` : `Decline ${what}`, danger: !accept, confirm: accept ? "Accept" : "Decline",
+    body: accept ? "The orchestrator authors this repo's own work-order for it, then records the acceptance. Nothing is accepted until it does." : "The orchestrator declines it with your reason; the sender is not told by the board.",
+    fields: accept ? [] : [{ name: "value", label: "Reason", type: "textarea", required: true, placeholder: "Why this repo will not take it" }],
+    seen: `You are looking at ${what}: ${p.title} (state ${store.state.version}). The request records that state.` });
+  if (!answer) return false;
+  const value = accept ? null : answer.value;
+  try {
+    await store.post("/api/action", { kind, proposal: p.id, value, version: store.state.version, tab: tab || undefined });
+  } catch (err) {
+    toast({ title: "Not recorded", body: err.message, kind: "warn", icon: "alert", life: 7000 });
+    if (err.status === 404 || err.status === 409) store.reload().catch(() => {});
+    return false;
+  }
+  toast({ title: `Requested: ${actionLabel({ kind, value })}`, body: "Pending until the orchestrator carries it out. The board never accepts or declines itself.", kind: "action", icon: "history", life: 4200 });
   try { await store.reload(); } catch { /* recorded; the stream brings the new state */ }
   return true;
 }

@@ -9,6 +9,7 @@ function blank() {
     version: "", engine: "", name: "", where: "", host: "", port: "", now: "",
     counts: { open: 0, parked: 0, resolved: 0 },
     orders: [], links: [], resolved: [], sprints: [], records: [], looseEnds: { count: 0, rows: [] },
+    proposals: null,     // federation proposals {incoming, outgoing, malformed?}, metadata only; null when the repo is not federated (WO-212)
     cards: [], rulings: [], controls: [], notes: [], tabs: ["decisions"], problems: [], copy: "", errors: [], canary: { total: null, at: null },
     views: [],           // the repo's own views, [{name, v}]; theme: the repo's theme.css version or null; ext: its providers' output by name (WO-153/S6)
     theme: null, ext: {},
@@ -28,6 +29,7 @@ export function adapt(raw) {
   for (const k of ["version", "engine", "name", "where", "host", "port", "now", "counts", "orders", "links", "records", "looseEnds",
     "cards", "rulings", "controls", "notes", "tabs", "problems", "copy", "errors", "canary", "views", "theme", "ext"]) if (raw[k] !== undefined) out[k] = raw[k];
   for (const k of ["hub", "tab", "repos", "repoError"]) if (raw[k] !== undefined) out[k] = raw[k];   // a hub's (WO-153/S7)
+  out.proposals = raw.proposals || null;   // absent: not federated, so no Proposals view
   out.resolved = (raw.resolved || []).map((r) => ({ id: r.id, title: r.title, sev: r.sev, released: r.released || "", path: r.path || "" }));
   out.sprints = (raw.sprints || []).map((s) => ({ ...s, at: Date.parse(s.last || s.started || "") || 0 }));
   if (raw.actions) out.pending = raw.actions.map((a) => ({ id: a.id, orderId: a.order, kind: a.kind, value: a.value, ts: Date.parse(a.at) || 0, read: !!a.read, stale: !!a.stale }));
@@ -110,6 +112,7 @@ function signatures(v, st) {
   for (const [k, v] of Object.entries(st.ext)) m.set("x:" + k, JSON.stringify(v));   // `changes.has("x:<provider>")`
   m.set("problems", JSON.stringify([st.problems, st.errors]));
   m.set("looseEnds", JSON.stringify(st.looseEnds));
+  m.set("proposals", JSON.stringify(st.proposals));
   m.set("canary", JSON.stringify(st.canary));
   m.set("hub", JSON.stringify([st.hub, st.tab, st.repos, st.repoError]));
   m.set("conn", st.conn);
@@ -255,6 +258,9 @@ export const SPRINT_LABEL = { running: "Running", closing: "Stopping", gate: "Ne
 export const canAccept = (o) => !!o && !!o.acceptable;
 export const canSendBack = (o) => !!o && !!o.sendable;
 export const acceptCount = () => store.orders().filter(canAccept).length;
+
+/* Proposals (WO-212): the incoming ones waiting on the owner and not already asked about. */
+export const proposalCount = () => (store.state.proposals?.incoming || []).filter((p) => p.state === "pending" && !store.state.pending.some((a) => a.orderId === p.id)).length;
 
 export function completionText(o) {
   if (!o.total) return "";

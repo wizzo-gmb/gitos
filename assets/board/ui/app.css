@@ -233,6 +233,10 @@
   .sp-note { color: var(--ink-3); font-size: var(--t-sm); text-wrap: pretty; }
   .sp-sub { font: 650 var(--t-xs)/1.3 var(--font-sans); color: var(--ink-3); letter-spacing: .02em; }
 
+  /* proposals: two lists, each under its heading */
+  .pr-sec { display: flex; flex-direction: column; gap: var(--s-2); margin-bottom: var(--s-5); min-width: 0; }
+  .pr-sec > h2 { font: 650 var(--t-sm)/1.3 var(--font-sans); color: var(--ink-3); letter-spacing: .02em; }
+
   /* sprints that are not running: the same rows under their own heading, closed until opened */
   .sp-idle-sec { display: flex; flex-direction: column; gap: var(--s-2); margin-top: var(--s-4); min-width: 0; }
   .sp-idle-sec > h2 { font: 650 var(--t-sm)/1.3 var(--font-sans); color: var(--ink-3); letter-spacing: .02em; }

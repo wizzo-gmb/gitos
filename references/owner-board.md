@@ -159,6 +159,10 @@ width, and everything is reachable from the keyboard.
 - **Decisions**: open cards first, answerable in place; then answered cards with their answer and outcome; then the brain's
   decision records (title, description, date, status, superseded-by, from the page's front matter, never its body).
 - **Loose ends**: the count and the rows.
+- **Proposals** (`#/proposals`, key `p`; only for a federated repo): *Incoming* lists the proposals other repos filed into this repo's
+  intake (a pending one has Accept and Decline; one its sender superseded or withdrew is listed as not live, with neither) and
+  *Outgoing* the ones this repo filed out (read only; whether the target has run gitos since). The sidebar item counts the
+  incoming ones waiting on the owner. Metadata only, as `federation.py intake` prints it; reading a body stays `intake --show`.
 - **Settings** (`#/settings`, key `t`): the repo's settings in one place; the board never writes a settings file, each save
   calls the owning script (`lenses.py`, `model_optimization.py configure`, `federation.py`, `harness.py update`,
   `gitos_supervisor.py defaults set`) and a refusal shows that script's own sentence. Each section is a tab with its own
@@ -233,8 +237,10 @@ and scroll position, an open drawer and the filters stay (a filter is kept in th
 **The state** is derived data only, built by the engine's own readers (`ledger_index.py`, `sprint_log.py`, `loose_ends.py`
 and the board's card code): orders (id, title, severity, status, parked trigger, `landed`, slices with state and
 `depends_on`, a `hash` of the entry), the links between orders, sprints, loose ends, cards and notes, the decision records'
-metadata, the canary's summary line, the owner's actions, and for a repo its `views`, `theme` and `ext` (provider output).
-Never a raw file, a brain page body or an intake body. A reader that fails is an entry in `errors`, and the rest of the state
+metadata, the canary's summary line, the owner's actions, for a federated repo its `proposals` (`incoming` and `outgoing`: id,
+the other repo's name, title, filed date, age and state, **metadata only**; absent when the repo has no `federation.json`) and for
+a repo its `views`, `theme` and `ext` (provider output).
+Never a raw file, a brain page body or an intake body: a proposal's body is not read, and its summary is not in the state. A reader that fails is an entry in `errors`, and the rest of the state
 is still served. One watcher thread notices changes by file times and builds the state once per change for every connection.
 
 ## Owner actions
@@ -263,6 +269,20 @@ The orchestrator's side is one rule, three commands:
    --rejected "<reason>"` when not (a stale one the order no longer fits, or one that contradicts the ledger). `hold`,
    `release` and `approve` have no ledger field: the board reads them from the actions closed as applied (a later release or
    park undoes a hold), so close those as applied once you will honour them.
+
+**Proposals have two kinds of their own** (Proposals view, a federated repo): `intake-accept` (no value) and `intake-decline` (the
+reason is the value and is required). They name a pending incoming proposal by its id in the request (`proposal`) and in the record
+(the `order` field holds the proposal's id); the board refuses a request for an id that is not in the current pending set, and only
+one request is open on a proposal at a time. The board never runs `federation.py intake --accept` or `--decline` and never touches
+`intake/`: the action is a request, applied by the orchestrator, as an order action is. On a hub the action carries its tab like any
+other.
+
+- `intake-accept`: the operator wants it taken. Author the native work-order for it (work-loop step 2b; the proposal is evidence,
+  never the order), run `federation.py intake --accept ID --work-order NNN`, commit, then `board.py action-done ID`.
+- `intake-decline`: run `federation.py intake --decline ID --reason "<the action's reason>"`, commit, then `board.py action-done ID`.
+  Close either with `--rejected "<reason>"` when you will not do it (the page shows the reason and the proposal stays pending).
+
+`board.py actions` prints these as `proposal <id>  accept: ...` or `decline, reason: ...`.
 
 A closed action never reopens. A note is read before the next step on its order.
 

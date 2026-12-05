@@ -3971,10 +3971,15 @@ def open_owner_actions(home: Path, now: "datetime | None" = None) -> list[dict]:
         return []
 
 
+def _owner_action_subject(a: dict) -> str:
+    """What an owner action is about: an intake-accept / intake-decline names a proposal (its id is in `order`), the rest an order."""
+    return f"proposal {a['order'][:8]}" if a["kind"] in ("intake-accept", "intake-decline") else f"WO-{a['order']}"
+
+
 def owner_action_items(home: Path, now: "datetime | None" = None) -> list[dict]:
     """Advisory `owner-action-open` for each open owner action older than OWNER_ACTION_MINUTES."""
-    return [{"kind": "owner-action-open", "advisory": True, "wo": f"WO-{a['order']}", "action": a["id"], "age": a["age"],
-             "finding": f"WO-{a['order']} {a['kind']} left by the owner {a['age']} min ago is still open -> run "
+    return [{"kind": "owner-action-open", "advisory": True, "wo": _owner_action_subject(a), "action": a["id"], "age": a["age"],
+             "finding": f"{_owner_action_subject(a)} {a['kind']} left by the owner {a['age']} min ago is still open -> run "
                         f"`board.py actions{' --tab ' + a['tab'] if a['tab'] else ''}`, apply it to the ledger, then "
                         f"`board.py action-done {a['id']}{' --tab ' + a['tab'] if a['tab'] else ''}`"}
             for a in open_owner_actions(home, now) if a["age"] > OWNER_ACTION_MINUTES]

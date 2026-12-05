@@ -37,7 +37,9 @@ The outbound confirm for a cross-file is a hard rule in `references/roles/orches
    waits on a named event becomes a parked work-order here).
    Then **commit** the arrival and the
    disposition — `intake/` is git-tracked evidence and an uncommitted proposal is lost on the next
-   clone. → `references/federation.md` → *Intake*.
+   clone. → `references/federation.md` → *Intake*. The owner can also ask for an accept or a decline from the board's Proposals
+   view: those arrive as `board.py actions` (`intake-accept`, `intake-decline`), a request to carry out as above and close with
+   `board.py action-done` (`references/owner-board.md` → *Owner actions*).
    *Gate:* **nothing foreign becomes active here without the operator** — the proposal is evidence,
    the work-order this repo authored is the board item, and the two are never the same file.
 

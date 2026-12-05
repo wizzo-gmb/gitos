@@ -143,7 +143,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import NamedTuple
 
-BOARD_VERSION = 36
+BOARD_VERSION = 37
 DEFAULT_HOST = "127.0.0.1"
 PORT_LO, PORT_HI = 8800, 8999
 BASE_TABS = ("decisions",)
@@ -153,11 +153,14 @@ KINDS = ("decision", "plan", "send")
 GO = {"plan": "apply", "send": "send"}
 MAX_BODY = 64 * 1024
 MAX_NOTE = 4000
-ACTION_KINDS = ("severity", "park", "unpark", "hold", "release", "approve", "note", "accept", "send-back")
+INTAKE_KINDS = ("intake-accept", "intake-decline")   # a request about a federation proposal (WO-212): the record's `order` is the proposal's id
+ACTION_KINDS = ("severity", "park", "unpark", "hold", "release", "approve", "note", "accept", "send-back") + INTAKE_KINDS
 ACTION_SEVERITY = ("critical", "high", "medium", "low")
 MAX_OPEN_ACTIONS = 200                               # open owner actions; the next is refused until the orchestrator closes some
 ACTIONS_DONE_SHOWN = 20                              # the newest closed actions the state lists (for the toast and the drawer)
 ORDER_ID_RE = re.compile(r"^\d{3}$")
+PROPOSAL_ID_RE = re.compile(r"^[0-9a-f]{32}$")
+PROPOSALS_SHOWN = 50                                 # incoming (pending) and outgoing proposals the state lists, each; the newest first
 HASH16_RE = re.compile(r"^[0-9a-f]{16}$")
 VERSION_RE = re.compile(r"^[0-9a-f]{6}\.\d{1,9}$")
 INBOX_KEYS = ("tab", "title", "body", "options", "ref", "group")
@@ -761,7 +764,7 @@ def read_actions(problems: list) -> list:
     acts, ids = [], set()
     for n, e in enumerate(read_jsonl("actions.jsonl", ("id", "order", "kind"), problems), 1):
         v = e.get("value")
-        if not (ID_RE.fullmatch(e["id"]) and ORDER_ID_RE.fullmatch(e["order"]) and e["kind"] in ACTION_KINDS
+        if not (ID_RE.fullmatch(e["id"]) and e["kind"] in ACTION_KINDS and (PROPOSAL_ID_RE if e["kind"] in INTAKE_KINDS else ORDER_ID_RE).fullmatch(e["order"])
                 and (v is None or isinstance(v, str)) and e["id"] not in ids):
             problems.append(f"actions.jsonl entry {n} is not an owner action")
             continue
@@ -870,6 +873,9 @@ def action_view(acts: list) -> dict:
 def action_line(a: dict) -> str:
     """One open action as the orchestrator reads it: the order, what is asked, the state the owner saw."""
     v = clean(a["value"] or "")
+    if a["kind"] in INTAKE_KINDS:
+        what = "accept: author a native work-order, then `federation.py intake --accept ID --work-order NNN`" if a["kind"] == "intake-accept" else f"decline, reason: {v}"
+        return f"{a['id']}  " + (f"[{a['tab']}] " if a.get("tab") else "") + f"proposal {a['order']}  {what}  (saw state {a['version'] or '-'})  {a['at']}"
     what = {"severity": f"severity -> {v}", "park": f"park until: {v}", "note": f"note: {v}", "accept": "accept (the owner accepts the landed work)",
             "send-back": f"send back: {v}"}.get(a["kind"], a["kind"])
     seen = f"saw state {a['hash'] or '-'} at {a['version'] or '-'}" + ("; the order had changed since" if a["stale"] else "")
@@ -1679,6 +1685,40 @@ def build_records(home: Path, errors: list) -> list:
     return out
 
 
+def build_proposals(home: Path, errors: list) -> dict:
+    """The federation proposals of this repo as METADATA ONLY (WO-212): {"proposals": {"incoming": [...], "outgoing": [...]}}, or
+    {} when the repo is not federated (no `federation.json`: no key, so no view). Read in this process from `federation.py`'s own
+    readers (`list_intake` stops at the proposal's header, so no body is ever read; `outbound_view` reads this repo's own
+    outbox) and taken through its human rendering, because the machine one withholds the sender's name and the title, which are
+    what the owner reads. A reader that fails is an entry in `errors` and an empty list. The board never accepts or declines."""
+    fed = engine("federation.py")
+    if fed.read_federation(home) is None:
+        return {}
+    unq = lambda x, n=200: clean(x)[:n].strip('"')                  # the engine's rendering delimits a foreign span with quotes; the page marks it itself
+    day = lambda x: clean(x)[:10]
+    out: dict = {"incoming": [], "outgoing": []}
+    try:
+        view = fed.emit_human(fed.list_intake(home))
+        for p in sorted(view["pending"], key=lambda x: x.get("age_seconds", 0))[:PROPOSALS_SHOWN]:
+            out["incoming"].append({"id": p["proposal_id"], "from": unq(p["sender_name"], 60), "title": unq(p["title"]), "filed": day(unq(p["filed"])),
+                                    "ageDays": None if p.get("age_seconds") is None else p["age_seconds"] // 86400, "overdue": bool(p.get("overdue")),
+                                    "registered": bool(p.get("sender_registered")), "state": "pending"})
+        for m in view["marked"][:PROPOSALS_SHOWN]:
+            out["incoming"].append({"id": m["proposal_id"], "from": unq(m["sender_name"], 60), "title": unq(m["title"]), "filed": "", "ageDays": None,
+                                    "overdue": False, "registered": True, "state": clean(m["state"])[:20]})
+        out["malformed"] = len(view["malformed"])
+    except Exception as e:
+        _fail(errors, "proposals", e, "intake")
+    try:
+        for r in fed.emit_human(fed.outbound_view(home))[:PROPOSALS_SHOWN]:
+            secs = fed.age_seconds(r.get("sent"))
+            out["outgoing"].append({"id": r["proposal_id"], "to": unq(r.get("target_name", ""), 60), "title": unq(r.get("title", "")), "sent": day(r.get("sent", "")),
+                                    "ageDays": None if secs is None else int(secs // 86400), "unseen": bool(r.get("unseen")), "state": "error" if r.get("error") else "delivered"})
+    except Exception as e:
+        _fail(errors, "proposals", e, "outbox")
+    return {"proposals": out}
+
+
 def work_state(home: "Path | None", cards: list, tab: "str | None" = None, missing: str = "") -> dict:
     """What the live state holds beside the board's own cards (WO-153). Each part is read through the engine's reader of that
     file; a part that raises is an entry in `errors` and stays empty, never an exception. `tab` None is the board's own home;
@@ -1710,7 +1750,8 @@ def work_state(home: "Path | None", cards: list, tab: "str | None" = None, missi
         errors.append({"section": "engine", "error": "the engine's scripts (ledger_index.py and the other readers) were not found"})
         return out
     for name, fn in (("orders", lambda: build_orders(home, errors)), ("sprints", lambda: {"sprints": build_sprints(home, cards, errors)}),
-                     ("looseEnds", lambda: {"looseEnds": build_loose_ends(home)}), ("records", lambda: {"records": build_records(home, errors)})):
+                     ("looseEnds", lambda: {"looseEnds": build_loose_ends(home)}), ("records", lambda: {"records": build_records(home, errors)}),
+                     ("proposals", lambda: build_proposals(home, errors))):
         try:
             out.update(fn())
         except Exception as e:
@@ -1861,7 +1902,8 @@ def _entries(path: Path, out: list) -> list:
 def _home_signature(home: Path, out: list) -> tuple:
     """Add (path, mtime, size) of what a ledger home's state is built from to `out` (the home, its work-orders and their slices,
     resolved, the sprint folders and claims, the brain's decision pages, the rulings record); -> which sprint drivers are alive."""
-    for d in (home, home / "work-orders" / "resolved", home / "sprint" / "claims", home / "brain" / "wiki" / "decisions", home / "assessments" / "rulings"):
+    for d in (home, home / "work-orders" / "resolved", home / "sprint" / "claims", home / "brain" / "wiki" / "decisions", home / "assessments" / "rulings",
+              home / "intake", home / "intake" / "accepted", home / "intake" / "declined", home / "outbox"):
         _entries(d, out)
     for d in _entries(home / "work-orders", out):
         if d.name != "resolved":
@@ -3522,6 +3564,8 @@ class Handler(BaseHTTPRequestHandler):
         kind, order = body.get("kind"), body.get("order")
         if kind not in ACTION_KINDS:
             return self._err(400, "not an action the board knows")
+        if kind in INTAKE_KINDS:
+            return self._intake_action(body, client)
         if not isinstance(order, str) or not ORDER_ID_RE.fullmatch(order):
             return self._err(404, "no such order")
         tab = body.get("tab")
@@ -3564,6 +3608,42 @@ class Handler(BaseHTTPRequestHandler):
                                                 "hash": seen, "stale": not hmac.compare_digest(seen, str(o.get("hash"))),
                                                 "at": iso(dt), "via": "board"}, **({"tab": tab} if tab else {}), **client))
         return self._send(200, json.dumps({"ok": True, "id": aid}))
+
+    def _intake_action(self, body: dict, client: dict):
+        """An owner request about a federation proposal (WO-212): `intake-accept` (no value) or `intake-decline` (a reason). It names a proposal
+        that is pending in the live state now, one open request at a time. Recorded like an order action, the proposal's id in `order`;
+        the board never runs the federation command and never touches intake/."""
+        kind, pid, value = body.get("kind"), body.get("proposal"), body.get("value")
+        if not isinstance(pid, str) or not PROPOSAL_ID_RE.fullmatch(pid):
+            return self._err(404, "no such proposal")
+        tab = body.get("tab")
+        if tab is not None and (not isinstance(tab, str) or tab not in routes()):
+            return self._err(404, "no such repo tab")
+        st = json.loads((self.live.kid(tab) if tab else self.live).refresh()[1])
+        if not any(x.get("id") == pid and x.get("state") == "pending" for x in (st.get("proposals") or {}).get("incoming", [])):
+            return self._err(404, "no such pending proposal")
+        if kind == "intake-decline":
+            if not isinstance(value, str) or not value.strip():
+                return self._err(400, "a decline needs a reason")
+            value = value.strip()[:MAX_NOTE]
+        elif value is not None:
+            return self._err(400, "this action takes no value")
+        version = body.get("version")
+        if not isinstance(version, str) or not VERSION_RE.fullmatch(version):
+            return self._err(400, "the action must name the state the owner saw")
+        with file_lock():
+            acts = acts_of(read_actions([]), tab)
+            if sum(1 for a in acts if not a["closed"]) >= MAX_OPEN_ACTIONS:
+                return self._err(429, "too many open actions; the orchestrator has to close some")
+            if any(a["order"] == pid and not a["closed"] and a["kind"] in INTAKE_KINDS for a in acts):
+                return self._err(409, "an accept or a decline on this proposal is already waiting for the orchestrator")
+            dt = now_dt()
+            aid = dt.strftime("%Y%m%d-%H%M%S-%f") + "-" + secrets.token_hex(2)
+            rec = {"id": aid, "order": pid, "kind": kind, "value": value, "version": version, "hash": "", "stale": False, "at": iso(dt), "via": "board"}
+            if tab:
+                rec["tab"] = tab                                   # on a hub, the repo the request was asked in
+            append_jsonl("actions.jsonl", dict(rec, **client))
+        return self._send(200, json.dumps({"id": aid, "ok": True}))
 
     def _answer(self, body: dict, client: dict):
         cid = body.get("card")

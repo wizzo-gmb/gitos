@@ -18,6 +18,12 @@ version exists in the range `(min_compatible_engine, target_version]`.
 
 ---
 
+## v88 — 2026-12-05
+breaking: no
+
+- Owner board: a Proposals view (federated repos only) lists incoming and outgoing federation proposals as metadata; Accept and Decline on an incoming one are owner actions (`intake-accept`, `intake-decline`) the orchestrator carries out; BOARD_VERSION 37 (WO-212)
+- Canary: an open intake action is worded as a proposal in `owner-action-open` (WO-212)
+
 ## v87 — 2026-12-04
 breaking: no
 

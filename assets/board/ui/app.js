@@ -2,7 +2,7 @@
    indicator and the toasts for live events. It mounts each view as a custom element; a view is one row of ENGINE. */
 import { h, icon, setText, viewTransition, toast, fuzzy, LABELS } from "./ui.js";
 import "./graph.js";
-import { store, acceptCount } from "./store.js";
+import { store, acceptCount, proposalCount } from "./store.js";
 import { route, go, openOrder, viewHash, hashOf } from "./shared.js";
 import { createOrderPanel } from "./drawer.js";
 import { actionLabel, orderActionItems } from "./actions.js";
@@ -17,6 +17,7 @@ const ENGINE = [
   { path: "sprints", tag: "gb-view-sprints", load: () => import("./views/sprints.js"), label: "Sprints", icon: "sprint", crumb: ["Sprints"], key: "s", count: () => store.state.sprints.filter((s) => s.state === "running" || s.state === "closing").length },
   { path: "decisions", tag: "gb-view-decisions", load: () => import("./views/decisions.js"), label: "Decisions", icon: "decision", crumb: ["Decisions"], key: "d", tabs: true },
   { path: "loose-ends", tag: "gb-view-loose-ends", load: () => import("./views/loose-ends.js"), label: "Loose ends", icon: "inbox", crumb: ["Loose ends"], key: "e", count: () => store.state.looseEnds.count },
+  { path: "proposals", tag: "gb-view-proposals", load: () => import("./views/proposals.js"), label: "Proposals", icon: "inbox", crumb: ["Proposals"], key: "p", count: proposalCount, hot: true, show: () => !!store.state.proposals },
   { path: "managed", tag: "gb-view-managed", load: () => import("./views/managed.js"), label: "Managed windows", icon: "layers", crumb: ["Managed windows"], key: "m" },
   { path: "settings", tag: "gb-view-settings", load: () => import("./views/settings.js"), label: "Settings", icon: "layers", crumb: ["Settings"], key: "t" },
 ];
@@ -74,7 +75,7 @@ addEventListener("error", (e) => {
 
 /* The view a path names: an engine view, or one of the repo's own (`repo/<name>`) the board lists. */
 function defFor(path) {
-  if (defs.has(path)) return defs.get(path);
+  if (defs.has(path)) return defs.get(path).show?.() === false ? null : defs.get(path);   // `show`: a view that exists only while its state does (Proposals: a federated repo)
   if (path === HUBDEF.path) return store.state.hub ? HUBDEF : null;
   const m = /^repo\/([a-z0-9-]{1,32})$/.exec(path);
   return m && store.state.views.some((v) => v.name === m[1]) ? repoDef(m[1]) : null;
@@ -134,6 +135,7 @@ function navItems() {
     for (const r of st.repos) if (TAB.test(r.tab)) items.push({ id: "hub:" + r.tab, abs: true, scope: r.tab, path: "work/list", label: r.name || r.tab, icon: "folder", group: "Repos", count: null, key: "" });
   }
   for (const d of ENGINE) {
+    if (d.show && !d.show()) continue;
     if (d.tabs) st.tabs.forEach((t, i) => items.push({ id: `${d.path}:${t}`, path: d.path, query: i ? "tab=" + t : "", tab: t, label: i ? label(t) + " decisions" : d.label, icon: d.icon, sub: !!i, count: () => needs(t), hot: true, key: i ? "" : d.key }));
     else items.push({ id: d.path, path: d.path, query: "", label: d.label, icon: d.icon, group: d.group, count: d.count, hot: d.hot, key: d.key });
   }
@@ -318,7 +320,7 @@ function liveToasts() {
   const out = [];
   // an owner action the orchestrator closed: applied, or why not (first, so the three-toast limit never hides it)
   for (const d of st.log) if (was.actions.has(d.id) && !now.actions.has(d.id)) {
-    const what = `${actionLabel(d)} on WO-${d.orderId}`;
+    const what = `${actionLabel(d)} on ${/^\d+$/.test(d.orderId) ? "WO-" + d.orderId : "proposal " + String(d.orderId).slice(0, 8)}`;
     out.push(d.outcome === "rejected" ? { title: `Not applied: ${what}`, body: d.reason || "The orchestrator rejected it.", kind: "warn", icon: "alert" } : { title: `Applied: ${what}`, body: "The ledger now reflects it.", kind: "action", icon: "checkc" });
   }
   for (const [k, v] of now.slices) if (v === "landed" && was.slices.has(k) && was.slices.get(k) !== "landed") out.push({ title: `WO-${k.split("/")[0]} ${k.split("/")[1]} landed`, body: store.slice(k)?.title, kind: "landed", icon: "checkc" });
@@ -364,7 +366,7 @@ function showShortcuts() {
   const dlg = h("dialog", { class: "dlg", "aria-label": "Keyboard shortcuts" },
     h("div", { class: "dlg-head" }, h("h2", null, "Keyboard shortcuts"), h("p", null, "Press ? any time to see this.")),
     h("div", { class: "dlg-body" }, h("dl", { class: "kb-grid" },
-      ...row(["Ctrl", "K"], "Command palette"), ...row(["/"], "Focus the search box, where a view has one"), ...ENGINE.filter((d) => d.key).flatMap((d) => row(["g", d.key], `Go to ${d.label.toLowerCase()}`)),
+      ...row(["Ctrl", "K"], "Command palette"), ...row(["/"], "Focus the search box, where a view has one"), ...ENGINE.filter((d) => d.key && d.show?.() !== false).flatMap((d) => row(["g", d.key], `Go to ${d.label.toLowerCase()}`)),
       ...(store.state.hub ? row(["g", "a"], "Go to all repos") : []), ...row(["t"], "Toggle light and dark"), ...row(["Esc"], "Close the drawer, palette or dialog"))),
     h("div", { class: "dlg-foot" }, h("button", { class: "btn primary", type: "button", onclick: () => dlg.close() }, "Done")));
   dlg.addEventListener("close", () => dlg.remove());
@@ -382,7 +384,7 @@ addEventListener("keydown", (e) => {
   if (gPending && Date.now() - gPending < 900) {
     gPending = 0; const k = e.key.toLowerCase();
     if (k === HUBDEF.key && store.state.hub) { e.preventDefault(); go("all", null); return; }
-    const d = ENGINE.find((x) => x.key === k); if (d) { e.preventDefault(); go(d.path); } return;
+    const d = ENGINE.find((x) => x.key === k && x.show?.() !== false); if (d) { e.preventDefault(); go(d.path); } return;
   }
   if (e.key === "g") gPending = Date.now();
 });
