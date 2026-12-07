@@ -39,7 +39,8 @@ owner's answer.
 Budgets and ages are `<home>/upkeep.json` (every value overridable; the file is optional): RESUME `resume_chars` 8000, a line `line_chars` 400, a
 semantic page `page_chars` 10000, a role's start-up total `role_chars` 40000, a role's on-demand total `ondemand_chars` 120000, growth `growth_pct` 25 over `growth_rotations` 3, `directive_days` 14,
 `review_days` 60, `history_rotations` 20, `pass_rotations` 5; `protected` (the home's own protected class, items `{id, text}`); `lessons` (area to
-page, below). The tool never opens a settings file and never writes an external store.
+page, below); `rotation.window_tokens` (the compaction window the rotation rule measures, `400000`, `400k` or `1m`; the driver's `--autocompact` and
+`CLAUDE_CODE_AUTO_COMPACT_WINDOW` outrank it, else 400000: `references/orchestrator/checkpoint.md`, trigger 5). The tool never opens a settings file and never writes an external store.
 
 **Two totals per role.** The start-up total counts the stores a session reads at start (the canary's start-up manifest: the core standing-rules page, RESUME and the like); it is checked against `role_chars` and is the baseline of `growth`. The harness memory index (`MEMORY.md`) is a start-up store; the other files of that memory folder are on-demand (the harness opens them only when relevant). The topic pages the core page links are **on-demand**: opened when the work needs them, so they are summed apart, checked against `ondemand_chars` as their own advisory (`role:<role>:on-demand`, which never triggers the rotation pass), and left out of the history. They keep every per-page check (keys, review dates, line and page budgets). `check --json` carries `roles` (start-up) and `ondemand`.
 

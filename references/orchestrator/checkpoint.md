@@ -77,32 +77,31 @@ running process that has no row. <!-- rule:background-sweep -->
    (Plus the one that already existed: a **second marker slip in the same window** —
    SKILL.md → *Canary* → *Slippage protocol*.)
 
-5. **A second compaction in the window** (a manual `/compact` counts like an automatic one), **or a context past its budget**
-   (110 % of the window, read from the transcript at a turn end by the same hook; `references/managed.md`, *Rotation*). Shipped, and measured by a hook: a `SessionStart`
-   hook matched on `compact|clear|resume` (`scripts/compact_restore.py`) counts its own compaction runs per
-   session, which is the number of compactions that session has had, and at the second it prints the rotation
-   line into the compacted context. The same hook restores `RESUME.md`, its freshness, the
+5. **A context at 75 % of the compaction window, after the second compaction in the window** (a manual `/compact` counts like an
+   automatic one). One rule for a plain, a managed and a sprint window: the first and second compactions are survived (the restore
+   hook restores after each, and the second says so in one line); once the session has compacted twice, the `Stop` hook reads the
+   context size from the transcript at every turn end and, at 75 % of the window, tells the window to rotate before a third
+   compaction can happen. A plain window gets one line (context N of W tokens: checkpoint now and offer a fresh window), at most
+   once per tenth of the window; a managed or sprint window runs its rotation path (`references/managed.md`, *Rotation*). The window
+   is, in order: `GITOS_WINDOW_TOKENS` (the driver's), the client's own `CLAUDE_CODE_AUTO_COMPACT_WINDOW` (a hook inherits the
+   client's environment), `rotation.window_tokens` in the home's `upkeep.json` (`400000`, `400k` or `1m`), else 400000; the line names the window it used, so
+   set one of them when the session's window is not 400000. A context past 110 % of the window rotates a managed or sprint session
+   whatever its compaction count (the safety net). The same hook restores `RESUME.md`, its freshness, the
    standing-rules pointer, live facts (branch, worktrees, open orders) and this repo's federation
    heartbeat after every compaction, and does the same on `/clear` without counting it. A `Stop`
    entry of the same hook asks once when an order has landed unresolved, an implementer's notes wait for adjudication, or `RESUME.md` is
-   behind the ledger; it fires only after a reply that opens with your orchestrator marker, and is silent
-   in a linked worktree. Nothing here triggers compaction: a hook or model cannot, and the hook
-   reads no transcript.
+   behind the ledger, and (trigger 1) once per resolved order when nothing is in flight, a seam line to checkpoint and offer a fresh window; it fires only after a reply that opens with your orchestrator marker, and is silent
+   in a linked worktree. Nothing here triggers compaction: a hook or model cannot.
 
    After a compaction or a clear, re-read the router (`SKILL.md`) and your role brief in full
    before the next action: the hook's first line asks for it, because a compaction keeps only
    the start of the skill and a summary of the brief, and a clear keeps neither.
 
-**One trigger is NOT shipped, because you cannot measure it.** A *context-size estimate past a
-threshold* requires the session to observe its own context. The installed client exposes context-window
-usage to the status line, not to the conversation or to a hook, and the session transcript's
-on-disk format is internal and version-unstable. **A trigger you cannot measure is a wish — do not
-act on one**, and do not infer your own context size in order to fire a trigger that does not
-exist. If the operator *tells* you a compaction happened, that is their observation and trigger 2
-or 3 usually applies anyway. The restore hook can be switched off (`disableAllHooks`); without it
-the second-compaction trigger does not fire.
+**Do not estimate your own size.** The hook measures it (trigger 5) and tells you; a size you infer yourself is a wish. If the
+operator *tells* you a compaction happened, that is their observation. The restore hook can be switched off (`disableAllHooks`);
+without it none of the compaction-based triggers fires.
 
-**On a trigger in sprint mode** (`sprint.md`): only the second compaction and a second marker slip rotate a sprint. Checkpoint
+**On a trigger in sprint mode** (`sprint.md`): only the 75 % rule of trigger 5 (and the 110 % safety net) and a second marker slip rotate a sprint. Checkpoint
 first (into `<home>/sprint/STATE.md`, never `RESUME.md`), then write `<home>/sprint/ROTATE` (one line, the reason) and end the session. There is no line to the operator and no
 window for them to open: the driver closes the session and starts a fresh one, which reads `<home>/sprint/STATE.md` (and `RESUME.md` for the rest).
 

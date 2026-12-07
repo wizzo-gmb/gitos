@@ -6,7 +6,7 @@
 
 Run it in a Windows terminal, or add --window to get it in a new visible PowerShell window. It launches an interactive Claude session
 in the repo root, the same orchestrator the operator would open by hand, and the operator works in it. The driver only keeps its
-context healthy: at the session's second compaction a rotation is marked pending; at the next turn end (the `Stop` hook, the session
+context healthy: at 75 % of the window after the session's second compaction a rotation is marked pending; at the next turn end (the `Stop` hook, the session
 idle) the session writes a one-line notice, checkpoints `<home>/RESUME.md` and writes `<home>/managed/ROTATE-orchestrator`; the driver
 waits until the session's log is still (a reply is never cut), closes it with `/exit` and starts a fresh session whose prompt says to
 resume from RESUME.md. The operator ends the window by exiting the session. The log is `<home>/managed/log-orchestrator.jsonl`; its
@@ -57,7 +57,7 @@ def start_prompt(skill_dir: Path = SKILL_DIR) -> str:
     s = Path(skill_dir).as_posix()
     return (f"/gitos resume, managed orchestrator window: started by gitos-orchestrator.py, the operator is here and types in this window. "
             f"The gitos skill is at {s}; read {s}/SKILL.md and open as the orchestrator: read RESUME.md first and fold an unfolded "
-            f"sprint/STATE.md into it. This window rotates itself at its second compaction: at the end of a turn the harness asks you for a "
+            f"sprint/STATE.md into it. This window rotates itself at 75 % of its compaction window after its second compaction: at the end of a turn the harness asks you for a "
             f"one-line notice, a RESUME.md checkpoint and a rotate signal; do exactly that when asked, and never stop in the middle of a turn "
             f"for it. Keep the role marker line as the first line of every reply.")
 
@@ -66,7 +66,7 @@ def resume_prompt(rotation: int, skill_dir: Path = SKILL_DIR) -> str:
     """The prompt of a session that follows a rotation: resume from the checkpoint the session before it wrote."""
     s = Path(skill_dir).as_posix()
     return (f"/gitos resume, managed orchestrator window, a fresh session after rotation {rotation}: the earlier session rotated at its "
-            f"second compaction and checkpointed RESUME.md. The gitos skill is at {s}; read {s}/SKILL.md, then read RESUME.md first, fold an "
+            f"context limit (75 % of the window) and checkpointed RESUME.md. The gitos skill is at {s}; read {s}/SKILL.md, then read RESUME.md first, fold an "
             f"unfolded sprint/STATE.md into it, say in one line that this is a fresh window resumed from RESUME.md, and carry on from its "
             f"next action. The same rotation rule holds: when the harness asks at a turn end for a notice, a checkpoint and a rotate "
             f"signal, do exactly that. Keep the role marker line as the first line of every reply.")

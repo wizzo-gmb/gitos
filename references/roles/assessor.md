@@ -141,7 +141,7 @@ are the operator's to approve through the orchestrator.
 ## Managed window and the resume file
 
 The operator may start you with `scripts/gitos-assessor.py` instead of a bare window (`references/managed.md`): the same read-only
-role in an interactive window that the harness rotates at the session's second compaction. The environment then carries
+role in an interactive window that the harness rotates at 75 % of its compaction window after the second compaction. The environment then carries
 `GITOS_MANAGED_ROLE=assessor`. The driver starts **side mode** by default; `--assessment` starts assessment mode. Only
 assessment mode is refused, at launch and at every rotation, while a sprint runs or `<home>/sprint/STATE.md` is unfolded
 (the rule in *First action*). A side window is never refused for a sprint. At each rotation the driver runs the memory keeper over the stores you read (`references/upkeep.md`).
@@ -201,7 +201,7 @@ does, after `side_assessor.py verify-ruling`. Ask-ledger and timing mechanics ar
 or a `framed:` date older than 14 days, do a **first framing**: read the goal sources, the brain, and the rulings record
 (`assessments/rulings/`), then write the resume file. Otherwise **maintain**: read the resume file, check it against the
 goal sources and what has landed, update it, and read nothing else unless a source changed. The earlier-assessments rule
-above applies to the report folders only. After your second compaction, say a fresh window is due.
+above applies to the report folders only. At 75 % of the window after your second compaction, say a fresh window is due.
 
 **Goal sources** are found, not assumed: `<home>/goal-sources.json` when present, then `HANDOFF.md` acceptance criteria, the
 brain's decisions, concepts and standing rules, plan, roadmap, map or scope documents those link to. Open orders are work,

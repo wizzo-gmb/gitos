@@ -12,7 +12,7 @@ session name. Both windows accept messages from other local sessions (`--setting
 
 Run it in a Windows terminal, or add --window to get it in a new visible PowerShell window. It launches an interactive Claude session
 in the repo root, the same read-only assessor the operator would open by hand (`references/roles/assessor.md`), and the operator works
-in it. The driver only keeps its context healthy: at the session's second compaction a rotation is marked pending; at the next turn end
+in it. The driver only keeps its context healthy: at 75 % of the window after the session's second compaction a rotation is marked pending; at the next turn end
 (the `Stop` hook, the session idle) the session writes a one-line notice, checkpoints `<home>/assessments/RESUME.md` (its own resume file:
 the assessment folder, the phase, the open questions for the operator, the findings so far; it is never `<home>/RESUME.md`) and writes
 `<home>/managed/ROTATE-assessor`; the driver waits until the session's log is still (a reply is never cut), closes it with `/exit` and
@@ -80,7 +80,7 @@ def start_prompt(skill_dir: Path = SKILL_DIR) -> str:
             f"The gitos skill is at {s}; read {s}/SKILL.md and open as the assessor ({s}/references/roles/assessor.md): the operator names "
             f"the focus, or it is the whole project against its goal. If assessments/RESUME.md exists and says an assessment is in "
             f"progress, ask the operator in one line whether to continue it. That file is your own resume file, not an earlier report. "
-            f"This window rotates itself at its second compaction: at the end of a turn the harness asks you for a one-line notice, an "
+            f"This window rotates itself at 75 % of its compaction window after its second compaction: at the end of a turn the harness asks you for a one-line notice, an "
             f"assessments/RESUME.md checkpoint and a rotate signal; do exactly that when asked, and never stop in the middle of a turn for "
             f"it. Stay read-only. Keep the role marker line as the first line of every reply.")
 
@@ -89,7 +89,7 @@ def resume_prompt(rotation: int, skill_dir: Path = SKILL_DIR) -> str:
     """The prompt of a session that follows a rotation: resume from the checkpoint the session before it wrote (assessment mode)."""
     s = Path(skill_dir).as_posix()
     return (f"/gitos resume, managed assessor window, a fresh session after rotation {rotation}: the earlier session rotated at its "
-            f"second compaction and checkpointed assessments/RESUME.md. The gitos skill is at {s}; read {s}/SKILL.md and the assessor "
+            f"context limit (75 % of the window) and checkpointed assessments/RESUME.md. The gitos skill is at {s}; read {s}/SKILL.md and the assessor "
             f"brief, then read assessments/RESUME.md first (the assessment folder, the phase, the open questions for the operator, the "
             f"findings so far), say in one line that this is a fresh window resumed from it, and carry on from its phase. Do not open "
             f"earlier reports. The same rotation rule holds: when the harness asks at a turn end for a notice, a checkpoint and a rotate "
@@ -102,7 +102,7 @@ SIDE_RULES = ("This is the side assessor: you are read-only, you rule only on wh
               "GITOS-RULING (SIGNED, RULED x, REFUSED, OWNER or NEED fact) with Serves, Checked by me and Bounds, and record the ruling first "
               "with python {s}/scripts/side_assessor.py record-ruling {h} FILE. A question outside the goal directives, and every project-wide "
               "decision, belongs to the owner: answer OWNER. The message shapes are the docstring of {s}/scripts/side_assessor.py. ")
-SIDE_ROTATION = ("This window rotates itself at its second compaction: at the end of a turn the harness asks you for a one-line notice, an "
+SIDE_ROTATION = ("This window rotates itself at 75 % of its compaction window after its second compaction: at the end of a turn the harness asks you for a one-line notice, an "
                  "assessments/RESUME.md checkpoint and a rotate signal; do exactly that when asked, and never stop in the middle of a turn for "
                  "it. Keep assessments/RESUME.md to live state and pointers (about 100 lines, replaced wholesale at a checkpoint, each short-term "
                  "note ending in an until). Write only that file and the ruling record. ")
@@ -137,7 +137,7 @@ def side_resume_prompt(rotation: int, name: str = "", home: "Path | None" = None
     """The prompt of a side window that follows a rotation: the maintenance load, from the checkpoint the session before it wrote."""
     s, h = Path(skill_dir).as_posix(), (Path(home).as_posix() if home else "<home>")
     return (f"/gitos resume, managed assessor window (side mode), a fresh session after rotation {rotation}{f', named {name}' if name else ''}: "
-            f"the earlier session rotated at its second compaction and checkpointed assessments/RESUME.md. The gitos skill is at {s}; read "
+            f"the earlier session rotated at its context limit (75 % of the window) and checkpointed assessments/RESUME.md. The gitos skill is at {s}; read "
             f"{s}/SKILL.md and the assessor brief, then do the maintenance load: read assessments/RESUME.md first, check it against the goal "
             f"sources and what has landed since (no first framing unless a goal source changed or it asks for one), read only what changed, "
             f"say in one line that this is a fresh window resumed from it and carry on with its open asks. " + SIDE_RULES.format(s=s, h=h) +

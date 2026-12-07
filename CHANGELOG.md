@@ -18,10 +18,19 @@ version exists in the range `(min_compatible_engine, target_version]`.
 
 ---
 
+## v89 — 2026-12-06
+breaking: no
+
+- Rotation: the first and second compactions are survived; after the second, at 75 % of the compaction window, a window rotates (plain: an offer; managed and sprint: the driver) (WO-215)
+  - The window: the driver's `--autocompact`, `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, `rotation.window_tokens` in `upkeep.json`, else 400000
+- Stop hook: a plain orchestrator window is told when an order resolves with nothing in flight, a seam to rotate at (WO-215)
+- Rotation wording aligned across the sprint, assessor and driver docs; board hint updated; BOARD_VERSION 38 (WO-216)
+
 ## v88 — 2026-12-05
 breaking: no
 
-- Owner board: a Proposals view (federated repos only) lists incoming and outgoing federation proposals as metadata; Accept and Decline on an incoming one are owner actions (`intake-accept`, `intake-decline`) the orchestrator carries out; BOARD_VERSION 37 (WO-212)
+- Owner board: a Proposals view (federated repos only) lists incoming and outgoing federation proposals as metadata (WO-212)
+  - Accept and Decline on an incoming one are owner actions (`intake-accept`, `intake-decline`) the orchestrator carries out; BOARD_VERSION 37
 - Canary: an open intake action is worded as a proposal in `owner-action-open` (WO-212)
 
 ## v87 — 2026-12-04

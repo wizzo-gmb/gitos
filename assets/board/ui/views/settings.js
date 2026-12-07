@@ -396,7 +396,7 @@ const WINDOW_ROWS = [["orchestrator", "Orchestrator", "gitos-orchestrator.py"], 
 
 class Windows extends Section {
   constructor() {
-    super("windows", "managed/ · compact_restore.py rotate|quiet", { title: "Managed windows", hint: "The windows the managed drivers keep running. Each rotates itself at its second compaction, at a turn end. Rotate now does the same at its next turn end.", note: "A button is the owning script's own command; a window that is not running refuses." });
+    super("windows", "managed/ · compact_restore.py rotate|quiet", { title: "Managed windows", hint: "The windows the managed drivers keep running. Each rotates itself at a turn end once it reaches 75% of its window after its second compaction. Rotate now does the same at its next turn end.", note: "A button is the owning script's own command; a window that is not running refuses." });
     this.save.hidden = true; this.revert.hidden = true;
   }
   fresh() { return {}; }

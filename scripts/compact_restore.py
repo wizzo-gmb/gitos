@@ -12,8 +12,8 @@ turn end, and that `hookSpecificOutput.additionalContext` from a `Stop` hook con
 (https://code.claude.com/docs/en/hooks, Stop).
 
 A managed window (the driver sets GITOS_MANAGED_ROLE and GITOS_MANAGED_PID; `gitos-orchestrator.py`, `gitos-assessor.py`) is an interactive session the operator
-works in: its second compaction only marks a rotation pending (`<home>/managed/ROTATE-PENDING-<role>`), and at the next `Stop` (the
-turn is over, the session idle) the hook asks once for a notice line, the resume checkpoint and `<home>/managed/ROTATE-<role>`; the
+works in: once it has compacted twice and its context reaches ROTATE_PERCENT of the window (WO-215), the `Stop` hook marks a rotation pending
+(`<home>/managed/ROTATE-PENDING-<role>`), and at that turn end (the turn is over, the session idle) the hook asks once for a notice line, the resume checkpoint and `<home>/managed/ROTATE-<role>`; the
 driver then closes the idle session and starts a fresh one. That check runs before the `Stop` hook's orchestrator-marker gate.
 Its restore prints the role's own resume file (`MANAGED_RESUME`), never another role's.
 The driver also sets GITOS_MANAGED_MODE (`side` or `assessment` for the assessor): in a side-assessor window every start, compaction and
@@ -39,10 +39,9 @@ OWNER ACTIONS. On all three sources the output names the owner actions open on t
 `canary.open_owner_actions`), because only a fresh window's first action reads them otherwise. A `resume` keeps its
 conversation, so it prints that one line and nothing else: no marker, RESUME or live facts, and no count.
 
-WHAT IT NEVER DOES. It does not trigger compaction, it does not read the transcript, and it does
-not estimate context size: none of those is documented as available to a hook or a model, and a
-trigger that cannot be measured is a wish. The one thing it measures is the number of times IT
-has run for a session, which is the number of compactions that session has had.
+WHAT IT NEVER DOES. It does not trigger compaction. It counts the compactions a session has had (the times IT ran for it); the
+`Stop` entry reads the context size from the end of the transcript the payload names (`transcript_context`), and after the second
+compaction, at ROTATE_PERCENT of the window, tells the window to rotate (`context_backstop`, `plain_notice`).
 
 ALWAYS EXITS 0 AND FAILS SILENT. Output is plain stdout and nothing else. No home, a malformed
 payload, an unreadable file or a crash all print nothing, and the session proceeds. The entry is
@@ -92,6 +91,11 @@ STOP_PREFIX = "gitos-stop-seen-"
 OPEN_WO_CAP = 10
 WORKTREE_CAP = 8
 ROTATE_AT = 2
+ROTATE_PERCENT = 75                         # after ROTATE_AT compactions, the share of the window at which the window rotates (WO-215)
+DEFAULT_WINDOW = 400_000                    # the window when nothing gives one
+HARNESS_WINDOW_ENV = "CLAUDE_CODE_AUTO_COMPACT_WINDOW"   # the client's documented auto-compact window variable (a hook inherits the parent environment)
+SETTINGS_REL = "upkeep.json"                # the home config file whose `rotation.window_tokens` gives the window
+SEAM_RE = re.compile(r"\b(WO-\d+)\b[^\n]{0,120}(?<!not )(?<!nothing )\bresolved\b|(?<!not )(?<!nothing )\bresolved\b[^\n]{0,120}\b(WO-\d+)\b", re.IGNORECASE)
 SPRINT_ENV = "GITOS_SPRINT"     # set to 1 by the sprint driver for the session it starts (references/sprint.md)
 STATE_REL = Path("sprint") / "STATE.md"     # a sprint's own state, in place of RESUME.md (references/orchestrator/sprint.md)
 SPRINT_SIGNALS = ("STOP", "ROTATE")         # the files under <home>/sprint/ that mean the session is ending
@@ -113,7 +117,7 @@ ASK_CAP = 8                                  # open asks a side-assessor restore
 MANAGED_DIR = "managed"                     # `<home>/managed/`: the managed drivers' lock, rotation and (later) quiet files
 MANAGED_RESUME = {"orchestrator": RESUME_FILENAME, "assessor": "assessments/RESUME.md"}     # role -> its resume file, relative to the home
 MANAGED_ASK_MAX = 3                         # times a pending rotation is asked for (one per `Stop`) before the hook stops asking
-WINDOW_ENV = "GITOS_WINDOW_TOKENS"          # the auto-compact window, in tokens, the driver launched a managed or sprint session with: the context backstop's yardstick
+WINDOW_ENV = "GITOS_WINDOW_TOKENS"          # the auto-compact window, in tokens, the driver launched a managed or sprint session with: the first yardstick of the window
 BACKSTOP_PERCENT = 110                      # a session whose context passes this share of its window is rotated whether or not it compacted (WO-204)
 ROTATE_WHY_CONTEXT = "context past budget"  # the reason a rotation marked by the context backstop carries in its pending record
 CONTEXT_TAIL_BYTES = (1 << 20, 8 << 20)     # how much of a transcript's end is read for the last request's usage (the second try only when the first held none)
@@ -171,6 +175,31 @@ def bump_count(root, session_id):
     except OSError:
         pass
     return current + 1
+
+
+def compactions(root, session_id):
+    """The compactions this session has had so far (0 when unknown)."""
+    try:
+        return int(count_path(root, session_id).read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        return 0
+
+
+def _tokens(text):
+    """`400000`, `400k` or `1m` as a token count, else 0."""
+    m = re.fullmatch(r"(\d+)([km]?)", str(text).strip().lower())
+    return int(m.group(1)) * {"": 1, "k": 1000, "m": 1_000_000}[m.group(2)] if m else 0
+
+
+def window_tokens(home):
+    """-> (the compaction window in tokens, where it came from): the driver's GITOS_WINDOW_TOKENS, the client's own
+    CLAUDE_CODE_AUTO_COMPACT_WINDOW (a hook inherits the client's environment), the home's `rotation.window_tokens`, else DEFAULT_WINDOW."""
+    for name in (WINDOW_ENV, HARNESS_WINDOW_ENV):
+        if _tokens(os.environ.get(name, "")):
+            return _tokens(os.environ[name]), name
+    section = _file_json(Path(home) / SETTINGS_REL).get("rotation")
+    n = _tokens(section.get("window_tokens", "")) if isinstance(section, dict) else 0
+    return (n, f"{SETTINGS_REL} rotation.window_tokens") if n else (DEFAULT_WINDOW, "the default")
 
 
 def _git(root, *args):
@@ -957,14 +986,14 @@ def note_context(gate, session, tokens, window, bad=""):
         if tokens is None:
             gate.log("note", f"context unreadable: {bad}")
         else:
-            gate.log("note", f"context {tokens} tokens" + (f" of {window} ({pct}%)" if window else " (no window known: the driver passed none)"))
+            gate.log("note", f"context {tokens} tokens of {window} ({pct}%)")
     return rec
 
 
 def context_backstop(payload):
     """WO-204. At the turn end of a managed window or a sprint session: read the context size from the transcript the `Stop` payload names,
-    keep it (`note_context`), and past BACKSTOP_PERCENT of the window (`WINDOW_ENV`, the driver's `--autocompact`) start the rotation the
-    second compaction would: a managed window is marked pending (`managed_rotation_output` asks for it in this same turn end, held for a live
+    keep it (`note_context`), and past ROTATE_PERCENT of the window (`window_tokens`) once the session has compacted ROTATE_AT times, or past
+    BACKSTOP_PERCENT of it whatever the count (the safety net), start the rotation (WO-215): a managed window is marked pending (`managed_rotation_output` asks for it in this same turn end, held for a live
     subagent as ever), a sprint session is asked directly (at most MANAGED_ASK_MAX times, held for a live subagent). It needs no compaction to
     have happened. -> the `Stop` JSON for a sprint session's ask, else None. Never raises."""
     try:
@@ -972,17 +1001,18 @@ def context_backstop(payload):
         found = locate(payload)
         if gate is None or found is None or not isinstance(session, str) or not session:
             return None
-        raw = os.environ.get(WINDOW_ENV, "")
-        window = int(raw) if raw.isdigit() else 0
+        window = window_tokens(found[0])[0]
+        pct = ROTATE_PERCENT if compactions(found[1], session) >= ROTATE_AT else BACKSTOP_PERCENT
         path = payload.get("transcript_path")
         tokens = transcript_context(path) if isinstance(path, str) and path else None
         if tokens is None:
             note_context(gate, session, None, window, "the Stop payload names no transcript" if not path else "no request usage at the end of the transcript")
             return None
         rec = note_context(gate, session, tokens, window)
-        if not window or tokens * 100 < window * BACKSTOP_PERCENT or gate.signal.exists():
+        if tokens * 100 < window * pct or gate.signal.exists():
             return None
-        why = f"context {tokens} tokens is past the budget of {window * BACKSTOP_PERCENT // 100} ({BACKSTOP_PERCENT}% of the {window}-token window)"
+        why = (f"context {tokens} tokens is past the budget of {window * pct // 100} ({pct}% of the {window}-token window"
+               + (f", after {ROTATE_AT} compactions)" if pct == ROTATE_PERCENT else ")"))
         if not in_sprint():
             pending = gate.pending
             if not (pending.is_file() and _file_json(pending).get("session") == session) and note_managed_rotation(found[0], managed_role(), session, ROTATE_WHY_CONTEXT):
@@ -1000,7 +1030,7 @@ def context_backstop(payload):
         gate.ctx.write_text(json.dumps(rec) + "\n", encoding="utf-8")
         gate.log("note", f"{why}: the session is asked to rotate ({rec['asked']} of {MANAGED_ASK_MAX})")
         return json.dumps({"hookSpecificOutput": {"hookEventName": STOP_EVENT, "additionalContext": "gitos compact_restore: " + sprint_rotation_text(
-            f"this sprint session's {why}, which is a rotation trigger as the second compaction is", found[0], sid, ROTATE_WHY_CONTEXT)}}, ensure_ascii=False)
+            f"this sprint session's {why}, which is a rotation trigger", found[0], sid, ROTATE_WHY_CONTEXT)}}, ensure_ascii=False)
     except BaseException:
         return None
 
@@ -1486,22 +1516,9 @@ def build_output(payload):
         count = bump_count(root, session if isinstance(session, str) else "")
         tail.append(f"Compaction count for this session: {count}.")
     if count >= ROTATE_AT:
-        if os.environ.get(SPRINT_ENV) == "1":
-            tail.append(sprint_rotation_text("This is the second compaction or later in this window, which is a rotation trigger in sprint mode",
-                                             home, sid, "second compaction"))
-        elif managed_role() and managed_driver_alive():
-            sess = payload.get("session_id") if isinstance(payload.get("session_id"), str) else ""
-            note_managed_rotation(home, managed_role(), sess)
-            tail.append("This is the second compaction or later in this managed window, which marks a rotation pending: do not stop and do "
-                        "not announce anything now, the operator may be mid-conversation. Finish the turn you are in; at its end the harness "
-                        "asks for a one-line notice, the resume checkpoint and the rotate signal, and the driver starts a fresh window "
-                        "(references/managed.md).")
-        else:
-            tail.append("This is the second compaction or later in this window, which is a "
-                        "rotation trigger: if a subagent of yours is running, wait for its hand-back first (a rotation never cuts one off); "
-                        "checkpoint RESUME.md with its `Background inventory` section (one row per subagent, watcher or run still going; "
-                        "`compact_restore.py inventory check` tests it), tell the operator a fresh window "
-                        "is ready, and stop (references/orchestrator/checkpoint.md, Rotation triggers).")
+        tail.append(f"This is the second compaction or later in this window: it is survived, not a rotation trigger. The window rotates once its context "
+                    f"reaches {ROTATE_PERCENT}% of the compaction window; the Stop hook measures that and tells you, so do not estimate your own size "
+                    "(references/orchestrator/checkpoint.md, Rotation triggers).")
 
     if is_quiet(home, role):
         tail.append(quiet_text(role))
@@ -1669,6 +1686,31 @@ def stop_state(home, canary, sprint=False, sid="", orders=frozenset()):
     return "|".join(keys), text
 
 
+def plain_notice(payload, home, root, message, clean):
+    """WO-215. For a plain orchestrator window (managed and sprint windows have the context backstop): -> (key, text) or None. The rotation
+    line once the session has compacted ROTATE_AT times and its context is at ROTATE_PERCENT of the window, once per tenth of the window (the
+    key carries the tenth); else, when the state is `clean` (nothing unresolved, no background task) and the reply says an order was resolved, a
+    seam line once per order."""
+    if managed_role() or in_sprint():
+        return None
+    session = payload.get("session_id")
+    session = session if isinstance(session, str) else ""
+    window, source = window_tokens(home)
+    path = payload.get("transcript_path")
+    tokens = transcript_context(path) if compactions(root, session) >= ROTATE_AT and isinstance(path, str) and path else None
+    if tokens is not None and tokens * 100 >= window * ROTATE_PERCENT:
+        return f"ctx:{tokens * 10 // window}", (
+            f"gitos compact_restore: context {tokens} of {window} tokens ({source}) after {ROTATE_AT} compactions, past {ROTATE_PERCENT}% of the window: "
+            "if you are the orchestrator, checkpoint RESUME.md now (with its `Background inventory` section) and offer the operator a fresh window "
+            "in one line. Any other role ignores this.")
+    m = SEAM_RE.search(re.sub(r"^\s*\[gitos[^\]]*\]", "", message)) if clean and not payload.get("background_tasks") else None
+    if m:
+        wo = (m.group(1) or m.group(2)).upper()
+        return f"seam:{wo}", (f"gitos compact_restore: {wo} is resolved and nothing is in flight, a good seam: if you are the orchestrator, "
+                              "checkpoint RESUME.md and offer the operator a fresh window in one line. Any other role ignores this.")
+    return None
+
+
 def stop_seen_path(root, session_id):
     """Per-user temp file listing the states this session was already told about."""
     key = f"{Path(root).resolve()}|{session_id}"
@@ -1719,24 +1761,24 @@ def stop_output(payload):
     if canary is None:
         return None
     state = stop_state(home, canary, sprint, sid, sprint_orders() if sprint else frozenset())
-    if state is None:
-        return None
-    key, text = state
+    notice = plain_notice(payload, home, root, message, state is None)
     session = payload.get("session_id")
     path = stop_seen_path(root, session if isinstance(session, str) else "")
     try:
         seen = path.read_text(encoding="utf-8").splitlines()
     except OSError:
         seen = []
-    if key in seen:
-        return None
-    try:
-        with open(path, "a", encoding="utf-8") as fh:
-            fh.write(key + "\n")
-    except OSError:
-        return None
-    return json.dumps({"hookSpecificOutput": {"hookEventName": STOP_EVENT,
-                                              "additionalContext": text}}, ensure_ascii=False)
+    for key, text in (c for c in (state, notice) if c is not None):
+        if key in seen:
+            continue
+        try:
+            with open(path, "a", encoding="utf-8") as fh:
+                fh.write(key + "\n")
+        except OSError:
+            return None
+        return json.dumps({"hookSpecificOutput": {"hookEventName": STOP_EVENT,
+                                                  "additionalContext": text}}, ensure_ascii=False)
+    return None
 
 
 def is_quiet_word(prompt):

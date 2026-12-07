@@ -183,11 +183,11 @@ In this order, and nothing between them:
 
 ## Rotation
 
-Rotation in a sprint rides the second compaction (a manual one counts), a context past 110 % of the window (the turn-end hook asks, with reason `context past budget`) and the marker slip only; the other rotation triggers in `checkpoint.md`
+Rotation in a sprint rides the context rule (75 % of the window after the second compaction, or past 110 % whatever the count; `checkpoint.md`, trigger 5; the turn-end hook asks, with reason `context past budget`) and the marker slip only; the other rotation triggers in `checkpoint.md`
 (an order resolved, an unrelated next task, a day boundary) do not rotate a sprint, and two failed corrections is
 `verify-failed-twice`.
 
-On the compaction hook's rotation line (the second compaction in this window), or a **second marker slip** in this window:
+On the hook's rotation line (the context rule above), or a **second marker slip** in this window:
 
 0. **A subagent of yours still running holds the rotation.** Wait for its hand-back (it wakes you), then go on; the hook removes a
    `ROTATE` written over one (`sprint.md`, *Rotation*), capped at 7200 s and logged.
@@ -195,7 +195,7 @@ On the compaction hook's rotation line (the second compaction in this window), o
    never RESUME), with a `## Background inventory` table: one row per subagent, watcher or run still going (`kind`, `order/slice`,
    `worktree`, `branch`, `last commit`, `model`, `effort`, `still valid if`, `command` for a watcher or a run). The `ROTATE` is refused
    without a complete row for each live item; `compact_restore.py inventory check sprint [ID]` tests it.
-2. Write `<home>/sprint/ROTATE`: one line, the reason (`second compaction` or `marker slip`).
+2. Write `<home>/sprint/ROTATE`: one line, the reason (`second compaction` is the legacy reason value the code still writes for the context rule; or `marker slip`).
 3. End the session as in step 4 of the exit sequence: the marker line and the one-line reason of the ROTATE file.
 
 The hook's line also tells you to tell the operator a fresh window is ready: in a sprint, do not. The driver closes the session

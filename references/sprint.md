@@ -202,7 +202,7 @@ worked is still a stop (`outward-action`, `operator-decision`).
 
 ## Rotation
 
-The orchestrator checkpoints and writes `<home>/sprint/ROTATE` at the second compaction of a session (the compaction hook
+The orchestrator checkpoints and writes `<home>/sprint/ROTATE` when the context rule fires (75 % of the window after the second compaction, `references/orchestrator/checkpoint.md` trigger 5; the hook
 tells it so in a sprint), or when the turn-end hook finds the context past 110 % of the window (`GITOS_WINDOW_TOKENS`, the driver's
 `--autocompact`) and asks, at most 3 times. A rotation never cuts off a live subagent (`references/managed.md`, *Rotation*, the same signal and rules):
 the `ROTATE` of a session whose last turn end listed a subagent still running, or whose `STATE.md` has no complete row in its

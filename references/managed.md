@@ -1,7 +1,7 @@
 # Managed windows: the orchestrator and the assessor (operator guide)
 
 Two drivers run a role as an interactive Claude window that you work in, and keep its context healthy the way the
-sprint driver does (`references/sprint.md`): the window rotates itself at its second compaction, a fresh session resumes
+sprint driver does (`references/sprint.md`): the window rotates itself at 75 % of its compaction window after its second compaction, a fresh session resumes
 from the role's resume file, and the window can go quiet so it spends no output on an empty room.
 
 The assessor driver has two modes of the one role, never both in one window. **Side** (the default) is a read-only ruling
@@ -122,24 +122,25 @@ a save is checked by the drivers' own preflight and refused with their sentence.
 
 ## Rotation
 
-The trigger is the second compaction, and a rotation never cuts off a reply:
+The trigger is one rule, for a managed window and a sprint session alike: after the second compaction, once the context reaches
+**75 %** of the compaction window. The first and second compactions are survived (the restore hook restores, and the second says
+the rule in one line). A rotation never cuts off a reply:
 
-1. The second compaction's `SessionStart` hook writes `<home>/managed/ROTATE-PENDING-<role>` (only when the driver is
-   alive and the session is not a sprint).
-2. At the next turn end (the `Stop` hook, Claude idle) the session is asked to post a notice, checkpoint its resume file
+1. At every turn end the `Stop` hook reads the context size from the session's transcript (the last request's input,
+   cache-creation and cache-read tokens, the figure the client itself compacts on). Once the session has compacted twice (a manual
+   `/compact` counts exactly as an automatic one; the hook counts every compaction of the session) and the size is at 75 % of the
+   window, it writes `<home>/managed/ROTATE-PENDING-<role>` (reason `context past budget`; only when the driver is alive and the
+   session is not a sprint). The window is, in order: `GITOS_WINDOW_TOKENS` (the driver passes its `--autocompact`), the client's
+   `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, `rotation.window_tokens` in `<home>/upkeep.json`, else 400000.
+2. At that same turn end (the `Stop` hook, Claude idle) the session is asked to post a notice, checkpoint its resume file
    and write `<home>/managed/ROTATE-<role>`. The ask is made at most 3 times, one per turn end; a session that ignores
-   it keeps running past its second compaction.
+   it keeps running.
 3. The driver waits for the session to be idle, closes it, and starts a fresh one with a "resume" prompt; it reads the
    resume file (the orchestrator also folds an unfolded `sprint/STATE.md`, as at any start).
 
-A manual `/compact` counts toward the second compaction exactly as an automatic one does (the hook counts every compaction
-of the session). The **context backstop** does not wait for a compaction: at every turn end the `Stop` hook reads the context
-size from the session's transcript (the last request's input, cache-creation and cache-read tokens, the figure the client itself
-compacts on) and, past 110 % of the window the driver passed (`--autocompact`, given to the session as `GITOS_WINDOW_TOKENS`),
-writes the same `ROTATE-PENDING-<role>` (reason `context past budget`) and the ask of step 2 follows at that turn end, held for a
-live subagent as below. The size is kept in `<home>/managed/CTX-<role>` (the board's window status carries it) and logged in
-`log-<role>.jsonl` once per tenth of the window. A session that was started with no window passed is logged as such and never
-rotated by the backstop. A status line that rescales the client's `used_percentage` is not this figure: that field is already
+The **safety net** does not wait for a count: a session whose compactions the hook cannot count is rotated the same way past
+110 % of the window. The size is kept in `<home>/managed/CTX-<role>` (the board's window status carries it) and logged in
+`log-<role>.jsonl` once per tenth of the window. A status line that rescales the client's `used_percentage` is not this figure: that field is already
 a share of the auto-compact window, and the client's `total_input_tokens` is the current context, not a cumulative total.
 
 A rotation never cuts off a live subagent, and it hands the background work over:
