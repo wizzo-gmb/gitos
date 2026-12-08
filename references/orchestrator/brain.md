@@ -22,9 +22,10 @@ job — a brain that sprawls with duplicates is worse than no brain. Follow the 
   **merge near-duplicates** (canonical page wins; the loser becomes a
   `see [[Canonical]]` stub), mark a replaced decision `status: superseded` with `superseded_by` (a decision is never
   rewritten; a reversal is a new page), fix broken `[[links]]`, regenerate the index.
-- **Generated index.** `wiki/index.md` is built from page front matter: run
+- **Generated index.** `wiki/index.md` (and, over the cap, the `wiki/index/*.md` section files; when it lists sections, open
+  the one your work touches) is built from page front matter: run
   `python <home>/tools/brain_lint.py <home>/brain --write-index` after a page is added, retitled or retired; never edit
-  it by hand. Each page carries `type`, `description`, `status`, `updated` (`references/brain-schema.md` §3).
+  them by hand. Each page carries `type`, `description`, `status`, `updated` (`references/brain-schema.md` §3).
 - **The brain audit is an upgrade step.** `/gitos upgrade` step 4u (run by the active adoption step 4v) applies the write test to every page of an
   old brain (grep the cited order before deleting a page; a decision made in conversation passes by definition; a
   page named `engine-upgrade-v<N>` is deleted or renamed for its why) and step 4p has the descriptions written by

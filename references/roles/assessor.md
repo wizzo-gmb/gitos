@@ -45,7 +45,7 @@ Otherwise, state the **focus** in your first reply: the operator's question when
 its goal. Fix the report's slug from it. Then read, in this order:
 
 1. **The goal.** `<home>/HANDOFF.md` once (identity, acceptance criteria, outcome definition), then the brain's decision
-   and concept pages (`<home>/brain/wiki/index.md` and the pages it points at).
+   and concept pages (`<home>/brain/wiki/index.md`, and when it lists sections the one your work touches, and the pages it points at).
 2. **The work.** `<home>/INDEX.md`, the open and resolved orders, `git log`, the code, the tests and the output artifacts
    the goal is measured on, the sprint log if there is one, and `cost_report.py` for what the work cost.
 3. **The claims.** `RESUME.md`, implementer notes, `released` stamps, adjudications. These say what the project believes

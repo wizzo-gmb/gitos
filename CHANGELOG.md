@@ -18,6 +18,13 @@ version exists in the range `(min_compatible_engine, target_version]`.
 
 ---
 
+## v90 — 2026-12-07
+breaking: no
+
+- Brain index: over its cap (200 lines / 8 KB) it splits into `wiki/index/<type>[-N].md` sections listed by a short `wiki/index.md`; under the cap it is unchanged (WO-217)
+  - Each generated file is checked for its cap and for drift; a part over the cap within one letter is still an error
+- Worktree land: a conflict in a section file is a generated file, regenerated and committed (WO-217)
+
 ## v89 — 2026-12-06
 breaking: no
 

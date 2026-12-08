@@ -102,7 +102,13 @@ that adjudication, there is no page.
 
 `python <home>/tools/brain_lint.py <home>/brain --write-index` builds `wiki/index.md`: one line per **active** page,
 `[[slug]] — description`, grouped by type, superseded pages left out. It is capped at **200 lines / 8 KB**; over the
-cap is a lint error that names the longest descriptions. Never edit it by hand: edit a page's `description` and
+cap is a lint error that names the longest descriptions. A brain that outgrows the cap splits by page type instead:
+`wiki/index.md` becomes one line per section, `- [[index/<type>]] — <N> pages: <what the type holds>`, and
+`wiki/index/<type>.md` (`sources`, `entities`, `concepts`, `decisions`) holds that type's lines in the same format. A type
+still over the cap splits alphabetically by slug, at first-letter boundaries, into `<type>-1`, `<type>-2`, ... and the
+top-level line names the range (`A–L`); one letter that is over the cap alone cannot split and is a lint error naming the
+part. `--write-index` writes the section files and removes ones it no longer generates; `wiki/index/*.md` are not pages
+(not counted, not linted as pages) and `[[index/<type>]]` resolves. A brain under the cap keeps the single file. Never edit it by hand: edit a page's `description` and
 regenerate (between sessions, so the session start reads a stable file). `brain_lint.py <home>/brain --check` exits 1
 when the schema or the committed index is off; an orphan cannot exist because every page is in the index by
 construction.
@@ -175,7 +181,8 @@ Without a mode flag it only reports. Classes:
   `placeholder-description`: a description that is empty, ends in `:`, has an unbalanced bracket or quote (a cut
   line), opens `Read this when you need <title>:`, or equals the page's title or first line. The lint can only see
   the shapes a script leaves; whether a description says when to read the page is judged by reading the page.
-- **index** — `wiki/index.md` over its cap, or not equal to the generated index.
+- **index** — a generated file (`wiki/index.md`, `wiki/index/*.md`) over its cap, not equal to the generated one, or a section
+  file the generator no longer writes.
 - **upgrade_diary** — advisory, not part of `--check`: an active page named `engine-upgrade-v<N>`. Such a page narrates
   one upgrade, which git and the CHANGELOG hold; it is deleted, or renamed for the why, rejected option or trap it
   keeps (upgrade step 4u).

@@ -745,7 +745,7 @@ def check_brainmeta(home: Path, installed: int | None) -> tuple[list[dict], list
     # to counts AND to brain_lint's page scan -> finding, never silent
     if wiki.is_dir():
         for d in sorted(p for p in wiki.iterdir() if p.is_dir()):
-            if d.name not in PAGE_TYPES and any(d.glob("*.md")):
+            if d.name not in PAGE_TYPES and d.name != "index" and any(d.glob("*.md")):  # index/: generated sections
                 counts_items.append({"kind": "brainmeta-page-type-unknown", "dir": d.name,
                                      "finding": f"wiki/{d.name}/ holds .md page(s) but is not a "
                                                 f"known page type ({', '.join(PAGE_TYPES)}) -> "

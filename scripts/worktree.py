@@ -62,13 +62,13 @@ garbage). A holder that acquires again is refused: its own lock means an earlier
 
 LAND. Run in the sprint worktree, under the lock, in this order; the lock is released on every way out:
   1. merge the main branch into the sprint branch (the worktree must be clean). A conflict in a generated file (the board
-     `INDEX.md`, the brain `wiki/index.md`) is kept as the sprint's and regenerated in step 2; a conflict anywhere else
+     `INDEX.md`, the brain `wiki/index.md` and its `wiki/index/*.md` sections) is kept as the sprint's and regenerated in step 2; a conflict anywhere else
      aborts the merge and exits 1 naming the files. One exception, first (WO-205): a loose-ends row the sprint added whose id the main
      branch holds as a different row is renumbered on the sprint branch (one commit, one line printed per row), the `L<n>` mentions in
      the files the sprint changed under the home follow, and the two lists are merged row by row; a list the merge cannot reconcile
      (a row changed differently on both sides) refuses before anything moves. No colliding row: nothing of this runs.
-  2. regenerate `INDEX.md` (`ledger_index.py`) and, when the sprint changed the brain, `wiki/index.md`
-     (`brain_lint.py --write-index`), and commit.
+  2. regenerate `INDEX.md` (`ledger_index.py`) and, when the sprint changed the brain (a section
+     file alone counts), `wiki/index.md` and `wiki/index/*.md` (`brain_lint.py --write-index`), and commit.
   3. the gate: the canary (`canary.py <home>`), then `<home>/sprint-gate.json` `{"command": [...], "timeout_s": N}` when
      there is one (the sprint's copy, else the main home's), run in the sprint worktree. A non-zero exit, a timeout or a
      command that cannot start refuses: nothing lands.
@@ -1834,6 +1834,8 @@ def _land_locked(root, home, sid, main_root, mbranch, mhome):
     step("merge")
     rel = _under(home, root) or "."
     generated = {f"{rel}/INDEX.md".removeprefix("./"), f"{rel}/brain/wiki/index.md".removeprefix("./")}
+    sections = f"{rel}/brain/wiki/index/".removeprefix("./")           # WO-217: the generated section files of a large brain
+    is_generated = lambda f: f in generated or (f.startswith(sections) and f.endswith(".md"))
     plan, why = _renumber_loose_ends(root, home, rel, mbranch, br)       # WO-205: ids both sides minted; None when nothing collides
     if why:
         err(why)
@@ -1843,7 +1845,7 @@ def _land_locked(root, home, sid, main_root, mbranch, mhome):
     if rc != 0:
         unmerged = [ln.strip() for ln in (git_ok(root, "diff", "--name-only", "--diff-filter=U") or "").splitlines() if ln.strip()]
         merging = git(root, "rev-parse", "-q", "--verify", "MERGE_HEAD")[0] == 0
-        other = [f for f in unmerged if f not in generated and f != listed]
+        other = [f for f in unmerged if not is_generated(f) and f != listed]
         if not merging or other or not unmerged:
             _abort_merge(root)
             err("merging " + mbranch + " into " + br + " failed and was aborted: " +
@@ -1877,7 +1879,7 @@ def _land_locked(root, home, sid, main_root, mbranch, mhome):
     brain = Path(home) / "brain"
     brel = f"{rel}/brain/wiki".removeprefix("./")
     changed = git_ok(root, "diff", "--name-only", mbranch, "--", brel) or ""
-    if (brain / "wiki").is_dir() and [c for c in changed.splitlines() if c.strip() and c.strip() != f"{brel}/index.md"]:
+    if (brain / "wiki").is_dir() and [c for c in changed.splitlines() if c.strip() and c.strip() != f"{brel}/index.md"]:   # a section file counts
         rc, out = _run([sys.executable, str(SCRIPTS / "brain_lint.py"), str(brain), "--write-index"], root, 120)
         if rc != 0:
             _abort_merge(root)
@@ -1885,6 +1887,8 @@ def _land_locked(root, home, sid, main_root, mbranch, mhome):
                 f"{_tail(out)}")
             return 1
         paths.append(f"{brel}/index.md")
+        if (brain / "wiki" / "index").is_dir() or (git_ok(root, "ls-files", "--", sections) or "").strip():
+            paths.append(sections)             # the section files written, and the stale ones removed
     if paths and git(root, "add", "--", *paths)[0] != 0:
         _abort_merge(root)
         err("could not stage the regenerated indexes; nothing was landed")

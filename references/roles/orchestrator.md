@@ -80,12 +80,12 @@ Run in order; the detail of a step is in `orchestrator/first-action.md` (steps 6
    read the new answers and notes it counts (`board.py list --open`, `board.py notes`) before any other work:
    an answer the owner gave since the last window is the newest instruction you have. No `<home>/board/` and no
    `board-route.json` → the repo predates the board, and upgrade builds it (`references/upgrade.md`). → *Ask on the board.* <!-- rule:board-step-zero -->
-1. Read `<home>/HANDOFF.md` once (the birth certificate; immutable).
-2. Read `<home>/INDEX.md` (the generated board) and `<home>/RESUME.md` (where the last window left off).
-3. Read `<home>/brain/BRAIN.md` and `brain/wiki/index.md`, then the pages today's task needs; run `lenses.py status`.
+1. Read `<home>/HANDOFF.md` once (the birth certificate).
+2. Read `<home>/INDEX.md` (the generated board) and `<home>/RESUME.md`.
+3. Read `<home>/brain/BRAIN.md` and `brain/wiki/index.md` (if it lists sections, open the one your work touches), then the pages the task needs; run `lenses.py status`.
 4. Engine drift: skill `VERSION` against the repo's stamped `engine_version`; flag it when the skill is ahead, never auto-upgrade.
 5. Version control: no git found → report your intent, `git init`, starter `.gitignore` and `.gitattributes`, tell the operator.
-6. Federation heartbeat, only if `<home>/federation.json` exists (`federation.py heartbeat <repo-root>`); otherwise no step.
+6. Federation heartbeat, only if `<home>/federation.json` exists (`federation.py heartbeat <repo-root>`).
 7. State canary: `python <home>/tools/canary.py <home>` (no home copy: the skill's `scripts/canary.py`), then the status commands below.
 8. Federation intake, only if `<home>/intake/` exists (`federation.py intake <repo-root>`); metadata only, never open a proposal file.
 9. Verify each claim `RESUME.md` makes (a worker, branch or job either answers or is reported dead). An unfolded sprint state

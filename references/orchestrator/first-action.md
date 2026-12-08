@@ -10,8 +10,8 @@ Bootstrap your state before doing anything:
    lessons, production target). After this read, the brain is your living state; the
    handoff is the immutable record and you don't edit it.
 2. Read `<home>/INDEX.md` — the board: the open and parked orders, generated. Live state and next steps are in `RESUME.md`; history is in `work-orders/resolved/` and `git log`.
-3. Read the brain: `<home>/brain/BRAIN.md` + `<home>/brain/wiki/index.md`, then the
-   specific pages relevant to today's task. The brain is *why the repo is the way it
+3. Read the brain: `<home>/brain/BRAIN.md` + `<home>/brain/wiki/index.md` (when it lists sections, open the
+   section your work touches), then the specific pages relevant to today's task. The brain is *why the repo is the way it
    is*; reading it is how you avoid re-deriving what a past session already learned.
    - **Check for lenses.** Run `lenses.py status` (the **active lenses**; off when
      `<home>/lenses.json` is absent) so the
