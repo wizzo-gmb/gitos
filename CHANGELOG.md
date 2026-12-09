@@ -18,6 +18,11 @@ version exists in the range `(min_compatible_engine, target_version]`.
 
 ---
 
+## v93 — 2026-12-09
+breaking: no
+
+- Owner board: a sprint reads stopped when a stop or error follows its latest start, so notes after the stop line no longer make a finished sprint stale; BOARD_VERSION 39 (WO-226)
+
 ## v92 — 2026-12-08
 breaking: no
 

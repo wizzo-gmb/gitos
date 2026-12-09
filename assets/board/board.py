@@ -143,7 +143,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import NamedTuple
 
-BOARD_VERSION = 38
+BOARD_VERSION = 39
 DEFAULT_HOST = "127.0.0.1"
 PORT_LO, PORT_HI = 8800, 8999
 BASE_TABS = ("decisions",)
@@ -1645,7 +1645,8 @@ def build_sprints(home: Path, cards: list, errors: list) -> list:
                 continue
             refs = [m.group(1) for r in recs for m in [re.search(r"WO-?(\d+)", str(r.get("ref", "")))] if m]
             refs += [ref[3:] for ref, c in claims if c["sprint"] == sid]
-            stopped = bool(recs) and recs[-1]["kind"] in ("stop", "error")
+            last_start = max((i for i, r in enumerate(recs) if r["kind"] == "start"), default=-1)
+            stopped = any(r["kind"] in ("stop", "error") for r in recs[last_start + 1:])
             state_ = "stopped" if stopped else (("closing" if (folder / "STOP").is_file() else "running") if sid in live else "stale")
             try:
                 card = (folder / "stop-card.id").read_text(encoding="utf-8").strip()
