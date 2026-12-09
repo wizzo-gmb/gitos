@@ -14,6 +14,12 @@ means the exclusive sprint's) and returns when any has a `stop` or `error` recor
 and exiting 0. It exits 3 with one line when `--timeout` seconds pass first. `--since` ignores records stamped before that
 time (an earlier sprint's log can still be there for a few seconds after the window opens). It writes nothing.
 
+    python sprint_log.py status [--id NAME ...]    read-only: each running or unfolded sprint in a few lines
+
+`status` is the orchestrator's glance at a checkpoint (`--id` repeatable; none means every named sprint with a log or a STATE.md,
+and the exclusive sprint when it has a log): per sprint its id, orders, state (`state_of`), last log record and the *Last order* and
+*Stop or rotate* lines of its STATE.md. A sprint that stopped and whose STATE.md was folded is not listed. It writes nothing.
+
 The home comes from GITOS_SPRINT_HOME (the sprint driver sets it, so the orchestrator may call this from any directory,
 a worktree included), else from the working directory by the router's home detection. A GITOS_SPRINT_HOME that is not a gitos
 home (no `work-orders/` folder, no `INDEX.md` beside a `sprint/` folder: a repo root, say) is refused, and nothing is written.
@@ -345,6 +351,63 @@ def wait_stop_cli(home: Path, a) -> int:
     return 0
 
 
+def state_line(home: Path, sid: str, label: str) -> str:
+    """The text of the `label` section of the sprint's STATE.md (the rest of its heading line, else its next non-blank line), cut at
+    120 characters; "" when there is no file or no such section. Read only."""
+    try:
+        lines = (sprint_folder(home, sid) / compact_restore.STATE_REL.name).read_text(encoding="utf-8-sig", errors="replace").splitlines()
+    except OSError:
+        return ""
+    for i, line in enumerate(lines):
+        head = line.lstrip("#*- \t")
+        if head.lower().startswith(label.lower()):
+            rest = head[len(label):].lstrip("*:- \t") or next((x for x in lines[i + 1:] if x.strip()), "")
+            return " ".join(rest.split())[:120]
+    return ""
+
+
+def status_ids(home: Path) -> list:
+    """The sprints `status` lists when no `--id` is given: the named sprints with a log or a STATE.md, then "" (the exclusive one) when it has a log."""
+    base = Path(home) / "sprint"
+    try:
+        named = sorted(d.name for d in base.iterdir() if d.is_dir() and valid_id(d.name)
+                       and ((d / LOG_REL.name).is_file() or (d / compact_restore.STATE_REL.name).is_file()))
+    except OSError:
+        named = []
+    return named + ([""] if (Path(home) / LOG_REL).is_file() else [])
+
+
+def status_text(home: Path, sids: "list | None" = None) -> str:
+    """One block per sprint: `<id>: <state>`, its orders, its last log record and the two STATE.md lines. A sprint that stopped and has
+    no STATE.md left (folded) is skipped when the ids were not asked for. Read only."""
+    asked = bool(sids)
+    out = []
+    for sid in (sids if asked else status_ids(home)):
+        records = read_records(home, sid)
+        state = state_of(records, home, sid)
+        has_state = (sprint_folder(home, sid) / compact_restore.STATE_REL.name).is_file()
+        if not asked and state.startswith("stopped") and not has_state:
+            continue
+        orders = sorted({r["ref"] for r in records if r.get("ref")})
+        last = records[-1] if records else None
+        out.append(f"{sid or 'exclusive'}: {state}")
+        out.append(f"  orders: {', '.join(orders) or '-'}")
+        if last:
+            out.append("  last: " + " ".join(x for x in (last["t"], last["kind"], last.get("ref", ""), last.get("msg", "")) if x))
+        for label in ("Last order", "Stop or rotate"):
+            out.append(f"  {label.lower()}: {state_line(home, sid, label) or '-'}")
+    return "\n".join(out)
+
+
+def status_cli(home: Path, a) -> int:
+    bad = [i for i in a.ids if not valid_id(i)]
+    if bad:
+        print(f"sprint_log: {bad[0]!r} is not a sprint id", file=sys.stderr)
+        return 1
+    print(status_text(home, a.ids) or "no running or unfolded sprint")
+    return 0
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="sprint_log.py", description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -358,6 +421,8 @@ def main(argv=None) -> int:
     wait.add_argument("--timeout", type=float, default=None, metavar="S", help="give up after this many seconds (exit 3)")
     wait.add_argument("--since", default="", metavar="ISO-TIME", help="ignore records stamped before this time")
     wait.add_argument("--poll", type=float, default=WAIT_POLL, metavar="S", help=argparse.SUPPRESS)
+    stat = sub.add_parser("status", help="each running or unfolded sprint in a few lines (read only)")
+    stat.add_argument("--id", action="append", default=[], dest="ids", metavar="NAME", help="a named sprint (repeatable); none: all of them")
     a = ap.parse_args(argv)
     try:
         found = home_from_env_or_cwd()
@@ -370,6 +435,8 @@ def main(argv=None) -> int:
     home, root = found
     if a.cmd == "wait-stop":
         return wait_stop_cli(home, a)
+    if a.cmd == "status":
+        return status_cli(home, a)
     sid = os.environ.get(ID_ENV, "")
     if sid and not valid_id(sid):
         print(f"sprint_log: {ID_ENV} {sid!r} is not a sprint id", file=sys.stderr)

@@ -396,6 +396,25 @@ def section_lines(text: str, heading_prefix: str) -> list[str] | None:
     return None
 
 
+def all_sections_lines(text: str, heading_prefix: str) -> list[str] | None:
+    """Lines of EVERY '## ' section whose heading starts with `heading_prefix`, concatenated in order (a later worker
+    on the same order may have added a second notes section). None when no such heading exists. `section_lines` keeps
+    its first-match behaviour for its other callers."""
+    out: list[str] | None = None
+    block: list[str] | None = None
+    for ln in text.splitlines():
+        s = ln.strip()
+        if s.startswith("## "):
+            block = None
+            if s.startswith(heading_prefix):
+                out = out or []
+                block = out
+            continue
+        if block is not None:
+            block.append(ln)
+    return out
+
+
 # The implementer's boundary heading. The forward form once carried `## Proposed scope`; it is read as an alias
 # and never written (references/glossary.md, *Proposed fix scope*).
 PROPOSED_SCOPE_HEADINGS = ("## Proposed fix scope", "## Proposed scope")
@@ -1708,7 +1727,8 @@ RESUME_ALLOWED_HEADINGS = ("serving", "in flight", "background inventory", "owne
                            "notes", "standing rules", "pointers", "framing", "goal now", "open asks", "live rulings")
 RESUME_HEADING_ALLOWANCE = ("now", "critical path")
 RESUME_LOG_HEADING_RE = re.compile(r"\b(?:log|history|journal|timeline|chronolog\w*|changelog|activity)\b", re.IGNORECASE)
-RESUME_REFRESHED_RE = re.compile(r"\bRefreshed\s*:\s*(\d{4}-\d{2}-\d{2})")
+RESUME_REFRESHED_RE = re.compile(r"\bRefreshed\s*:\s*(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2}(?::\d{2})?)(?:\s*(Z|[+-]\d{2}:?\d{2}))?)?")
+RESUME_STAMP_SKEW_SECONDS = 900.0   # a stamped time this far from the RESUME's mtime is not the clock's
 RESUME_DATE_RE = re.compile(r"\b(\d{4}-\d{2}-\d{2})\b")
 RESUME_DUP_MIN = 24              # a normalized line shorter than this may repeat (`- ok`, a bare pointer)
 RULE_REVIEW_RE = re.compile(r"\breview(?:[\s-]*(?:date|by|on))?\s*[:=]?\s*(\d{4}-\d{2}-\d{2})\b", re.IGNORECASE)
@@ -1923,6 +1943,36 @@ def resume_stale_item(home: Path) -> dict | None:
                            f"state moved on and the live resume did not; refresh it at "
                            f"the next checkpoint (replace it wholesale, never append)"}
     return None
+
+
+def resume_stamp_skew_item(home: Path) -> dict | None:
+    """The `resume-stamp-skew` finding (advisory), or None. A `Refreshed:` stamp carrying a time (and optionally an offset; no
+    offset reads as local time) more than RESUME_STAMP_SKEW_SECONDS from the RESUME's mtime was written from memory, not
+    pasted from the clock (`compact_restore.py now`). A date-only stamp, no stamp or an unreadable file is not judged. ONE definition,
+    shared with the `Stop` hook."""
+    path = home / RESUME_FILENAME
+    text = _read(path)
+    m = RESUME_REFRESHED_RE.search(text) if text else None
+    if m is None or m.group(2) is None or _in_sprint_worktree(home):   # a checkout's mtime is the checkout's, not the write's
+        return None
+    zone = (m.group(3) or "").replace("Z", "+00:00")
+    if zone and ":" not in zone:
+        zone = zone[:3] + ":" + zone[3:]
+    clock = m.group(2) + (":00" if m.group(2).count(":") == 1 else "")
+    try:
+        stamp = datetime.fromisoformat(f"{m.group(1)}T{clock}{zone}")
+        mtime = datetime.fromtimestamp(path.stat().st_mtime).astimezone()
+        if stamp.tzinfo is None:
+            stamp = stamp.astimezone()
+        off = abs((stamp - mtime).total_seconds())
+    except (OSError, ValueError):
+        return None
+    if off <= RESUME_STAMP_SKEW_SECONDS:
+        return None
+    return {"kind": "resume-stamp-skew", "advisory": True, "stamp": m.group(0).split(":", 1)[1].strip(),
+            "skew_minutes": int(off // 60),
+            "finding": f"{RESUME_FILENAME} `Refreshed:` is {int(off // 60)} minutes from the file's own write time -> a stamped time is "
+                       f"pasted from `python <skill>/scripts/compact_restore.py now`, never written from memory; re-stamp it"}
 
 
 # A work-order whose branch merged but whose file never left work-orders/. The one DETERMINISTIC
@@ -2214,6 +2264,10 @@ def check_resume(home: Path) -> tuple[list[dict], str | None]:
     stale = resume_stale_item(home)
     if stale is not None:
         items.append(stale)
+
+    skew = resume_stamp_skew_item(home)
+    if skew is not None:
+        items.append(skew)
 
     items.extend(resume_text_items(text, RESUME_FILENAME))
     return items, None
@@ -2965,13 +3019,13 @@ def open_notes_waiting(home: Path) -> list[dict]:
                 st = re.search(r"(?m)^status:\s*(\S+)", fm.group(1)) if fm else None
                 if st and st.group(1).lower() in ("landed", "dropped"):
                     continue
-                notes = section_lines(text, NOTES_HEADING)
+                notes = all_sections_lines(text, NOTES_HEADING)
                 if notes and notes_filled(notes, True) and not _adjudication_given(_adjudication_text(notes, text)):
                     out.append({"kind": "order-notes-waiting", "wo": f"WO-{nnn}/S{_slice_label(m.group(1))}",
                                 "file": f"work-orders/{rel.rsplit('/', 1)[0]}/slices/{sf.name}"})
             continue
         text = _read(wdir / rel)
-        notes = section_lines(text, NOTES_HEADING) if text else None
+        notes = all_sections_lines(text, NOTES_HEADING) if text else None
         if notes and notes_filled(notes, True) and not _adjudication_given(_adjudication_text(notes, text)):
             out.append({"kind": "order-notes-waiting", "wo": f"WO-{nnn}", "file": f"work-orders/{rel}"})
     return out
@@ -3627,7 +3681,7 @@ def check_loose_ends(home: Path, today: "date | None" = None) -> tuple[list[dict
             continue                              # older than the habit: exempt
         path = _wo_path(home, nnn)
         text = _read(path) if path else None
-        notes = section_lines(text, NOTES_HEADING) if text else None
+        notes = all_sections_lines(text, NOTES_HEADING) if text else None
         if not notes:
             continue
         cut = next((k for k, ln in enumerate(notes) if ADJUDICATION_HEADING_RE.match(ln.strip())),
@@ -3649,7 +3703,7 @@ def check_loose_ends(home: Path, today: "date | None" = None) -> tuple[list[dict
     for d in wo_dirs:
         for name in sorted(f for names in _wo_files(d)[0].values() for f in names):
             text = _read(d / name)
-            notes = section_lines(text, NOTES_HEADING) if text else None
+            notes = all_sections_lines(text, NOTES_HEADING) if text else None
             if not notes:
                 continue
             in_adj = False

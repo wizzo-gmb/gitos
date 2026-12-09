@@ -44,7 +44,8 @@ asked for the sprint, the sprint launched by you in a visible PowerShell window.
    check here first, so a refusal comes back to you (report it and fix it like any other, do not hand it over), and on success it
    opens a visible PowerShell window with Claude's install folder on its PATH and prints one line naming the window and the sprint id:
    report that line. Do not hand the command to the operator, and launch only when the operator asked for a sprint in this window,
-   never on your own initiative. Without `--orders` it takes exactly the orders marked ready that have something to dispatch (it
+   never on your own initiative; in a managed window whose repo sets `"delegate": "sprint"` (`references/managed.md`) the operator's
+   confirmation of an order is that ask, and you launch a named sprint (`--id`, `--orders`) for it instead of building it yourself. Without `--orders` it takes exactly the orders marked ready that have something to dispatch (it
    prints `sprint: skipped WO-N: <why>` for one that has not, and refuses when none is left). The repo root itself must be trusted: open Claude Code once in it and accept the trust
    dialog (a trusted parent folder is not enough), or the script refuses. Choose a model and effort that leave the lead a lower
    worker pair (haiku at low is refused). A sprint commits and merges locally and never pushes; the push stays the operator's.

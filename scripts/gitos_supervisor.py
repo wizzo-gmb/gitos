@@ -1092,12 +1092,15 @@ def exit_signals(prog: str = "sprint"):
 MANAGED_DEFAULTS_FILE = "managed-defaults.json"      # the repo's per-role defaults, written by the board's Managed sessions section; read only when present
 MANAGED_ROLES = ("sprint", "orchestrator", "assessor")
 MANAGED_DEFAULT_KEYS = ("autocompact", "effort", "model")
+DELEGATE_KEY = "delegate"                              # the orchestrator row's opt-in beside the three settings: `sprint` sends builds to named sprints; not a board field
+PARALLELISM_KEY = "parallelism"                        # the orchestrator row's builder count (2..8): the Stop hook names ready slices while fewer builders run; not a board field
 ROLE_BUILTIN_MODEL = {"sprint": DEFAULT_MODEL, "orchestrator": DEFAULT_MODEL, "assessor": "fable"}   # gitos-assessor.py's DEFAULT_MODEL is the same value
 SETTING_SOURCE = "repo setting"                       # what a log line calls a value that came from the defaults file
 MODEL_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:\[\]/-]{0,79}")
 SPRINT_MARKERS = (compact_restore.SPRINT_ID_ENV, compact_restore.SPRINT_PID_ENV, compact_restore.SPRINT_WORKTREE_ENV,
                   compact_restore.SPRINT_ORDERS_ENV, compact_restore.SPRINT_ENV, compact_restore.SPRINT_HOME_ENV)
-MANAGED_MARKERS = (compact_restore.MANAGED_ROLE_ENV, compact_restore.MANAGED_PID_ENV, compact_restore.MANAGED_MODE_ENV, compact_restore.WINDOW_ENV)
+MANAGED_MARKERS = (compact_restore.MANAGED_ROLE_ENV, compact_restore.MANAGED_PID_ENV, compact_restore.MANAGED_MODE_ENV, compact_restore.WINDOW_ENV,
+                   compact_restore.DELEGATE_ENV)
 
 
 def managed_dir(home: Path) -> Path:
@@ -1197,13 +1200,26 @@ def read_defaults_doc(home: Path) -> "tuple[dict | None, str]":
 
 
 def row_values(row, name: str, role: str) -> "tuple[dict, str]":
-    """One row of the defaults file -> ({autocompact (tokens), effort, model} of those it sets, "") or ({}, why it is unusable)."""
+    """One row of the defaults file -> ({autocompact (tokens), effort, model} of those it sets, "") or ({}, why it is unusable). The
+    orchestrator row may also hold `delegate: "sprint"` and `parallelism` (an integer 2..8), returned as is; any other value, or either
+    key on another role, is refused."""
     if not isinstance(row, dict):
         return {}, f"{name}: the {role} row is not an object"
     for key in row:
-        if key not in MANAGED_DEFAULT_KEYS:
+        if key in (DELEGATE_KEY, PARALLELISM_KEY) and role != "orchestrator":
+            return {}, f"{name}: the {role} row has {key}, which only the orchestrator row takes"
+        if key not in MANAGED_DEFAULT_KEYS and key not in (DELEGATE_KEY, PARALLELISM_KEY):
             return {}, f"{name}: the {role} row has {plain_line(key)[:40]}, which is not a setting ({', '.join(MANAGED_DEFAULT_KEYS)})"
     out: dict = {}
+    if DELEGATE_KEY in row:
+        if row[DELEGATE_KEY] != "sprint":
+            return {}, f"{name}: the {role} row has a bad {DELEGATE_KEY} ({plain_line(row[DELEGATE_KEY])[:40]}): the only value is sprint"
+        out[DELEGATE_KEY] = "sprint"
+    if PARALLELISM_KEY in row:
+        n = row[PARALLELISM_KEY]
+        if isinstance(n, bool) or not isinstance(n, int) or not 2 <= n <= 8:
+            return {}, f"{name}: the {role} row has a bad {PARALLELISM_KEY} ({plain_line(n)[:40]}): an integer from 2 to 8"
+        out[PARALLELISM_KEY] = n
     for key in MANAGED_DEFAULT_KEYS:
         if key not in row:
             continue
@@ -1276,7 +1292,7 @@ def defaults_check(home: Path, role: str, row: "dict | None" = None) -> list:
 
 def defaults_text(row: dict) -> dict:
     """A row as the file holds it: autocompact as token text (`500k`), effort and model as given."""
-    return {k: (tokens_text(row[k]) if k == "autocompact" else row[k]) for k in MANAGED_DEFAULT_KEYS if k in row}
+    return {k: (tokens_text(row[k]) if k == "autocompact" else row[k]) for k in (*MANAGED_DEFAULT_KEYS, DELEGATE_KEY, PARALLELISM_KEY) if k in row}
 
 
 def defaults_status(home: Path) -> dict:

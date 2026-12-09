@@ -10,6 +10,9 @@ order (live processes not to touch, a budget, the pinned Option). The adjudicati
    topology** — a fresh window per work-order (clean budget, isolation) is the default, but you may
    batch similar/related work into one window, or pick sequence vs. parallel, to optimize context
    usage. Pin disjoint files for anything concurrent + the chosen Option; state the scope bound.
+   A repo may set `"parallelism": N` (2..8) in the `orchestrator` row of `managed-defaults.json`
+   (`references/managed.md`): a turn that ends with fewer than N implementers running while slices are
+   `ready` (dependencies landed) is told once to dispatch them. The files being disjoint is yours to check; nothing computes it.
    Name the lenses that match the work-order in the dispatch brief; you match them yourself, always
    (`system_one.py lenses <home> --wo NNN` only lists the active set with each lens's domain and
    when-to-apply; it asks no model). The choice of model and effort is yours, by the standing rule in

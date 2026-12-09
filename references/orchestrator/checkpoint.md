@@ -40,12 +40,16 @@ points at nothing (`resume-rules-section`).
 met or no longer true → delete; still live → keep; proved durable → promote through the write test (brain, standing rules or a code
 comment); turned out to be work → a loose end or work-order. A note survives only by being carried forward on purpose, and its
 *until* must be checkable here ("until: later" is not). The canary reports more than 10 (`resume-notes-over-cap`).
+**Times come from the clock.** The `Refreshed:` value is the output of `python <skill>/scripts/compact_restore.py now` (local
+ISO-8601 with offset), run at the checkpoint and pasted; any time you write into an order's notes is pasted the same way. Never
+write a time from memory (the canary reports a stamp far from the file's write time: `resume-stamp-skew`).
 RESUME carries state only. If a line in it differs from the standing rules or the tier mapping, remove the line: the
 rules and the mapping win. **Five rules keep it small** (the canary advises on each; *Start-up files*, below): one fact lives in one
 section; rewrite in place, never append; a log holds the current window only; no rule and no procedure (they point at the brain or a
 reference); provenance stays in the ledger and git. List, as links, only the topic pages the work ahead touches (`references/brain-schema.md`,
 *Core rules and topic pages*), not every page.
 **Drain the loose ends** at each checkpoint, for the whole list (*Draining the loose ends*).
+**Read the sprints** at a checkpoint when one runs: `python <skill>/scripts/sprint_log.py status` (read only, a few lines per sprint), and let RESUME carry that, not the build detail.
 **Admit, then consolidate on evidence** (the memory operations: `references/glossary.md`, *Memory operations*). Every new owner ask is
 **admitted** first: it lands in `## Notes (short-term)` as a directive with its scope, the roles it applies to and an end, `until: <event or
 date>`. It is **consolidated** to the brain's `standing-rules` page only on evidence: the owner's explicit word (a standing or cardinal
@@ -114,7 +118,7 @@ ready) waits for the hand-back of every subagent you dispatched with the Agent t
 sprint's ROTATE while one runs, the operator's `rotate now` overrides and a cap (`GITOS_ROTATE_DEFER_MAX_S`, 7200 s) ends the wait
 (`references/managed.md`, *Rotation*). A manual window obeys the same rule by hand: wait, then checkpoint.
 **Inventory the background work.** The checkpoint carries a `## Background inventory` table with one row per item still going: `kind`
-(`subagent`, `watcher`, `run`), `order/slice`, `worktree`, `branch`, `last commit`, `model`, `effort`, `still valid if` and, for a watcher
+(`subagent`, `watcher`, `run`), `order/slice`, `worktree` (its name or its path; either resolves), `branch`, `last commit`, `model`, `effort`, `still valid if` and, for a watcher
 or a run, its `command`. A managed window's ROTATE is refused without a complete row for each live item; run
 `compact_restore.py inventory check orchestrator` before you tell the operator the window is ready. A subagent holds a rotation; a
 watcher does not (the next window restarts it only if its target still runs); a self-contained run (a sprint, a local-dispatch run) does

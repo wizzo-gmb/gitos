@@ -323,6 +323,9 @@ how work is dispatched; rejected notes are discarded with a reason — so be hon
 Everything here is **proposed**, never self-executed: surface follow-ups and out-of-scope
 observations, and the orchestrator decides and acts on them.
 
+An order or slice has **one** `## Implementer notes` section. A later worker on the same order or slice appends under it, under a
+`### Worker N` sub-heading, and does not add a second `## ` section.
+
 - **Deviations** — where you departed from the Proposed fix scope, and why; every finding you fixed in this
   order because it sat within its scope of work.
 - **Surprises** — anything that contradicted the work-order's assumptions (the code wasn't where it

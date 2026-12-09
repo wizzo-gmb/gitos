@@ -12,7 +12,10 @@ Nothing in a repo changes until you ask for the sprint there.
 Ask the orchestrator in a normal window: "run a sprint on WO-253 and WO-254". It does the preparation
 (`references/orchestrator/sprint-prep.md`), then runs the driver with `--window`, which opens the sprint in a new visible PowerShell
 window (working directory the repo root, Claude's install folder on its PATH even when the orchestrator's own PATH lacked it) and
-reports the line the driver printed. The orchestrator launches a sprint only when you asked for one in that window.
+reports the line the driver printed. The orchestrator launches a sprint only when you asked for one in that window, unless the
+repo opts in with `"delegate": "sprint"` in the `orchestrator` row of `managed-defaults.json` (`references/managed.md`): a managed
+orchestrator then launches a named sprint for each order you confirmed, without asking again. The sprint self-accepts its verified
+landings as it always does, so your acceptance is the order's confirmation before launch plus whatever the sprint stops on.
 
 The command is also the fallback, for example from your own terminal; the session then opens in that terminal, in the repo root:
 

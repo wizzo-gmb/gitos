@@ -70,6 +70,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from datetime import datetime
 
 EVENT = "SessionStart"
 STOP_EVENT = "Stop"
@@ -112,6 +113,7 @@ SPRINT_WORKTREE_ENV = "GITOS_SPRINT_WORKTREE"   # a named sprint's session: its 
 MANAGED_ROLE_ENV = "GITOS_MANAGED_ROLE"     # set by a managed driver for the interactive session it starts: which role the window is
 MANAGED_PID_ENV = "GITOS_MANAGED_PID"       # that driver's pid: a hook whose driver is gone asks for no rotation
 MANAGED_MODE_ENV = "GITOS_MANAGED_MODE"     # the assessor driver's mode for its session: `side` (a ruling window beside sprints) or `assessment`
+DELEGATE_ENV = "GITOS_DELEGATE"             # the managed orchestrator driver's `delegate` row value (`sprint`): the repo sends builds to named sprints
 SIDE_MODE = "side"
 ASK_CAP = 8                                  # open asks a side-assessor restore names
 MANAGED_DIR = "managed"                     # `<home>/managed/`: the managed drivers' lock, rotation and (later) quiet files
@@ -1631,6 +1633,10 @@ def stop_state(home, canary, sprint=False, sid="", orders=frozenset()):
     if stale is not None:
         keys.append(f"stale:{stale['newer']}@{stale.get('newer_mtime', 0)}")
         asks.append(f"RESUME.md is older than {stale['newer']}")
+    skew = None if sprint else canary.resume_stamp_skew_item(home)
+    if skew is not None:
+        keys.append(f"skew:{skew['stamp']}")
+        asks.append(f"RESUME.md `Refreshed:` is {skew['skew_minutes']} minutes off the clock")
     # RESUME behind a ledger file of an order that still has an open slice is only a stale resume: the order is
     # not ready to resolve, so the resolution text is for the landed orders and the closed-slice case.
     stale_open = stale is not None and has_open_slice(home, stale["newer"])
@@ -1670,6 +1676,8 @@ def stop_state(home, canary, sprint=False, sid="", orders=frozenset()):
     if stale_open:
         tail.append("RESUME.md is out of date: refresh it (replace it wholesale); the order has an open slice, "
                     "so do not resolve it yet")
+    if skew is not None:
+        tail.append("re-stamp RESUME.md `Refreshed:` with the output of `python <skill>/scripts/compact_restore.py now`")
     if waiting:
         tail.append("adjudicate each note point now, in this turn (ACCEPT, DEFER or REJECT, then route it)")
     if reap:
@@ -1709,6 +1717,45 @@ def plain_notice(payload, home, root, message, clean):
         return f"seam:{wo}", (f"gitos compact_restore: {wo} is resolved and nothing is in flight, a good seam: if you are the orchestrator, "
                               "checkpoint RESUME.md and offer the operator a fresh window in one line. Any other role ignores this.")
     return None
+
+
+def delegate_notice(payload):
+    """A managed orchestrator window whose repo delegates (`GITOS_DELEGATE` is `sprint`) and whose turn ends with a running implementer
+    subagent: -> (key, one ask to send build work to a named sprint) or None. No threshold, no timing; the seen-file shows it once a session."""
+    if managed_role() != "orchestrator" or os.environ.get(DELEGATE_ENV) != "sprint" or in_sprint():
+        return None
+    gate = rotation()
+    tasks = gate.tasks_of(payload) if gate is not None else None
+    if not any(t["kind"] == "subagent" and t["agent_type"] == "gitos-implementer" for t in tasks or []):
+        return None
+    return "delegate:builder", ("gitos compact_restore: a builder is running in this window; this repo delegates build work to a sprint "
+                                "(`python <skill>/scripts/gitos-sprint.py --window --id NAME --orders WO-NNN`): launch one for the confirmed order "
+                                "and keep this window for the goal. Any other role ignores this.")
+
+
+def capacity_notice(payload, home):
+    """The orchestrator row of `managed-defaults.json` sets `parallelism` (2..8); a turn that ends with fewer running implementer
+    subagents than that while slices are ready -> (key, one ask naming up to three) or None. No setting, no ready slice, a sprint session
+    or an unreadable file: None. Whether the slices' files are disjoint is the orchestrator's to check, not computed here."""
+    if in_sprint():
+        return None
+    gate, sup, sl = rotation(), _sibling("gitos_supervisor"), _sibling("slice")
+    tasks = gate.tasks_of(payload) if gate is not None else None
+    if sup is None or sl is None or tasks is None:
+        return None
+    limit = sup.managed_defaults(home, "orchestrator")[0].get(sup.PARALLELISM_KEY)
+    running = sum(1 for t in tasks if t["kind"] == "subagent" and t["agent_type"] == "gitos-implementer")
+    if not limit or running >= limit:
+        return None
+    try:
+        ready = [sid for sid, _ in sl.ready_slices(home)]
+    except Exception:
+        return None
+    if not ready:
+        return None
+    return "capacity:" + ",".join(sorted(ready)), (
+        f"gitos compact_restore: this repo allows {limit} builders and {running} run; ready slices wait: {', '.join(ready[:3])}"
+        f"{' and more' if len(ready) > 3 else ''}. Check their files are disjoint before dispatching, then dispatch them. Any other role ignores this.")
 
 
 def stop_seen_path(root, session_id):
@@ -1768,7 +1815,7 @@ def stop_output(payload):
         seen = path.read_text(encoding="utf-8").splitlines()
     except OSError:
         seen = []
-    for key, text in (c for c in (state, notice) if c is not None):
+    for key, text in (c for c in (state, notice, delegate_notice(payload), capacity_notice(payload, home)) if c is not None):
         if key in seen:
             continue
         try:
@@ -2024,6 +2071,9 @@ def main(argv=None):
         return inventory_command(argv[1:])
     if argv[:1] == ["windows"]:
         return windows_command(argv[1:])
+    if argv[:1] == ["now"]:
+        print(datetime.now().astimezone().isoformat(timespec="seconds"))
+        return 0
     parser = argparse.ArgumentParser(description="Restore working state after compaction.")
     parser.add_argument("command", choices=("hook", "install"))
     parser.add_argument("root", nargs="?", default=".")

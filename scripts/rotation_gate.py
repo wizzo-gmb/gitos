@@ -226,6 +226,33 @@ def _git(root, *args) -> "str | None":
     return cp.stdout if cp.returncode == 0 else None
 
 
+def resolve_worktree(root, home, name) -> "Path | None":
+    """The directory a row's `worktree` column names, or None. The column holds a path or a short name: an existing absolute or
+    root-relative path is taken as is; otherwise the name is matched by basename against git's worktree list for `root`, then
+    against the layout root (`<root>.worktrees/` unless the layout names another)."""
+    name = str(name or "").strip()
+    if not name or name == "-":
+        return None
+    p = Path(name)
+    for cand in ([p] if p.is_absolute() else [Path(root) / p]):
+        if cand.is_dir():
+            return cand
+    want = name.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1].lower()
+    for line in (_git(root, "worktree", "list", "--porcelain") or "").splitlines():
+        if line.startswith("worktree "):
+            cand = Path(line[9:])
+            if cand.name.lower() == want and cand.is_dir():
+                return cand
+    base = Path(root).parent / f"{Path(root).name}.worktrees"
+    try:
+        import worktree
+        base = worktree.layout_root(root, worktree.load_layout(home))
+    except Exception:  # noqa: BLE001 -- a missing or unreadable layout falls back to the default root
+        pass
+    cand = base / want
+    return cand if cand.is_dir() else None
+
+
 def _pid_alive(pid: int, alive) -> bool:
     return bool(alive(pid)) if alive else False
 
@@ -249,8 +276,8 @@ def plan(text: str, home, root, open_orders, notes_waiting, alive=None) -> list:
                 why.append("its row is incomplete")
             if not nnn or nnn.lstrip("0") not in opens:
                 why.append(f"{ref or order or 'the order'} is not open")
-            wt = Path(row.get("worktree", "")) if row.get("worktree") else None
-            if wt is None or not wt.is_dir():
+            wt = resolve_worktree(root, home, row.get("worktree", ""))
+            if wt is None:
                 why.append("its worktree is gone")
             elif ref and any(w.split("/")[0] == ref.split("/")[0] for w in notes_waiting(wt)):
                 why.append("it already handed back (its Implementer notes are filled)")

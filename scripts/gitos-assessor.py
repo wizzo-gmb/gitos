@@ -101,7 +101,8 @@ SIDE_RULES = ("This is the side assessor: you are read-only, you rule only on wh
               "Asks reach you as messages that start GITOS-ASK from other sessions; answer each by SendMessage to its reply-to session as a "
               "GITOS-RULING (SIGNED, RULED x, REFUSED, OWNER or NEED fact) with Serves, Checked by me and Bounds, and record the ruling first "
               "with python {s}/scripts/side_assessor.py record-ruling {h} FILE. A question outside the goal directives, and every project-wide "
-              "decision, belongs to the owner: answer OWNER. The message shapes are the docstring of {s}/scripts/side_assessor.py. ")
+              "decision, belongs to the owner: answer OWNER. The message shapes are the docstring of {s}/scripts/side_assessor.py. "
+              "The ruling header line ends at read=<sha>: put any remark in a section, and run verify-ruling on the exact text you send. ")
 SIDE_ROTATION = ("This window rotates itself at 75 % of its compaction window after its second compaction: at the end of a turn the harness asks you for a one-line notice, an "
                  "assessments/RESUME.md checkpoint and a rotate signal; do exactly that when asked, and never stop in the middle of a turn for "
                  "it. Keep assessments/RESUME.md to live state and pointers (about 100 lines, replaced wholesale at a checkpoint, each short-term "

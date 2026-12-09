@@ -12,7 +12,8 @@ find. The side assessor is the live managed assessor whose lock (`<HOME>/managed
 session `"name"`. Exactly one live match gives its name. None, a lock whose process is gone, a lock in another mode, a lock without a name,
 or more than one live match gives `none: <the reason>`: the asker then raises the question as a card for the owner (never guesses a name).
 
-The messages (plain text; the first line is the header, `key=value` words; the rest is `Label: text` sections, a section runs to the next label):
+The messages (plain text; the first line is the header, `key=value` words; the rest is `Label: text` sections, a section runs to the next label).
+The header line ends at its last `key=value` word (for a ruling, `read=<sha>`): nothing follows it, not even a parenthetical. A remark goes in a section:
   GITOS-ASK <id> kind=<KIND> ref=<ref> from=<session> reply-to=<session> [card=<card id>] [tab=<tab>]   Finding / Options / Recommend / Commit
   GITOS-RULING <id> <WORD> ref=<ref> read=<sha>                                              Serves / Checked by me / Bounds / [Recorded in / Owner]
   GITOS-PUSHBACK <id> ref=<ref> [from=<session>]                                             Reason / Evidence
@@ -113,7 +114,8 @@ def parse_message(text: str) -> dict:
         if m:
             keys[m.group(1)] = m.group(2)
         elif keys:
-            raise ValueError(f"{w!r} follows a key=value word: only the ruling word comes before them")
+            raise ValueError(f"{w!r} follows a key=value word: the header ends at its last key=value word (for a ruling, read=); "
+                             f"put a remark in a section, not on the header line")
         else:
             phrase.append(w)
     msg = {"type": kind, "id": words[1], "keys": keys, "sections": {}, "bounds": []}

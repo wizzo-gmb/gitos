@@ -117,6 +117,12 @@ run. The start line in `<home>/managed/log-<role>.jsonl` names each value with i
 `model=opus (flag) effort=medium (built-in) window=500k (repo setting) max-rotations=20 (built-in)`. A file that does
 not parse, a key that names no role or setting, or a bad value is a refusal, never a silent fallback.
 
+The `orchestrator` row also takes `"delegate": "sprint"` (the one other key; any other value, or the key on another row, is refused):
+the managed orchestrator then sends the build of each confirmed open order to a named sprint (`gitos-sprint.py --window --id NAME
+--orders NUMS`) without asking per launch, and keeps its own window for the goal, RESUME and adjudication. The trade-off is yours: the
+sprint self-accepts its verified landings. The driver gives the session `GITOS_DELEGATE=sprint`; a turn that ends with a builder
+subagent still running in that window gets one ask to use a sprint instead. `sprint_log.py status` shows the sprints in a few lines.
+
 The owner board edits the file in **Settings -> Managed sessions**: one row per role, an empty field is the built-in, and
 a save is checked by the drivers' own preflight and refused with their sentence.
 

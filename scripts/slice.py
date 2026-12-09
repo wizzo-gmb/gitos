@@ -320,8 +320,8 @@ def _folder_orders(home: Path):
     return out
 
 
-def slice_next(home: Path, wo: "str | None" = None):
-    """-> (id, path) of the first ready slice with every dependency landed, or None; and the waiting notes."""
+def _scan(home: Path, wo: "str | None" = None):
+    """Yield (id, path, blockers) for every `ready` slice, in `next`'s order; `blockers` lists unlanded dependencies."""
     li = _load_index()
     orders = _folder_orders(home)
     if wo:
@@ -333,7 +333,6 @@ def slice_next(home: Path, wo: "str | None" = None):
     def rank(o):
         sev = li._info(o[1] / "order.md")["severity"]
         return (li.SEVERITY_ORDER.index(sev) if sev in li.SEVERITY_ORDER else len(li.SEVERITY_ORDER), o[0])
-    waiting = []
     for nnn, folder in sorted(orders, key=rank):
         for num, path, meta in list_slices(folder):
             if str(meta.get("status", "")).strip() != "ready":
@@ -350,12 +349,23 @@ def slice_next(home: Path, wo: "str | None" = None):
                 status = str(hit[3].get("status", "")).strip() if hit else "missing"
                 if status != "landed":
                     blockers.append(f"{dep} ({status})")
-            sid = f"WO-{nnn}/S{num}"
-            if blockers:
-                waiting.append(f"{sid} waits on " + ", ".join(blockers))
-            else:
-                return (sid, path), waiting
+            yield f"WO-{nnn}/S{num}", path, blockers
+
+
+def slice_next(home: Path, wo: "str | None" = None):
+    """-> (id, path) of the first ready slice with every dependency landed, or None; and the waiting notes."""
+    waiting = []
+    for sid, path, blockers in _scan(home, wo):
+        if blockers:
+            waiting.append(f"{sid} waits on " + ", ".join(blockers))
+        else:
+            return (sid, path), waiting
     return None, waiting
+
+
+def ready_slices(home: Path) -> list:
+    """Every ready slice with every dependency landed -> [(id, path)], in `slice_next`'s order."""
+    return [(sid, path) for sid, path, blockers in _scan(home) if not blockers]
 
 
 # ------------------------------------------------------------------------------------------ brief

@@ -71,6 +71,8 @@ each reply**. Slipped / stale → the reinjection ladder: SKILL.md → *Canary*.
    a description of what you built (the code and the work-order already hold that).
    When you edit an order's notes by script, find the section by its heading at the start of a line, below the role line,
    never by the first occurrence of its text.
+   An order or slice has one `## Implementer notes` section: a later worker on the same one appends under it, under a
+   `### Worker N` sub-heading, and does not add a second `## ` section.
    If dispatched with model optimization enabled, complete its existing compact
    model/outcome entry: observed settings or explicit unknown, revisions/escalation,
    and a material reason. Do not infer execution from the requested model, write

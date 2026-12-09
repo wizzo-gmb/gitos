@@ -19,7 +19,7 @@ pid, is named `<family id>\u00b7orchestrator` and accepts messages from other lo
 discovery, the preflight, the launch, the close, the lock) are in `gitos_supervisor.py`, the sprint driver's own core.
 
 Defaults: --autocompact 500k, --effort medium, --model opus, --max-rotations 20; a row `orchestrator` of `<home>/managed-defaults.json`
-(when that file exists) replaces the first three, and a flag beats both. They are read once per run and kept through every rotation.
+(when that file exists) replaces the first three, and a flag beats both; the row's `delegate: sprint` is given to the session as GITOS_DELEGATE. They are read once per run and kept through every rotation.
 Permission mode is never passed (the operator's own setting applies) and no permission-bypass flag is ever passed.
 Exit status: 0 the operator ended the session, 1 an error, an interruption or the rotation cap, 2 nothing was launched.
 """
@@ -33,6 +33,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import sprint_log as slog  # noqa: E402
+import compact_restore  # noqa: E402
 import gitos_supervisor as sup  # noqa: E402
 
 ROLE = "orchestrator"
@@ -128,7 +129,8 @@ def main(argv=None, env=None, ops_factory=None) -> int:
     ops = (ops_factory or sup.Ops)(root, home, env, claude)
     name = sup.session_name(home, ROLE)
     return sup.ManagedWindow(args, root, home, env, ops, claude, role=ROLE, prompt=prompt_for, sources=sources, prog=PROG, name=name,
-                             lock_info={"name": name}).run()
+                             lock_info={"name": name},
+                             extra_env={compact_restore.DELEGATE_ENV: row[sup.DELEGATE_KEY]} if sup.DELEGATE_KEY in row else None).run()
 
 
 if __name__ == "__main__":

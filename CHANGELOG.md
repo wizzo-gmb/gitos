@@ -18,6 +18,16 @@ version exists in the range `(min_compatible_engine, target_version]`.
 
 ---
 
+## v91 — 2026-12-08
+breaking: no
+
+- Canary and loose ends read every `## Implementer notes` section, so an adjudication under a later one counts; one notes section per order, a later worker appends `### Worker N` (WO-218)
+- Rotation inventory: the worktree column takes a name or a path; a short name resolves through `git worktree list` (WO-219)
+- Side ruling header: it ends at its last key=value (`read=<sha>`); the refusal names the rule (WO-220)
+- `compact_restore.py now` prints the local time with its offset; RESUME `Refreshed:` takes a time and zone, and an advisory `resume-stamp-skew` fires past 15 min of skew (WO-221)
+- Optional `parallelism` (2..8, orchestrator row of `managed-defaults.json`): a turn-end advisory names ready slices while fewer builders run (WO-222)
+- Optional `delegate: sprint` (orchestrator row): a managed orchestrator sends builds to sprints; `sprint_log.py status` summarizes them; a builder running in its own window gets a turn-end nudge (WO-223)
+
 ## v90 — 2026-12-07
 breaking: no
 

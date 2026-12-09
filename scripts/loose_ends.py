@@ -622,7 +622,7 @@ def _open_orders(home: Path) -> list:
         cut = re.search(r"(?m)^#{2,3}\s*Implementer notes", text)
         body = " ".join((text[:cut.start()] if cut else text[:ORDER_BODY_CHARS]).split())
         sev = _severity_line(text, c)
-        notes = c.section_lines(text, c.NOTES_HEADING) or []
+        notes = c.all_sections_lines(text, c.NOTES_HEADING) or []
         has_notes = any(s and not c.NOTE_PLACEHOLDER_RE.match(s) and not s.startswith("<!--")
                         for s in (ln.strip() for ln in notes))
         lead = " ".join(scope) if any(x.strip() for x in scope) else body

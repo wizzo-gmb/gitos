@@ -49,7 +49,7 @@ Read this when a landing is verified and you adjudicate its notes (work-loop ste
     out of scope) and note the rejection in the work-order so the channel stays honest.
   Record every decision in a `### Adjudication` block under the notes, one line per point ending
   in exactly one destination (`→ WO-NNN`, `→ WO-NNN/SN`, `→ brain: <page>`, `→ rejected: <reason>`,
-  `→ L<n>`).
+  `→ L<n>`). One `### Adjudication` covers the whole notes area, wherever it sits in it.
   The canary flags a resolved order (v44 or later) with notes and no block; only a "nothing notable"
   answer needs none. Work-orders resolved before engine v44 are exempt and are not backfilled.
   You adjudicate because you own the brain's truth — an implementer's note is a *claim*, not
