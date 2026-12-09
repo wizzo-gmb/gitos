@@ -758,7 +758,7 @@ class RotationGate:
 
     def __init__(self, signal, state, folder, tag, log, pending=None, sprint_root=None, sid=""):
         self.signal, self.state, self.pending, self.log, self.sid, self.sprint_root = Path(signal), Path(state), pending, log, sid, sprint_root
-        self.bg, self.defer, self.nudge, self.ctx = (Path(folder) / (f"{n}{tag}" if tag else f"ROTATE-{n}.json") for n in ("BG", "DEFER", "NUDGE", "CTX"))   # a sprint's are not valid ids
+        self.bg, self.defer, self.nudge, self.ctx, self.dirty = (Path(folder) / (f"{n}{tag}" if tag else f"ROTATE-{n}.json") for n in ("BG", "DEFER", "NUDGE", "CTX", "DIRTY"))   # a sprint's are not valid ids
 
     @classmethod
     def managed(cls, home, role):
@@ -807,7 +807,8 @@ class RotationGate:
         return held
 
     def blocker(self, tasks="snapshot"):
-        """-> ("", "") when the signal file may stand, else (why, text): `defer` (subagents in flight) or `inventory` (rows missing)."""
+        """-> ("", "") when the signal file may stand, else (why, text): `defer` (subagents in flight), `dirty` (uncommitted builder work: read
+        from git, held past the defer cap, lifted only by `rotate now`) or `inventory` (rows missing)."""
         rot = rotation()
         if rot is None:
             return "", ""
@@ -816,15 +817,53 @@ class RotationGate:
                 tasks = self.tasks(self.signal.stat().st_mtime - 2)
             except OSError:
                 tasks = None
-        if self.hold_now(tasks):
-            subs = [t for t in tasks if t["kind"] == "subagent"]
+        held_tasks = tasks if tasks is not None else self.row_tasks()
+        if self.hold_now(held_tasks):
+            subs = [t for t in held_tasks if t["kind"] == "subagent"]
             return "defer", f"{len(subs)} agent(s) are still in flight ({rot.orders_text(subs)})"
+        items = self.dirty_items(rot)
+        if items is not None:
+            return "dirty", f"uncommitted work in {rot.dirty_text(items)}"
         try:
             text = self.state.read_text(encoding="utf-8-sig", errors="replace")
         except OSError:
             text = ""
         bad = rot.inventory_problems(text, tasks)
         return ("inventory", "; ".join(bad[:4]) + (f" (+{len(bad) - 4} more)" if len(bad) > 4 else "")) if bad else ("", "")
+
+    def row_tasks(self):
+        """With no live list (a client that sends none, or a snapshot older than the signal): the checkpoint's `subagent` rows that
+        `rotation_gate.plan` calls `redispatch` (order open, worktree there, no hand-back, branch unmerged), as the live subagents they are
+        taken for. A live list, when present, is never replaced by these."""
+        home = Path(self.sprint_root) if self.sprint_root is not None else self.bg.parent.parent
+        root = home.parent if home.name == ".gitos" else home
+        try:
+            return [{"id": f"row:{v['row'].get('order', '')}:{v['row'].get('worktree', '')}", "kind": "subagent",
+                     "description": v["row"].get("order", ""), "command": "", "agent_type": ""}
+                    for v in inventory_plan(home, self.state, root) if v["verdict"] == "redispatch" and v["row"].get("kind", "").lower() == "subagent"]
+        except Exception:  # noqa: BLE001 -- a row that cannot be read holds nothing
+            return []
+
+    def dirty_items(self, rot):
+        """The dirty builder worktrees that hold the rotation now, or None when nothing does. One board card per hold, once the hold is
+        past the defer cap (a board that does not answer changes nothing)."""
+        home = Path(self.sprint_root) if self.sprint_root is not None else self.bg.parent.parent
+        items = rot.dirty_worktrees(None, home, self.sid)
+        root = home.parent if home.name == ".gitos" else home
+        held, lines, card = rot.dirty_hold(self.dirty, items, time.time(), self.override(), rot.defer_max())
+        for line in lines:
+            self.log("note", line)
+        if card:
+            board = Path(home) / "board" / "board.py"
+            if board.is_file():
+                try:
+                    subprocess.run([sys.executable, str(board), "add-decision", f"rotation held: uncommitted work in {', '.join(i['name'] for i in items)}",
+                                    f"A rotation has been held for {rot.defer_max():g} s because a builder worktree has uncommitted work ({rot.dirty_text(items)}). "
+                                    "The hold stays until the builder commits and hands back, or you type `rotate now`.", "seen=Seen"],
+                                   cwd=str(root), capture_output=True, timeout=60)
+                except (OSError, subprocess.SubprocessError):
+                    pass
+        return items if held else None
 
     def refuse(self, why, text):
         """Remove the rotation signal, log it, and -> how many times the session has now been sent back for this (the hook nudges at most
@@ -833,7 +872,7 @@ class RotationGate:
             self.signal.unlink()
         except OSError:
             pass
-        if self.pending is not None and why == "defer":
+        if self.pending is not None and why in ("defer", "dirty"):
             rec = _file_json(self.pending)
             rec["asked"] = 0                         # the deferral is not a failed ask: the ask is made again once the agents hand back
             try:
@@ -858,6 +897,7 @@ class RotationGate:
 def refusal_text(gate, why, text, sprint=False):
     rot = rotation()
     fix = (f"wait for them: their hand-back wakes you; then checkpoint {gate.state} and write {gate.signal} again" if why == "defer" else
+           f"let the builder commit and hand back (never close over its worktree), then write {gate.signal} again; the operator's `rotate now` overrides" if why == "dirty" else
            f"add the rows to the `{rot.INVENTORY_HEADING}` section of {gate.state} (one row per background item: kind, order, worktree, branch, last commit, "
            f"model, effort, still valid if, and for a watcher or a run its command), then write {gate.signal} again")
     return (f"gitos compact_restore: the rotation was refused and {gate.signal.name} removed: {text}. {fix}. "

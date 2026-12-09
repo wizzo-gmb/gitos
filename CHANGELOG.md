@@ -18,6 +18,12 @@ version exists in the range `(min_compatible_engine, target_version]`.
 
 ---
 
+## v92 — 2026-12-08
+breaking: no
+
+- Rotation: a worktree of an open order this window owns with uncommitted or untracked files holds a managed or sprint rotation; read from git, not lifted by the defer cap (one board card past it), ended by `rotate now` (WO-224)
+- Rotation: with no live `background_tasks` list, a checkpoint `subagent` row with no hand-back holds like a live subagent, under the same cap and `rotate now` (WO-225)
+
 ## v91 — 2026-12-08
 breaking: no
 

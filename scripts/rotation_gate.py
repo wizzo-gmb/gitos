@@ -15,6 +15,7 @@ Pure helpers over paths and text: the hook (`compact_restore.py`) and the two dr
 """
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -123,6 +124,68 @@ def hold(path, tasks: list, now: float, override: bool, cap: float) -> "tuple[bo
         _put(path, {**state, "ids": ids})
         return True, [f"rotation still deferred: {what}"]
     return True, []
+
+
+# ---------------------------------------------------------------------------------------------------------------- uncommitted work (WO-224)
+def dirty_worktrees(root, home, sid="") -> list:
+    """The worktrees of open orders this window owns that hold uncommitted or untracked files: [{name, order, count}]. Read from git
+    (`worktree.inventory`), never from the `Stop` payload, so a missing or stale `background_tasks` list cannot hide them. A managed
+    window (`sid` "") owns the worktrees of orders no live sprint claims; a sprint window owns those its own claim names; a sprint's
+    own worktree is no one's builder. Never raises: unreadable git gives []."""
+    try:
+        path = Path(__file__).resolve().parent / "worktree.py"
+        spec = importlib.util.spec_from_file_location("_gitos_rg_worktree", path)
+        wt = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(wt)
+        root = wt.root_for_home(home) if root is None else root
+        inv = wt.inventory(root, home)
+        if not inv:
+            return []
+        claims = wt.live_claims(wt.main_home(root, home), "")
+        out = []
+        for it in inv["items"]:
+            if it["kind"] != "wo" or it["wo"] != "open" or it.get("sprint") or not it["path"] or not it["dirty"]:
+                continue
+            claim = claims.get(it["nnn"], "")
+            if (f'sprint "{sid}"' in claim) if sid else not claim:
+                out.append({"name": it["name"], "order": f"WO-{it['nnn']}", "count": int(it["dirty"])})
+        return out
+    except Exception:  # noqa: BLE001 -- a hold must never be what breaks a rotation check
+        return []
+
+
+def dirty_text(items: list) -> str:
+    return ", ".join(f"{i['name']} ({i['count']} file(s))" for i in items[:6]) + (" ..." if len(items) > 6 else "")
+
+
+def dirty_hold(path, items: list, now: float, override: bool, cap: float) -> "tuple[bool, list, bool]":
+    """Whether uncommitted builder work holds a rotation now: -> (held, [log line], card). Unlike `hold` the cap does not end it: past
+    `cap` seconds the first check asks for one board card (`card` True, once per hold) and the hold stays. The operator's `rotate now`
+    (`override`) and a clean tree end it. `path` is the hold record (when it began, whether the card was asked for)."""
+    path = Path(path)
+    state = _json(path)
+    if not items:
+        if state:
+            _drop(path)
+            return False, ["rotation hold over: the uncommitted work is committed or gone"], False
+        return False, [], False
+    what = dirty_text(items)
+    if override:
+        _drop(path)
+        return False, [f"rotation hold overridden by rotate now: uncommitted work in {what}"], False
+    names = sorted(i["name"] for i in items)
+    if not state:
+        _put(path, {"since": now, "names": names, "carded": False})
+        return True, [f"rotation held: uncommitted work in {what}"], False
+    lines = []
+    if names != state.get("names"):
+        state = {**state, "names": names}
+        _put(path, state)
+        lines.append(f"rotation still held: uncommitted work in {what}")
+    if not state.get("carded") and now - float(state.get("since", now)) >= cap:
+        _put(path, {**state, "carded": True})
+        return True, lines + [f"rotation hold past {cap:g} s: uncommitted work in {what}; one board card, still held"], True
+    return True, lines, False
 
 
 def _json(path) -> dict:

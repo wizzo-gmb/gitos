@@ -159,7 +159,12 @@ A rotation never cuts off a live subagent, and it hands the background work over
   `GITOS_ROTATE_DEFER_MAX_S` seconds (built-in 7200; set it in the environment the driver is started from), logged
   `rotation defer cap of <s> s reached`, so a hung agent cannot hold the window for ever. **Override:** typing `rotate now` (or the
   command, or the board's button) ends the hold at once, logged `rotation deferral overridden by rotate now`;
-  `compact_restore.py windows` shows `deferred` while a hold stands. With no `background_tasks` in the payload (an older client) there is no signal and nothing is deferred.
+  `compact_restore.py windows` shows `deferred` while a hold stands. With no live list (no `background_tasks` in the payload, or a snapshot older than the signal), the checkpoint's `subagent` rows stand in for it: a row whose order is open, whose worktree is there with no hand-back and whose branch is unmerged (the `redispatch` verdict of the inventory plan) holds like a live subagent, under the same cap and `rotate now`. A live list, when present, wins over the rows.
+- **Uncommitted builder work.** Apart from the subagent list, a rotation is also refused (`rotation held: uncommitted work in <worktrees>`) while
+  a worktree of an open order this window owns has changed or untracked files. Git is read, not the `Stop` payload, so a missing or stale
+  `background_tasks` cannot let the close through. A worktree whose order a live sprint claims is that sprint's, not this window's (a sprint
+  is held only by its own builders'). The defer cap does not lift this hold; past it one board card (`rotation held: uncommitted work in ...`)
+  is raised and the hold stays. Typing `rotate now` ends it (logged `rotation hold overridden by rotate now`); so does a builder that commits.
 - **Inventory.** The checkpoint carries a `## Background inventory` table, one row per background item: `kind` (`subagent`, `watcher`
   or `run`), `order/slice`, `worktree`, `branch`, `last commit`, `model`, `effort`, `still valid if` and, for a watcher or a run, its
   `command`. A subagent holds the rotation; a watcher (a background shell polling something) does not; a run (a sprint or a

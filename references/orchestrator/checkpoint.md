@@ -116,7 +116,8 @@ both), and exactly what to type to resume. Then stop — opening the window is t
 **Never rotate with a subagent running.** A rotation (a managed window's, a sprint's, and yours when you tell the operator a fresh window is
 ready) waits for the hand-back of every subagent you dispatched with the Agent tool: the hook defers a managed window's and refuses a
 sprint's ROTATE while one runs, the operator's `rotate now` overrides and a cap (`GITOS_ROTATE_DEFER_MAX_S`, 7200 s) ends the wait
-(`references/managed.md`, *Rotation*). A manual window obeys the same rule by hand: wait, then checkpoint.
+(`references/managed.md`, *Rotation*). A builder's worktree with uncommitted files also holds the rotation (read from git, not lifted by the cap;
+only `rotate now` ends it): let the builder commit and hand back first. A manual window obeys the same rule by hand: wait, then checkpoint.
 **Inventory the background work.** The checkpoint carries a `## Background inventory` table with one row per item still going: `kind`
 (`subagent`, `watcher`, `run`), `order/slice`, `worktree` (its name or its path; either resolves), `branch`, `last commit`, `model`, `effort`, `still valid if` and, for a watcher
 or a run, its `command`. A managed window's ROTATE is refused without a complete row for each live item; run
