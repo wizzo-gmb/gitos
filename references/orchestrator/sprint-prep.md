@@ -50,13 +50,17 @@ asked for the sprint, the sprint launched by you in a visible PowerShell window.
    dialog (a trusted parent folder is not enough), or the script refuses. Choose a model and effort that leave the lead a lower
    worker pair (haiku at low is refused). A sprint commits and merges locally and never pushes; the push stays the operator's.
 
-   **Watch for the stop.** A launched sprint ends without telling you, so arm a watch for each launch in the background (Bash with
+   **Watch for the stop.** A launched sprint ends without telling you, so arm one watch in the background (Bash with
    `run_in_background`; it ends when a sprint stops, which wakes you):
-   `python <SKILL_DIR>/scripts/sprint_log.py wait-stop --id a --id b --timeout 7200` (no `--id` for the exclusive sprint; run it from the
-   repo root; add `--since <the launch time, ISO>` when a log of an earlier sprint may still be there). It reads only. It exits 0 and
-   prints one line, `<sprint> <time> stop|error <order> <reason>`, when any listed sprint logs a `stop` or `error`; exit 3 means the
-   timeout passed with every sprint still running, so arm it again. On the line, read that sprint's `STATE.md` and act: a stop you can fix
-   (a stale mark, a refused order, a guard) is fixed and the sprint relaunched; a finished sprint is folded into RESUME at your next
+   `python <SKILL_DIR>/scripts/sprint_log.py wait-stop --all-live --timeout 7200` (run it from the repo root). `--all-live` watches
+   every live sprint and re-reads them each loop, so a sprint you launch after arming it is watched too; `--id a --id b` instead
+   names the sprints (no `--id` and no `--all-live`: the exclusive sprint). It reads each log's current run only (after its last
+   `start`), so an earlier run's stop does not end it; `--since now` (or a past ISO time) hides records stamped before the call, and a
+   time later than now is refused (exit 1), because every stop would then be ignored. It reads only. It exits 0 and
+   prints one line, `<sprint> <time> stop|error <order> <reason>`, when a watched sprint logs a `stop` or `error`, or, with
+   `--all-live`, when a sprint it saw live has lost its driver without an end record (an `error` line, reason `dead: the driver is
+   gone and wrote no end record`); exit 3 means the timeout passed with every sprint still running, so arm it again. On the line, read that sprint's `STATE.md` and act: a stop you can fix
+   (a stale mark, a refused order, a guard) is fixed, and a named sprint that stopped is started again in one step with `python <SKILL_DIR>/scripts/gitos-sprint.py --resume <id> --orders ...`; a finished sprint is folded into RESUME at your next
    first action; anything that needs the operator is told to the operator in chat, with the reason.
 
 **Several sprints at once.** To run more than one, split the ready orders into disjoint sets (no order in two sets) and launch

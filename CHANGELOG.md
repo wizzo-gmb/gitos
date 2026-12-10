@@ -8,6 +8,10 @@ line per change naming its order (`- Owner board in every home (WO-122)`); the d
 behaviour-governing payload: `SKILL.md`, `references/`, scaffold/upgrade behaviour). Pure
 doc/cosmetic edits don't bump. (Rule pinned by WO-002.)
 
+**Size.** At each release, an entry more than 30 versions old keeps its header, its `breaking:` and `audit:` lines and one
+short line naming its orders; the detail is in the order files and the release commits (WO-124's test holds the file under
+30,000 bytes). Operator decision, 2026-12-09.
+
 **`breaking:` flag.** Each entry carries `breaking: yes` or `breaking: no`. A version is
 `breaking: yes` if adopting it requires a downstream repo to take migration action *beyond*
 a clean directive adoption — it changes or removes an existing directive, contract, gate, or
@@ -15,6 +19,21 @@ profile-facing interface, so an un-migrated repo would behave incorrectly. `brea
 additive (new directives/capabilities that don't invalidate existing ones). The `upgrade`
 flow reads these flags: an upgrade crosses a breaking boundary iff some `breaking: yes`
 version exists in the range `(min_compatible_engine, target_version]`.
+
+---
+
+## v94 — 2026-12-09
+breaking: no
+
+- Side assessor: verify-ruling sends a ruling to the owner only for an owner card still open (WO-227)
+- Owner board: a long nav label is cut with an ellipsis and a long table cell wraps inside its card (WO-228)
+- Owner board: a note-only answer, once read, still lets the owner pick an option; BOARD_VERSION 40 (WO-229)
+- Owner cards open with one plain sentence of what changes for the owner; `new_card` warns on one that opens with ids (WO-230)
+- `sprint_log.py wait-stop` reads only the current run, takes `--since now`, refuses a future time and follows every live sprint with `--all-live` (WO-231)
+- `gitos-sprint.py --resume ID` relaunches a stopped sprint under its own id; an unexpected stop posts a card (WO-232)
+- `worktree.py land` refuses only on what the branch touches: main's RESUME prose and unrelated dirty files no longer block it (WO-233)
+- An outside party's message is kept verbatim as a source page on receipt; a paraphrase is marked as one (WO-234)
+- Repo views build on the kit by rule; an order that adds one cites it; canary advisory `board-view-off-kit` (WO-235)
 
 ---
 
@@ -271,14 +290,14 @@ breaking: no
 breaking: no
 audit: owner board route (references/upgrade.md step 4s)
 
-- Owner board hub: a repo routes to one central board (`board-route.json`) and works in its own tab; seats propose cards in an inbox and read answers from a read-only mirror; a board binds a chosen loopback address; `BOARD_VERSION` 4 (WO-132)
+- Owner board hub: a repo routes to one central board (`board-route.json`) and works in its own tab (WO-132)
 
 ---
 
 ## v63 — 2026-11-18
 breaking: no
 
-- The owner board loads a repo's own boards from `<home>/board/local/<name>.html` as sandboxed tabs that upgrades leave alone; `BOARD_VERSION` 3 (WO-131)
+- The owner board loads a repo's own boards (WO-131)
 
 ---
 
@@ -287,65 +306,49 @@ breaking: no
 audit: brain (references/upgrade.md step 4u)
 audit: tests (scripts/audit_tests.py)
 
-- Upgrade step 4v audits the repo against what the crossed versions introduced and puts the findings on one owner-board card of proposed orders; a version that adds an audit carries an `audit:` line (WO-130)
-- `scripts/audit_tests.py` reports test files per area, those over the line limit and fixtures over 1 MB; discipline (p) sets how tests are written (WO-130)
-- Upgrade step 4p has descriptions written by reading each page and 4u audits the brain against the write test; `brain_lint` flags `placeholder-description` and advises on `engine-upgrade-v<N>` pages (WO-129)
-- An order with `pending: <what it waits on>` is marked on the board and listed once by the canary as `order-pending`; `order-ready-to-close` is withheld from it (WO-125)
-- `worktree.py reap` retries a removal git refuses over a long path with `core.longpaths` and `--force` when the worktree reads clean, removes the leftover through the extended-length prefix and prints each fallback (WO-125)
-- The canary reports a home tool copy or `board/board.py` that differs in a home at the install's version as the advisory `tool-locally-edited`, apart from the gating `tool-stale` (WO-125)
+- Upgrade step 4v audits the repo against what the crossed versions introduced (WO-130, WO-129, WO-125)
 
 ---
 
 ## v61 — 2026-11-17
 breaking: yes (the INDEX becomes a generated board; `ledger_migrate.py` lays it, moves hand-written sections to RESUME.md and deletes `footprints.md` and the per-order `log.md` files)
 
-- The INDEX is the board and nothing else: generated header, Open and Parked, no Resolved table, no hand-written sections (WO-124)
-- `footprints.md` and the per-order `log.md` are retired; a footprint is `git show --name-only <sha>` (WO-124)
-- `ledger_migrate.py` lays the board, moves hand-written sections to RESUME.md, stamps `released:` and deletes both files (WO-124)
-- Canary: `index-oversized` advisory over 16 KB, and the resolved-notes check reads each order's `released:` (WO-124)
-- CHANGELOG is one line per change (WO-124)
-- The brain is back to its rule: page front matter is the source of truth, `wiki/index.md` is generated and capped, `wiki/log.md` is gone, `brain_lint` checks schema and stale `rests_on` (WO-126)
-- The selftest is split per area, dev-only (WO-127)
-- Rule tags replace the brief phrase gates (WO-127)
-- Implementer brief: run the narrow check while iterating, the full suite once (WO-127)
-- The orchestrator brief is a core of at most 15 KB with step files in `references/orchestrator/` opened by a trigger table; every rule keeps its tag and hash (WO-128)
-- The CLAUDE.md anchor's canary, board and dispatch-tier text is generated from the canonical paragraphs; a reworded block refreshes cleanly (WO-128)
-- Implementer brief holds the standing dispatch rules (commits, tool copies, no release, processes and data not its own), so a dispatch is a pointer (WO-128)
+- The INDEX is the board and nothing else; footprints and per-order logs retired (WO-124, WO-126, WO-127, WO-128)
 
 ---
 
 ## v60 — 2026-11-17
 breaking: no
 
-- Note boxes grow with their text (board) (WO-123) (+1 more)
+- Note boxes grow with their text (board) (WO-123)
 
 ---
 
 ## v59 — 2026-11-17
 breaking: yes (the Artifact owner board is removed; every owner approval moves to the local board, which `/gitos upgrade` step 4s builds)
 
-- A local, durable owner board in every home; the Artifact owner board is retired (WO-122) (+2 more: WO-121)
+- A local, durable owner board in every home (WO-122, WO-121)
 
 ---
 
 ## v58 — 2026-11-16
 breaking: yes
 
-- An order finishes what it finds (WO-116) (+8 more: WO-117, WO-120, WO-119, WO-118)
+- An order finishes what it finds (WO-116, WO-117, WO-120, WO-119, WO-118)
 
 ---
 
 ## v57 — 2026-11-16
 breaking: yes
 
-- One "not now" list (WO-115) (+3 more)
+- One "not now" list (WO-115)
 
 ---
 
 ## v56 — 2026-11-16
 breaking: yes
 
-- The discipline layer is first-class again (WO-114) (+6 more: WO-112, WO-113)
+- The discipline layer is first-class again (WO-114, WO-112, WO-113)
 
 ---
 
@@ -359,7 +362,7 @@ breaking: no
 ## v54 — 2026-11-16
 breaking: yes
 
-- Work orders with two or more slices are folders (WO-110) (+6 more)
+- Work orders with two or more slices are folders (WO-110)
 
 ---
 
@@ -401,7 +404,7 @@ breaking: yes
 ## v48 — 2026-11-14
 breaking: no
 
-- A loose-ends list, drained at the seams (WO-093) (+5 more)
+- A loose-ends list, drained at the seams (WO-093)
 
 ---
 
@@ -415,7 +418,7 @@ breaking: yes
 ## v46 — 2026-11-14
 breaking: yes
 
-- Migration: Lenses are now off unless a repo has `<home>/lenses.json` with `enabled: true` (+2 more: WO-084, WO-090, WO-091)
+- Migration: Lenses are now off unless a repo has `<home>/lenses.json` with `enabled: true` (WO-084, WO-090, WO-091)
 
 ---
 
@@ -429,7 +432,7 @@ breaking: no
 ## v44 — 2026-11-11
 breaking: no
 
-- Nothing saved for later gets lost (+4 more: WO-079, WO-080, WO-081, WO-082)
+- Nothing saved for later gets lost (WO-079, WO-080, WO-081, WO-082)
 
 ---
 
@@ -450,14 +453,14 @@ breaking: no
 ## v41 — 2026-11-02
 breaking: no
 
-- The engine keeps its own state through compaction, and the orchestrator outranks every worker (+5 more: WO-074, WO-076, WO-075, WO-073)
+- The engine keeps its own state through compaction, and the orchestrator outranks every worker (WO-074, WO-076, WO-075, WO-073)
 
 ---
 
 ## v40 — 2026-10-30
 breaking: no
 
-- What the federated engines found, fixed (+8 more: WO-071, WO-066, WO-067, WO-072, WO-068, WO-070, WO-069)
+- What the federated engines found, fixed (WO-071, WO-066, WO-067, WO-072, WO-068, WO-070, WO-069)
 
 ---
 
@@ -471,14 +474,14 @@ breaking: no
 ## v38 — 2026-10-29
 breaking: no
 
-- The first real v37 upgrade found the gaps, and this release closes them (+5 more: WO-061, WO-064, WO-062, WO-060, WO-063)
+- The first real v37 upgrade found the gaps, and this release closes them (WO-061, WO-064, WO-062, WO-060, WO-063)
 
 ---
 
 ## v37 — 2026-10-29
 breaking: no
 
-- The routing invariants gained mechanisms, and one store gained a boundary (+5 more: WO-057, WO-055, WO-052, WO-053, WO-058, WO-059)
+- The routing invariants gained mechanisms, and one store gained a boundary (WO-057, WO-055, WO-052, WO-053, WO-058, WO-059)
 
 ---
 
@@ -492,7 +495,7 @@ breaking: no
 ## v35 — 2026-10-25
 breaking: no
 
-- Work-order documentation matches practice, and effort stops being spent on ambiguity it cannot resolve
+- Work-order documentation matches practice
 
 ---
 
@@ -548,7 +551,7 @@ breaking: no
 ## v27 — 2026-07-29
 breaking: no
 
-- Federation — consult: (stage F3): the first federation capability that **acts across repos**, and the only one that ever...
+- Federation — consult, the first federation capability
 
 ---
 
@@ -583,7 +586,7 @@ breaking: no
 ## v22 — 2026-07-17
 breaking: no
 
-- A commit is scoped to one work-order, the same way an edit is (WO-035) (+1 more: WO-031)
+- A commit is scoped to one work-order, the same way an edit is (WO-035, WO-031)
 
 ---
 
@@ -597,14 +600,14 @@ breaking: no
 ## v20 — 2026-07-16
 breaking: no
 
-- The canary identifies a work-order by a RULE, not by a list of forms (WO-033) (+1 more: WO-007)
+- The canary identifies a work-order by a RULE, not by a list of forms (WO-033, WO-007)
 
 ---
 
 ## v19 — 2026-07-16
 breaking: no
 
-- `upgrade` never refreshed a home tool, so no tool fix reached any repo that had the tool (WO-032) (+6 more: WO-031)
+- `upgrade` never refreshed a home tool, so no tool fix reached any repo that had the tool (WO-032, WO-031)
 
 ---
 
@@ -625,28 +628,28 @@ breaking: no
 ## v16 — 2026-07-16
 breaking: no
 
-- Canary **external validity** (WO-029) — the canary encoded the engine's *own* conventions as if they were the schema
+- Canary **external validity** (WO-029)
 
 ---
 
 ## v15 — 2026-07-14
 breaking: no
 
-- Durable context anchor (WO-028) — closes the v14 canary's **self-reference hole**
+- Durable context anchor (WO-028)
 
 ---
 
 ## v14 — 2026-07-13
 breaking: no
 
-- The canary system (WO-027) — cheap, always-on early-warning for the two places AI drift accumulates
+- The canary system (WO-027)
 
 ---
 
 ## v13 — 2026-07-02
 breaking: no
 
-- Lens distribution model (WO-026; completes v12)
+- Lens distribution model (WO-026)
 
 ---
 
@@ -660,7 +663,7 @@ breaking: no
 ## v11 — 2026-06-27
 breaking: no
 
-- Steering lenses (WO-023): Operators can import their own specialist prompts as domain-tagged **lenses**...
+- Steering lenses (WO-023)
 
 ---
 
@@ -702,7 +705,7 @@ breaking: no
 ## v5 — 2026-06-20
 breaking: no
 
-- Two engine-directive changes (+2 more: WO-011, WO-012)
+- Two engine-directive changes (WO-011, WO-012)
 
 ---
 
@@ -716,20 +719,21 @@ breaking: no
 ## v3 — 2026-06-20
 breaking: no
 
-- Role-boundary hardening (WO-006 + WO-007) — extends the find/fix separation to the orchestrator and implementer sides so every edit traces back to a...
+- Role-boundary hardening (WO-006, WO-007)
 
 ---
 
 ## v2 — 2026-06-19
 breaking: no
 
-- BRIDGE-aware upgrade (WO-005): `references/upgrade.md` gains a **Step 0** that classifies a repo as Standard (engine-only) or...
+- BRIDGE-aware upgrade (WO-005)
 
 ---
 
 ## v1 — 2026-06-19
 breaking: no
 
-- Baseline — the engine state at this repo's inception (the recursive self-bootstrap, when gitos was first brought under its own pipeline)
+- Baseline — the engine state at this repo's inception
 
 ---
+

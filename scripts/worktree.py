@@ -1688,12 +1688,68 @@ def read_gate(main_root, mbranch, home_rel):
     return cmd, float(t), ""
 
 
+def _paths_between(root, *revs):
+    """The paths `git diff <revs>` lists (a rename as both of its names; one rev is the working tree against it) -> a set, or None when
+    git cannot say (WO-233)."""
+    rc, out, _ = git(root, "-c", "core.longpaths=true", "diff", "--name-only", "--no-renames", "-z", *revs, "--")
+    return {p for p in out.split(chr(0)) if p} if rc == 0 else None
+
+
+def _gating_findings(text):
+    """The gating (not advisory) findings of a `canary.py --json` report, or None when the text is not a report that accounts for its
+    own total: a refusal that cannot be attributed stays a refusal (WO-233)."""
+    try:
+        report = json.loads(text.lstrip(chr(0xFEFF)))
+    except ValueError:
+        return None
+    total = report.get("total") if isinstance(report, dict) else None
+    if isinstance(total, bool) or not isinstance(total, int) or total <= 0:
+        return None
+    found = []
+    for key, items in report.items():
+        if key in ("skipped", "checked") or not isinstance(items, list):
+            continue
+        for it in items:
+            if not isinstance(it, dict):
+                return None
+            if not it.get("advisory"):
+                found.append(it)
+    return found if len(found) == total else None
+
+
+def _prose_path(item, home_rel):
+    """The repo-relative path of the checkpoint file a finding is a prose finding about (the canary's home-relative `prose_file`), or None."""
+    pf = item.get("prose_file")
+    if not isinstance(pf, str) or not pf or pf.startswith(("/", "\\")) or ":" in pf or ".." in pf.replace("\\", "/").split("/"):
+        return None
+    return pf if home_rel in ("", ".") else f"{home_rel}/{pf}"
+
+
 def _gate(root, home, main_root, mbranch, step=lambda name: None):
-    """Step 3: the canary, then the declared gate command (from the main branch), in the sprint worktree. -> "" or why nothing may land."""
+    """Step 3: the canary, then the declared gate command (from the main branch), in the sprint worktree. -> "" or why nothing may land.
+    Every gating finding refuses, except a prose finding about a checkpoint file (main's RESUME) that the landing branch did not change:
+    that one is main's own, and is printed (WO-233). What the report or git cannot answer refuses."""
     step("canary")
-    rc, out = _run([sys.executable, str(SCRIPTS / "canary.py"), str(home)], root, CANARY_TIMEOUT_S)
+    rc, out, err, why = _spawn([sys.executable, str(SCRIPTS / "canary.py"), str(home), "--json"], root, CANARY_TIMEOUT_S)
+    if rc is None:
+        return f"the canary is not clean ({why}):\n{_tail(out + err)}"
     if rc != 0:
-        return f"the canary is not clean ({'exit ' + str(rc) if rc is not None else out}):\n{_tail(out)}"
+        found = _gating_findings(out) if rc == 1 else None
+        changed = _paths_between(root, mbranch, "HEAD") if found else None
+        if changed is None:
+            return (f"the canary is not clean (exit {rc}; "
+                    f"{'its JSON report could not be read' if found is None else 'git could not say what the branch changes'}):\n"
+                    f"{_tail(out + err)}")
+        home_rel, refusing = _under(home, root) or ".", []
+        for it in found:
+            path = _prose_path(it, home_rel)
+            if path is not None and path not in changed:
+                print(f"worktree: land: not refused: {mbranch}'s {path} is not changed by this branch -> {it.get('finding') or it.get('kind')}")
+            else:
+                refusing.append(it)
+        if refusing:
+            return (f"the canary is not clean (exit {rc}):\n" +
+                    _tail("\n".join(f"[{it.get('kind', '?')}] {it.get('finding', '')}" for it in refusing)))
     cmd, timeout, problem = read_gate(main_root, mbranch, _under(home, root) or ".")
     if problem:
         return problem
@@ -1710,17 +1766,24 @@ def _abort_merge(root):
         git(root, "merge", "--abort")
 
 
-def _main_blocker(main_root, mbranch):
-    """Why the main checkout cannot take a fast-forward right now (it is not on the main branch, or has changed tracked files), or ""."""
+def _main_blocker(main_root, mbranch, br):
+    """Why the main checkout cannot take a fast-forward of `br` right now, or "": it is not on the main branch, or a changed tracked
+    file in it is one the fast-forward would change (git's own rule, WO-233: a changed file the landing leaves alone does not refuse).
+    Git that cannot say which files differ refuses."""
     cur = (git_ok(main_root, "branch", "--show-current") or "").strip()
     if cur != mbranch:
         return (f"the main checkout {posix(main_root)} is on {cur or '(detached)'}, not on {mbranch}; nothing landed -> "
                 f"put it back on {mbranch}, then run land again")
     changes = _tracked_changes(main_root)
-    if changes is None or changes:
-        return (f"the main checkout {posix(main_root)} has uncommitted changes to tracked files; nothing landed (that window is "
-                f"never merged over) -> commit or stash them, then run land again:\n{_tail(chr(10).join(changes or []))}")
-    return ""
+    if changes is not None and not changes:
+        return ""
+    dirty, incoming = _paths_between(main_root, "HEAD"), _paths_between(main_root, "HEAD", br)
+    if changes is not None and dirty and incoming is not None and not (dirty & incoming):
+        return ""
+    clash = sorted(dirty & incoming) if dirty and incoming is not None else []
+    return (f"the main checkout {posix(main_root)} has uncommitted changes to tracked files "
+            f"{'the landing would change' if clash else 'git could not tell apart from the landing'}; nothing landed (that window is "
+            f"never merged over) -> commit or stash them, then run land again:\n{_tail(chr(10).join(clash or changes or ['(git gave no list)']))}")
 
 
 def _is_gitos_home(path):
@@ -1933,7 +1996,7 @@ def _land_locked(root, home, sid, main_root, mbranch, mhome):
             return 1
     # 4. the fast-forward, in the main checkout (checked again: it can change while the gate runs)
     step("fast-forward")
-    why = _main_blocker(main_root, mbranch)
+    why = _main_blocker(main_root, mbranch, br)
     if why:
         err(why)
         return 1
@@ -1971,7 +2034,7 @@ def cmd_land(root, home, wait, pid_arg):
         print(f"worktree: land: GITOS_SPRINT_HOME is {env_home}, which is not a gitos home (a directory with INDEX.md beside "
               f"work-orders/ or sprint/); nothing was run -> point it at the main checkout's home, or unset it", file=sys.stderr)
         return 1
-    why = _main_blocker(main_root, mbranch)
+    why = _main_blocker(main_root, mbranch, f"sprint-{sid}")
     if why:
         print(f"worktree: land: {why}", file=sys.stderr)
         return 1

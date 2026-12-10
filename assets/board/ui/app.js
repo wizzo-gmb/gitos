@@ -157,7 +157,7 @@ function buildNav() {
       if (group && !it.group) nav.append(h("div", { class: "nav-sep" }));
       group = it.group; if (group) nav.append(h("div", { class: "nav-label" }, group));
     }
-    const a = h("a", { class: it.sub ? "nav-item sub" : "nav-item", href: hashOf(it.path + (it.query ? "?" + it.query : ""), it.abs ? it.scope : route.scope), dataset: { id: it.id } }, icon(it.icon), h("span", null, it.label));
+    const a = h("a", { class: it.sub ? "nav-item sub" : "nav-item", href: hashOf(it.path + (it.query ? "?" + it.query : ""), it.abs ? it.scope : route.scope), dataset: { id: it.id }, title: it.label }, icon(it.icon), h("span", null, it.label));
     if (it.count) { const c = h("span", { class: "count" }, "0"); a.append(c); counts.set(it.id, { el: c, last: null }); }
     nav.append(a);
   }

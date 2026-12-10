@@ -27,6 +27,9 @@ from the diagnostic finder's *bug* work-orders. Use the shared format
   `references/disciplines.md` — most NO-GOs are catchable for almost nothing.)
 - **Acceptance** — the precommitted criteria that decide done vs. not.
 
+An order that adds or changes a board page cites `references/owner-board.md` -> *Repo views* in its Authoritative design: the page is
+built on the kit.
+
 Forward work-orders share the same `NNN` numbering and the same INDEX as bug
 work-orders — one ledger, no parallel system.
 

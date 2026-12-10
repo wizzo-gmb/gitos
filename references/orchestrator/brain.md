@@ -17,6 +17,8 @@ job — a brain that sprawls with duplicates is worse than no brain. Follow the 
   in the order. This is the single highest-value
   thing you put in the brain — it captures the *why* that the code can't, and it's
   what onboards the next session after compaction.
+- **Outside-party messages.** A message from a vendor, broker, regulator, customer or another team is stored verbatim as a
+  source page the turn it arrives (`references/brain-schema.md`, Source), before anything is paraphrased from it.
 - **Checkpoint reconcile.** At a verified work-order, end of session, or **before a
   likely compaction**: reflect on what was learned/invalidated, capture the deltas,
   **merge near-duplicates** (canonical page wins; the loser becomes a

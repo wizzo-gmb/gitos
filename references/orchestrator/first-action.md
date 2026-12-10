@@ -47,6 +47,14 @@ Bootstrap your state before doing anything:
    `sprint-workers-left`): its path, its branch, whether it holds unlanded commits. A leftover is never removed here without
    reading it. A dead claim, merge lock or exclusive marker (`sprint-claim-stale`, `merge-lock-stale`,
    `sprint-exclusive-stale`) is named too; the next sprint or lock takes it over.
+   **A STATE that `--resume` archived** (`<home>/sprint/<id>/archive/STATE-<timestamp>-resumed.md`) is not yet folded: the driver moved
+   it there to start the same id again, and no window has read it. Fold it too, into the same RESUME entry (under that sprint, before
+   the sprint's later state if it left one), then rename it `STATE-<timestamp>-folded.md`: that rename is what marks it folded. A plain
+   archived STATE (no `-resumed`) was folded or ended clean already.
+   **When you launch sprints** (`sprint-prep.md`, step 6), arm `python <SKILL_DIR>/scripts/sprint_log.py wait-stop --all-live --timeout 7200`
+   once, in the background: it watches every live sprint, one launched after it too, so do not arm a watch per id and arm it again
+   only after it returns. A sprint that stops for the operator's answer is started again with `gitos-sprint.py --resume <id> --orders
+   <list>` once the answer is given.
    Then read RESUME as below.
 
    **Read `<home>/RESUME.md`** — where the last window left off (what is serving, what is in

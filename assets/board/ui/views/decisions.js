@@ -18,6 +18,7 @@ const RECORD_STATUS = [["active", "Active"], ["superseded", "Superseded"]];
 const groupOf = (c) => (GROUPS.some(([g]) => g === c.group) ? c.group : "decision");
 const when = (s) => { const d = new Date(s); return isNaN(d) ? String(s ?? "") : d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }); };
 const optLabel = (c, v) => c.options.find((o) => o.value === v)?.label ?? v;
+const optionLocked = (c, a) => !!c.locked && !!a && a.option != null;     // the lock closes a card to a new answer only when the answer chose an option; a note alone authorises nothing (WO-229)
 const said = (c, a) => (a.option === null ? "with a note" : optLabel(c, a.option));
 export const tabLabel = (t) => t.charAt(0).toUpperCase() + t.slice(1);
 
@@ -66,7 +67,7 @@ async function answer(r, option) {
 
 function patchCard(el, c) {
   const r = el.refs; r.card = c;
-  const a = c.answer, closed = c.status === "closed", locked = !!c.locked, off = closed || locked;
+  const a = c.answer, closed = c.status === "closed", off = closed || optionLocked(c, a);
   el.classList.toggle("void", !!c.voided && !closed);
   el.dataset.status = c.status;
   setText(r.kind, c.kind); r.seat.hidden = c.source !== "inbox";
@@ -113,10 +114,11 @@ function statusLines(c, a, closed) {
     return [a ? line("dc-ans", `You answered ${said(c, a)} at ${when(a.at)}`) : null, line("dc-reply", `Claude: ${c.closed.outcome}`), line("dc-ans", `Closed ${when(c.closed.at)}`)];
   }
   if (c.voided) return [line("dc-warn", icon("alert", "ic-sm"), "This card changed after your answer, so your answer no longer counts. Read it again and answer.")];
-  if (a && c.locked) {
+  if (a && optionLocked(c, a)) {
     return [line("dc-ans", `Answered ${said(c, a)} at ${when(a.at)}`),
       line("dc-ans", icon("lock", "ic-sm"), `Locked: Claude read this at ${when(c.locked)}. To change it, write in "Anything else for Claude".`)];
   }
+  if (a && c.locked) return [line("dc-ans", `Answered ${said(c, a)} at ${when(a.at)}. Claude read your note. You can still pick an option.`)];
   if (a) return [line("dc-ans", `Answered ${said(c, a)} at ${when(a.at)}. Not read yet, so you can still change it.`)];
   return [];
 }
@@ -251,7 +253,7 @@ class ViewDecisions extends HTMLElement {
     if (!st.tabs.includes(this.tab)) { this.tab = st.tabs[0]; this.head.title(tabLabel(this.tab)); }
     const inTab = st.cards.filter((c) => c.tab === this.tab);
     const count = (k) => (k === SETTLED[0] ? st.rulings.length : inTab.filter((c) => c.status === k && !(k === "closed" && isSettled(c))).length);
-    const answered = inTab.filter((c) => c.status !== "closed" && c.answer).length, locked = inTab.filter((c) => c.status !== "closed" && c.locked).length;
+    const answered = inTab.filter((c) => c.status !== "closed" && c.answer).length, locked = inTab.filter((c) => c.status !== "closed" && optionLocked(c, c.answer)).length;
     this.head.update(`${count("needs")} need you, ${answered} answered, ${locked} locked` + (this.tab === st.tabs[0] ? `, ${st.records.length} record${st.records.length === 1 ? "" : "s"}` : ""));
 
     if (!this.sections().some(([k]) => k === this.sub)) { this.sub = "needs"; this.persist(); }

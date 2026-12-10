@@ -32,8 +32,8 @@ verify-ruling. A deterministic authority bound, in this order, first hit wins; `
   not in side_ask.KINDS; the ask came from a Decisions-tab card (its `tab`, or its `card` found on the board in tab `decisions`, or its card
   not found); `Serves` missing or naming an id that is not a goal source (ids come from `<HOME>/goal-sources.json`, or the `Framing` section
   of `<HOME>/assessments/RESUME.md`) or one marked stale; no `Checked by me`; a bound that touches an outward or irreversible action, or a goal
-  source, the brain, a standing rule or a role; an owner card for the ref in `<HOME>/board/data/cards/` (any status, not one a side assessor
-  settled: `settled_by` `side-assessor`), the same order or slice, or the parent order. Whether `Serves` truly supports the ruling stays a judgement
+  source, the brain, a standing rule or a role; an owner card for the ref in `<HOME>/board/data/cards/` (still open: not one closed in `<HOME>/board/data/closed.jsonl`,
+  and not one a side assessor settled: `settled_by` `side-assessor`), the same order or slice, or the parent order. Whether `Serves` truly supports the ruling stays a judgement
   the owner reviews on the board.
 goal-sources.json: a list of `{"id", "path", "stale"?}`, or `{"sources": [...]}`, or `{id: {...} | "path"}`. Framing: a bullet or table row per
 source, the id first, a word `stale` on the line marks it stale.
@@ -65,6 +65,7 @@ RULINGS_REL = Path("assessments") / "rulings"
 RESUME_REL = Path("assessments") / "RESUME.md"
 GOAL_SOURCES = "goal-sources.json"
 BOARD_CARDS_REL = Path("board") / "data" / "cards"
+BOARD_CLOSED_REL = Path("board") / "data" / "closed.jsonl"
 DECISIONS_TAB = "decisions"
 SETTLED_BY = "side-assessor"
 BINDING = ("SIGNED", "RULED", "REAFFIRMED", "CHANGED")
@@ -282,6 +283,24 @@ def board_cards(home) -> list:
     return out
 
 
+def closed_card_ids(home) -> set:
+    """The ids of the board's closed cards, from `<home>/board/data/closed.jsonl` (read only; a bad line or a missing file adds nothing).
+    The board never removes a closed card's file: closing appends a line here."""
+    out = set()
+    try:
+        lines = (Path(home) / BOARD_CLOSED_REL).read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return out
+    for line in lines:
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(rec, dict) and isinstance(rec.get("card"), str):
+            out.add(rec["card"])
+    return out
+
+
 def bound_hits(bounds: list, sources: dict) -> "str | None":
     """Why a bound touches what the assessor may not decide alone (the class and the bound), or None."""
     paths = [s["path"].replace("\\", "/") for s in sources.values() if s.get("path")]
@@ -340,7 +359,8 @@ def verify_ruling(home, text: str) -> "tuple[bool, str]":
     why = bound_hits(msg["bounds"], sources)
     if why:
         return False, why
-    mine = [c for c in cards if c.get("settled_by") != SETTLED_BY and isinstance(c.get("ref"), str) and refs_overlap(c["ref"], msg["keys"]["ref"])]
+    closed = closed_card_ids(home)
+    mine = [c for c in cards if c["id"] not in closed and c.get("settled_by") != SETTLED_BY and isinstance(c.get("ref"), str) and refs_overlap(c["ref"], msg["keys"]["ref"])]
     if mine:
         return False, f"the owner has a card on {msg['keys']['ref']} ({mine[0]['id']}, tab {mine[0].get('tab')}): the owner's answer wins"
     return True, ""

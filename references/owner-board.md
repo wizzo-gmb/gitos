@@ -40,7 +40,7 @@ python <home>/board/board.py add-plan PLAN_FILE TITLE [--table ROWS.json] [--tec
 python <home>/board/board.py add-send DRAFT_FILE TITLE --to ADDR [--cc ADDR] [--subject TEXT] [--tech FILE] [--item NAME] [--tab T] [CARD]
     # CARD: [--ref WO-NNN] [--where TEXT] [--group close|decision|action|parked]
 python <home>/board/board.py list [--open] [--tab T]  # cards with their latest answer; locks each answer it shows
-python <home>/board/board.py answer-for ID [--tab T]  # the latest answer as JSON, with `valid` and `locked`; locks it
+python <home>/board/board.py answer-for ID [--tab T]  # the latest answer as JSON, with `valid` and `locked`; locks it (a note-only answer stays open to an option)
 python <home>/board/board.py close ID OUTCOME [--tab T]
 python <home>/board/board.py notes [--tab T]          # the owner's notes; marks them read
 python <home>/board/board.py summary [--tab T]        # counts as JSON, read-only (the waiting view runs it)
@@ -73,6 +73,10 @@ output. <!-- rule:guide-ensure-line -->
 - **Every card** may carry `--ref` (the work-order id, shown beside the title), `--where` (one line pointing into the
   ledger or the code) and `--group`: `close` (close or keep open), `decision` (the default), `action` (only the owner
   can do it) or `parked` (a parked order whose trigger fired). The page filters by group. <!-- rule:guide-groups -->
+- **Open every card in plain words.** The title and the body open with one plain sentence of what happens for the owner if they pick
+  the recommended option. Ids, hashes and file names go in `--where` and `--tech`, not in the opening. `board.py` prints a warning
+  on stderr, and still writes the card, when the first 200 characters of the title and body hold more than three identifiers
+  (`WO-` or `RL-` ids, hex runs of seven or more, file names, paths). <!-- rule:guide-card-opening -->
 - **A decision** has the options you give (`value=Label`, the value 1-32 of `a-z 0-9 _ -`); `value=Label*` marks the
   option you recommend. `--replaces ID`
   closes the card it replaces as "replaced by <id>".
@@ -125,6 +129,9 @@ refuses a new answer to the card (`409 locked: Claude read this at <time>`) and 
 "Locked: Claude read this at <time>. To change it, write in Anything else for Claude". `approved()` locks the answer
 it sees, reads the card again, and returns it only when its latest answer is that locked one: an answer that arrived
 in between is pending, and **a pending answer never authorizes**. Counting (`ensure`, the waiting view) never locks.
+A note-only answer (`option: null`) is read and recorded like any other, but it never closes the card to an option: it can
+authorize nothing, so the page still accepts a new answer to that card, and an option answer then follows the rules above.
+Once an option answer is read the card refuses any new answer, a note-only one too.
 An edit of the card voids its answer, so the owner can answer the new card. <!-- rule:guide-read-lock -->
 
 ## The owner's side
@@ -336,6 +343,10 @@ customElements.define("gb-repo-this-week", RepoThisWeek);
   keeps keyed children in place and animates entering and leaving, and `toast`, `openMenu`, `confirmDialog` and
   `viewTransition` are there too. Update in place; do not rebuild the view with `innerHTML` on each state, or it flashes and
   loses scroll, focus and open menus. Write text with `textContent` or `h`, never `innerHTML`: titles come from files.
+- **Build on the kit.** A view builds its content from the kit (a table is `<gb-table>`), puts its look in `views/theme.css`
+  and injects no stylesheet from the module (`adoptedStyleSheets`, `insertRule`, a `<style>` element). Where the kit has no
+  element for a need, use plain `h` markup styled from `theme.css`, and propose the element to the engine. The canary warns
+  (`board-view-off-kit`) on a view that injects a stylesheet or assigns `innerHTML`. <!-- rule:guide-repo-views-kit -->
 - **Actions.** A view asks for an owner action only through `requestAction(kind, order)` of `/ui/actions.js`, with `kind` one
   of `severity`, `park`, `unpark`, `hold`, `release`, `approve`, `note`: the board's own confirm opens and the owner decides.
   **A view never posts an answer or an action itself.** The store's `post` is reachable from any same-origin code and the

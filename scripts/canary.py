@@ -2323,6 +2323,10 @@ def resume_text_items(text: str, label: str, heading_re=RESUME_NOTES_HEADING_RE)
     items.extend(resume_note_until_items(text, label, heading_re))
     for check in (resume_long_line_items, resume_foreign_items, resume_log_carried_items, resume_duplicate_items):
         items.extend(check(text, label))
+    # WO-233: every finding about a checkpoint file's TEXT names the file (home-relative) it is about. A finding stays gating; `worktree.py land`
+    # alone reads this, to tell a prose finding about a file the landing branch did not change from one about its own work.
+    for it in items:
+        it["prose_file"] = label
     return items
 
 
@@ -3891,6 +3895,32 @@ def board_legacy_pages(home: Path) -> list[dict]:
                         f"by `references/owner-board.md` -> Migrating a page, then delete the old file"} for p in found]
 
 
+# What puts a view off the kit (WO-235): a stylesheet injected from the module, or markup written as a string.
+BOARD_VIEW_OFF_KIT_RE = re.compile(
+    r"\.adoptedStyleSheets\b|\.insertRule\s*\(|createElement\(\s*[\x22\x27`]style[\x22\x27`]|\bh\(\s*[\x22\x27`]style[\x22\x27`]"
+    r"|\.innerHTML\s*\+?=(?!=)")
+
+
+def board_view_off_kit(home: Path) -> list[dict]:
+    """Advisory `board-view-off-kit`, one per `<home>/board/views/*.js` that injects a stylesheet (`adoptedStyleSheets`,
+    `insertRule`, a created `<style>` element) or assigns `innerHTML` (WO-235): a view builds on the kit and keeps its look in
+    `views/theme.css` (`references/owner-board.md` -> Repo views). Read-only; the line of the first hit; a comment line is not one."""
+    try:
+        found = sorted(p for p in (home / BOARD_DIRNAME / "views").iterdir() if p.suffix == ".js" and p.is_file())
+    except OSError:
+        return []
+    out = []
+    for p in found:
+        for n, line in enumerate((_read(p) or "").splitlines(), 1):
+            if not line.lstrip().startswith(("//", "/*", "*")) and BOARD_VIEW_OFF_KIT_RE.search(line):
+                out.append({"kind": "board-view-off-kit", "advisory": True, "view": p.name, "line": n,
+                            "finding": f"<home>/{BOARD_DIRNAME}/views/{p.name}:{n} injects a stylesheet or assigns innerHTML -> build the view "
+                                       f"on the kit and put its look in <home>/{BOARD_DIRNAME}/views/theme.css "
+                                       f"(`references/owner-board.md` -> Repo views, *Build on the kit*)"})
+                break
+    return out
+
+
 def board_ui_missing(home: Path) -> list[dict]:
     """`board-ui-missing`: a `board.py` that serves its page from a `ui/` folder beside it (it names `HERE / "ui"`) and a home
     with no `ui/index.html`. The board then answers 503 for its page; the upgrade copies `ui/` next to `board.py`."""
@@ -3968,7 +3998,7 @@ def check_board(home: Path) -> tuple[list[dict], bool]:
                           "finding": f"the owner board exists but {' and '.join(absent)} does not point at it -> "
                                      f"re-run `scaffold.py <root> --git skip` to write the pointers, so a fresh "
                                      f"window finds the board"})
-        items += board_exposed(home) + board_legacy_pages(home) + board_ui_missing(home) + board_stale(home)
+        items += board_exposed(home) + board_legacy_pages(home) + board_view_off_kit(home) + board_ui_missing(home) + board_stale(home)
     return items, True
 
 

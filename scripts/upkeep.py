@@ -1161,15 +1161,29 @@ def row_identity(r: dict) -> str:
     return f"{r['kind']}|{r['store']}|{r['line']}|{r['ref']}"
 
 
+ROW_PLAIN = {"expired": ("a note is past its date", "One note in the agents' memory is past its end or review date; you decide whether it stays."),
+             "duplicate": ("the same note is held twice", "The same note is written in more than one place in the agents' memory; you decide what happens to this copy."),
+             "conflict": ("two notes disagree", "Two notes in the agents' memory say different things; you decide which one stands."),
+             "unkeyed": ("a rule has no name", "One line in the agents' memory reads like a rule but has no name, so it cannot be tracked; you decide whether it goes."),
+             "temporary": ("a standing note reads as temporary", "A standing note in the agents' memory reads as if it were temporary; you decide whether it stays."),
+             "misplaced": ("a note is in the wrong place", "A note sits in a place that should not hold it; you decide what happens to it."),
+             "external": ("a note outside this repo needs a look", "A note in the agents' own settings needs a look; nothing here edits it, so you only acknowledge it."),
+             "malformed": ("a note is written wrongly", "A note in the agents' memory is written in a way that cannot be tracked; you decide whether it stays."),
+             "migration": ("rules were given names", "Rules that had no name were given one; you only confirm you have seen them.")}
+
+
 def row_card(r: dict, cfg: dict) -> tuple:
     """-> (title, body, options, tech) of the one decision card a card row becomes: its options are the row's own answers (a report-only
-    row offers `seen`); `tech` is the row itself as JSON, so the card's hash binds exactly what `decide` will act on."""
+    row offers `seen`); `tech` is the row itself as JSON, so the card's hash binds exactly what `decide` will act on. The title and body open
+    with one plain sentence of what the owner's choice does; the row's detail (file names, keys) follows it, never leads."""
     what = r["ref"] if r["ref"] and not r["ref"].startswith("~") else "an unkeyed line"
-    title = cell(f"Memory keeper, {r['kind']}: {what}")[:120]
-    body = cell(f"{r['detail']} Where: {r['store']} line {r['line']}. "
+    short, plain = ROW_PLAIN.get(r["kind"], ("a note needs your decision", "The memory keeper needs your decision on one note."))
+    title = cell(f"Memory keeper: {short} ({what})")[:120]
+    body = cell(f"{plain} "
                 + ("Nothing was dropped or reworded and one git revert undoes it; `seen` only acknowledges it, and each rule comes back on its own "
                    f"card at its review date ({cfg['review_days']} days)." if r["kind"] == "migration" else
-                   f"Nothing changes until you pick an answer, and then only this entry ({cfg['review_days']} days is the next review if you keep it)."))
+                   f"Nothing changes until you pick an answer, and then only this entry ({cfg['review_days']} days is the next review if you keep it).")
+                + f" Details: {r['detail']} Where: {r['store']} line {r['line']}.")
     options = [f"{a}={LABELS[a]}" for a in (r["answers"] or ("seen",))]
     return title, body, options, json.dumps({ROW_TAG: 1, "row": r}, sort_keys=True)
 

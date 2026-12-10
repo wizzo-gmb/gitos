@@ -7,12 +7,17 @@ The log is append-only JSON lines `{"t", "kind", "ref", "msg"}` (plus `session` 
 start, done, note, stop, rotate, error, and a message is cut at 140 characters. The board's Sprints view
 reads the log; no page is written.
 
-    python sprint_log.py wait-stop [--id NAME ...] [--timeout S] [--since ISO-TIME]   read-only: block until a sprint stops
+    python sprint_log.py wait-stop [--id NAME ... | --all-live] [--timeout S] [--since ISO-TIME|now]   read-only: block until a sprint stops
 
 `wait-stop` is the orchestrator's stop watch for the sprints it launched: it polls each named sprint's log (`--id` repeatable; none
 means the exclusive sprint's) and returns when any has a `stop` or `error` record, printing `<sprint> <time> <kind> <order> <message>`
-and exiting 0. It exits 3 with one line when `--timeout` seconds pass first. `--since` ignores records stamped before that
-time (an earlier sprint's log can still be there for a few seconds after the window opens). It writes nothing.
+and exiting 0. It reads each log's current run only (the records after its last `start`), so an earlier run's stop never ends the
+watch. It exits 3 with one line when `--timeout` seconds pass first. `--since` ignores records stamped before that time (an earlier
+sprint's log can still be there for a few seconds after the window opens); `--since now` is the time of the call, and a time later
+than now is refused (exit 1), since every stop would be ignored. `--all-live` watches every live sprint (a claim held by a live
+process, the exclusive marker, or a log written since the call), re-read each loop so a sprint launched later is watched too; it
+ends on a watched sprint whose driver is gone with no end record, printing an `error` line whose message is `dead: the driver is
+gone and wrote no end record`. It writes nothing.
 
     python sprint_log.py status [--id NAME ...]    read-only: each running or unfolded sprint in a few lines
 
@@ -238,8 +243,10 @@ EXIT_TIMEOUT = 3
 
 
 def ended_record(records: list, since: "datetime | None" = None) -> "dict | None":
-    """The first `stop` or `error` record (at or after `since` when given), or None. A record whose time cannot be read counts."""
-    for rec in records:
+    """The first `stop` or `error` record of the log's current run (the records after its last `start`; a log with no `start` is one
+    run), at or after `since` when given, or None. A record whose time cannot be read counts."""
+    last_start = max((i for i, r in enumerate(records) if r.get("kind") == "start"), default=-1)
+    for rec in records[last_start + 1:]:
         if rec.get("kind") not in END_KINDS:
             continue
         if since is not None:
@@ -252,16 +259,49 @@ def ended_record(records: list, since: "datetime | None" = None) -> "dict | None
     return None
 
 
+def _written_since(records: list, since: "datetime | None") -> bool:
+    """Whether the log holds a record stamped at or after `since` (a record whose time cannot be read counts)."""
+    for rec in records:
+        try:
+            if since is None or datetime.fromisoformat(str(rec.get("t"))) >= since:
+                return True
+        except (TypeError, ValueError):
+            return True
+    return False
+
+
 def wait_stop(home: Path, sids: list, timeout: "float | None" = None, since: "datetime | None" = None,
-              poll: float = WAIT_POLL, sleep=time.sleep, clock=time.monotonic) -> "tuple[str, dict] | None":
-    """Block until one of the sprints (`sids`, "" for the exclusive one) has a stop or error record: -> (its id, the record), or
-    None when `timeout` seconds pass first. Read only."""
+              poll: float = WAIT_POLL, sleep=time.sleep, clock=time.monotonic, all_live: bool = False) -> "tuple[str, dict] | None":
+    """Block until one of the sprints (`sids`, "" for the exclusive one) has a stop or error record in its current run: -> (its id,
+    the record), or None when `timeout` seconds pass first. With `all_live` the sprints are also re-read each loop (those holding
+    a live claim or the exclusive marker, and any with a log), so one launched after the call is watched, and `since` defaults to
+    the call's own time so an earlier run's end is ignored; a sprint seen live (or written to since then) whose driver is gone
+    without an end record ends the wait as an `error` record whose message is `DEAD_STATE`. Read only."""
     deadline = None if timeout is None else clock() + timeout
+    if all_live and since is None:
+        since = datetime.now().astimezone().replace(microsecond=0)
+    seen: set = set()
     while True:
-        for sid in sids:
-            rec = ended_record(read_records(home, sid), since)
+        if all_live:
+            live = live_sprints(home)
+            seen.update(live)
+            names = list(dict.fromkeys([*sids, *live, *status_ids(home)]))
+        else:
+            names = sids
+        for sid in names:
+            records = read_records(home, sid)
+            rec = ended_record(records, since)
             if rec is not None:
                 return sid, rec
+            if all_live and (sid in seen or (bool(records) and _written_since(records, since))):
+                seen.add(sid)
+                if driver_gone(home, sid):
+                    records = read_records(home, sid)                  # it may have logged its end between the read and the check
+                    rec = ended_record(records, since)
+                    if rec is not None:
+                        return sid, rec
+                    ref = next((r.get("ref", "") for r in reversed(records) if r.get("ref")), "")
+                    return sid, {"t": now_iso(), "kind": "error", "ref": ref, "msg": DEAD_STATE}
         if deadline is not None and clock() >= deadline:
             return None
         sleep(poll if deadline is None else max(0.0, min(poll, deadline - clock())))
@@ -270,29 +310,50 @@ def wait_stop(home: Path, sids: list, timeout: "float | None" = None, since: "da
 DEAD_STATE = "dead: the driver is gone and wrote no end record"
 
 
-def driver_gone(home: Path, sid: str = "") -> bool:
-    """Whether the driver of sprint `sid` ("" the exclusive one) is known to be gone: the exclusive sprint has no live
-    `sprint/EXCLUSIVE` marker, a named sprint holds claims (`sprint/claims/*.json` naming it) and none is a live process. A named
-    sprint that holds no claim cannot be told from one between orders, so it is not gone. Read only."""
-    base = Path(home) / "sprint"
-    if not sid:
-        try:
-            return not compact_restore.record_alive(compact_restore.load_json(base / "EXCLUSIVE"))
-        except (OSError, ValueError):
-            return True
-    mine = []
+def claim_records(home: Path) -> "list | None":
+    """The readable claim records (`sprint/claims/*.json`) of the home, an unreadable file skipped; None when the folder cannot be listed."""
     try:
-        files = sorted((base / "claims").glob("*.json"))
+        files = sorted((Path(home) / "sprint" / "claims").glob("*.json"))
     except OSError:
-        return False
+        return None
+    out = []
     for f in files:
         try:
             rec = compact_restore.load_json(f)
         except (OSError, ValueError):
             continue
-        if isinstance(rec, dict) and rec.get("sprint") == sid:
-            mine.append(rec)
+        if isinstance(rec, dict):
+            out.append(rec)
+    return out
+
+
+def driver_gone(home: Path, sid: str = "") -> bool:
+    """Whether the driver of sprint `sid` ("" the exclusive one) is known to be gone: the exclusive sprint has no live
+    `sprint/EXCLUSIVE` marker, a named sprint holds claims (`sprint/claims/*.json` naming it) and none is a live process. A named
+    sprint that holds no claim cannot be told from one between orders, so it is not gone. Read only."""
+    if not sid:
+        try:
+            return not compact_restore.record_alive(compact_restore.load_json(Path(home) / "sprint" / "EXCLUSIVE"))
+        except (OSError, ValueError):
+            return True
+    claims = claim_records(home)
+    if claims is None:
+        return False
+    mine = [r for r in claims if r.get("sprint") == sid]
     return bool(mine) and not any(compact_restore.record_alive(r) for r in mine)
+
+
+def live_sprints(home: Path) -> list:
+    """The sprints whose driver is live now: each named sprint with a claim held by a live process, and "" when the exclusive
+    sprint's marker is live. Read only."""
+    out = []
+    if not driver_gone(home, ""):
+        out.append("")
+    for rec in claim_records(home) or []:
+        sid = rec.get("sprint")
+        if valid_id(sid) and sid not in out and compact_restore.record_alive(rec):
+            out.append(sid)
+    return out
 
 
 def state_of(records: list, home: "Path | None" = None, sid: str = "") -> str:
@@ -331,20 +392,29 @@ def wait_stop_cli(home: Path, a) -> int:
     if bad:
         print(f"sprint_log: {bad[0]!r} is not a sprint id", file=sys.stderr)
         return 1
+    since = None
+    if a.since.strip().lower() == "now":
+        since = datetime.now().astimezone().replace(microsecond=0)          # stamps are whole seconds
+    elif a.since:
+        try:
+            since = datetime.fromisoformat(a.since)
+        except ValueError:
+            print(f"sprint_log: --since {a.since!r} is not an ISO time (2026-11-27T10:00:00+01:00) or `now`", file=sys.stderr)
+            return 1
+        if since.tzinfo is None:
+            since = since.astimezone()
+        if since > datetime.now().astimezone():
+            print(f"sprint_log: --since {a.since!r} is later than now: no record is stamped after it, so every stop would be "
+                  "ignored (use `now` for the time of the watch)", file=sys.stderr)
+            return 1
+    names = a.ids or ([] if a.all_live else [""])
     try:
-        since = datetime.fromisoformat(a.since) if a.since else None
-    except ValueError:
-        print(f"sprint_log: --since {a.since!r} is not an ISO time (2026-11-27T10:00:00+01:00)", file=sys.stderr)
-        return 1
-    if since is not None and since.tzinfo is None:
-        since = since.astimezone()
-    names = a.ids or [""]
-    try:
-        got = wait_stop(home, names, a.timeout, since, a.poll)
+        got = wait_stop(home, names, a.timeout, since, a.poll, all_live=a.all_live)
     except KeyboardInterrupt:
         return 130
     if got is None:
-        print(f"sprint_log: no stop in {', '.join(i or 'exclusive' for i in names)} within {a.timeout:g} s", file=sys.stderr)
+        what = ", ".join([*(i or "exclusive" for i in names), *(["every live sprint"] if a.all_live else [])])
+        print(f"sprint_log: no stop in {what} within {a.timeout:g} s", file=sys.stderr)
         return EXIT_TIMEOUT
     sid, rec = got
     print(f"{sid or 'exclusive'} {rec['t']} {rec['kind']} {rec.get('ref', '')} {rec.get('msg', '')}".replace("  ", " ").rstrip())
@@ -419,7 +489,8 @@ def main(argv=None) -> int:
     wait = sub.add_parser("wait-stop", help="block until one of the sprints has a stop or error record (read only)")
     wait.add_argument("--id", action="append", default=[], dest="ids", metavar="NAME", help="a named sprint (repeatable); none: the exclusive one")
     wait.add_argument("--timeout", type=float, default=None, metavar="S", help="give up after this many seconds (exit 3)")
-    wait.add_argument("--since", default="", metavar="ISO-TIME", help="ignore records stamped before this time")
+    wait.add_argument("--since", default="", metavar="ISO-TIME", help="ignore records stamped before this time (`now`: the time of the call; a later time is refused)")
+    wait.add_argument("--all-live", action="store_true", dest="all_live", help="watch every live sprint, re-read each loop (one launched later too), and end on a dead driver")
     wait.add_argument("--poll", type=float, default=WAIT_POLL, metavar="S", help=argparse.SUPPRESS)
     stat = sub.add_parser("status", help="each running or unfolded sprint in a few lines (read only)")
     stat.add_argument("--id", action="append", default=[], dest="ids", metavar="NAME", help="a named sprint (repeatable); none: all of them")

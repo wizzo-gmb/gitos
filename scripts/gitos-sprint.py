@@ -2,7 +2,7 @@
 """gitos-sprint.py - run a repo's open work-orders in a visible Claude session that rotates itself. Standard library only.
 
     python gitos-sprint.py [REPO] [--autocompact TOKENS] [--effort LEVEL] [--model MODEL] [--add-dir DIR ...]
-                           [--max-rotations N] [--orders 253,254] [--id NAME] [--window]
+                           [--max-rotations N] [--orders 253,254] [--id NAME | --resume NAME] [--window]
 
 Run it in a Windows terminal, or add --window and an orchestrator (or any caller) gets the sprint in a new visible PowerShell
 window instead (`launch_window`). It launches an interactive Claude session in the repo root with the sprint start prompt,
@@ -52,6 +52,13 @@ A driver that exits on any path it controls (a signal, an error, a Ctrl-C) ends 
 so the session's own hooks (`compact_restore.py`, `slice_guard.py`) notice the driver pid is gone and end the session at their next run.
 A named sprint's clean end (STOP id `no-open-order` or `stop-card`, the guard passed, nothing left over, no driver note in STATE.md) moves
 its STATE.md and STOP into `sprint/<id>/archive/` so the same id can start again; any other end leaves them for the operator to read.
+--resume NAME (with --orders) starts the named sprint NAME again after it stopped, in one step: its leftover STATE.md and STOP are moved
+to `sprint/NAME/archive/` (STATE as `STATE-<stamp>-resumed.md`, the mark an interactive window's first action reads to fold it) and the
+first session's start prompt carries the archived STATE text so it continues from it. A launch without --resume is refused while
+STATE.md or STOP exists, as before. A sprint that is not running is the only one it takes: a live one is refused as always.
+An end that is neither clean nor already carded by the session (`SESSION_CARDED_STOPS`: the stops that ask the operator a question) posts one
+board card on the sprint tab: what happened and what to do first, then the sprint id, the reason, the last log line and the resume
+command. A card that cannot be posted is logged; the end goes on.
 The exclusive sprint's STATE.md is always left: an interactive window folds it into RESUME.md first. An emptied
 `<repo>.worktrees/sprint-<id>.worktrees` folder, and an emptied `<repo>.worktrees`, are removed when the sprint ends.
 --window: after every pre-launch check has passed in the calling process (a refusal is printed there and nothing opens), the driver
@@ -153,6 +160,9 @@ ASK_CARD_OPTION = "answered=Answered in my note"
 ASK_NO_RULING = "no ruling after"        # the start of side_ask.due's reason for a card on a timeout (an ask that waited its card_min)
 IDLE_FILE = "IDLE"                       # `<sprint dir>/IDLE`: written by the session when only orders waiting on an open ask remain
 CLEAN_STOPS = ("no-open-order", "stop-card")  # the STOP ids of a sprint that finished or was stopped by the operator: nothing waits on a reader
+SESSION_CARDED_STOPS = ("operator-decision", "outward-action", "implementer-blocker", "part0-no-go", "verify-failed-twice")   # the session posts the card (orchestrator/sprint.md, Exit sequence)
+END_CARD_OPTION = "seen=Seen, I will restart it"
+END_CARD_REASON_MAX, RESUME_TEXT_MAX = 300, 6000   # characters of the stop reason in the end card, of the archived STATE in the resume prompt
 
 
 CLAIM_TRIES = 5     # attempts to claim one order whose claim keeps vanishing under the link
@@ -650,10 +660,16 @@ def parse_args(argv=None) -> argparse.Namespace:
     ap.add_argument("--id", type=parse_id, default=None, metavar="NAME",
                     help="a named sprint (needs --orders): runs beside other named sprints on disjoint orders; default: the "
                          "exclusive sprint")
+    ap.add_argument("--resume", type=parse_id, default=None, metavar="NAME",
+                    help="start the named sprint NAME again after it stopped (needs --orders): its STATE.md and STOP are archived and the "
+                         "session starts from that state; without it a launch is refused while they exist")
     sup.add_window_option(ap)
     a = ap.parse_args(argv)
     a.argv = list(sys.argv[1:] if argv is None else argv)
-    a.id = a.id or ""
+    if a.resume and a.id and a.id != a.resume:
+        ap.error(f"--id {a.id} and --resume {a.resume} name different sprints: give one")
+    a.id = a.id or a.resume or ""
+    a.resume = a.resume or ""
     sup.check_session_args(ap, a)
     return a
 
@@ -817,17 +833,19 @@ def preflight(args, env, root: "Path | None", home: "Path | None", platform: str
                    "(run /gitos upgrade there)")
     out.extend(sup.trust_problems(root, env, claude_json))
     stop = compact_restore.sprint_dir(home, sid) / "STOP"
-    if stop.exists():
-        out.append(f"{stop} exists: read it, then delete it to start a sprint")
-    if (home / STATE_REL).exists():
+    resuming = bool(getattr(args, "resume", ""))      # --resume archives both files at the start: they are no reason to refuse
+    if stop.exists() and not resuming:
+        out.append(f"{stop} exists: read it, then delete it to start a sprint (or start the sprint again with --resume {sid})" if sid
+                   else f"{stop} exists: read it, then delete it to start a sprint")
+    if (home / STATE_REL).exists() and not resuming:
         out.append(f"{home / STATE_REL} exists from an earlier sprint: fold it in a normal orchestrator window first "
-                   "(its first action folds it into RESUME.md)")
+                   "(its first action folds it into RESUME.md)" + (f", or start the sprint again with --resume {sid}" if sid else ""))
     out.extend(sup.model_problems(args, home))
     out.extend(sprint_conflicts(home, sid, tuple(args.orders)))
     if sid and root is not None:
         out.extend(worktree_problems(root, home, sid))
     if sid and not args.orders:
-        out.append("--id needs --orders: a named sprint works only the orders it lists")
+        out.append("--id and --resume need --orders: a named sprint works only the orders it lists")
     marks = slog.open_order_marks(home)
     if args.orders:
         for ref in args.orders:
@@ -888,6 +906,31 @@ def keeper_hand_on(home) -> str:
         return upkeep.hand_on(Path(home), "sprint")
     except Exception:
         return ""
+
+
+def read_text_or(path: Path) -> str:
+    try:
+        return Path(path).read_text(encoding="utf-8-sig", errors="replace")
+    except OSError:
+        return ""
+
+
+def first_line(text: str) -> str:
+    return (text.strip().splitlines() or [""])[0].strip()
+
+
+def resume_prompt(sid: str, home: str, where: str, state: str, stop: str) -> str:
+    """The start-prompt text of a --resume sprint's first session: where its stopped run's STATE.md is archived, the STOP line that
+    ended that run, and the STATE text itself (one line, markup and quote marks removed, cut at `RESUME_TEXT_MAX`)."""
+    body = " ".join(plain_line(state).replace('"', "").replace("'", "").replace("`", "").split())
+    cut = len(body) > RESUME_TEXT_MAX
+    where_text = f"{home}/{where}" if where else "none was left"
+    return (f"This is a resume: sprint {sid} stopped earlier and the operator has started it again. Its stopped run ended with "
+            f"{plain_line(stop)[:200] or 'no STOP line'}. Its STATE.md is archived at {where_text}"
+            + (f"; its text follows (cut: read the file for the rest): " if cut else "; its text follows: ")
+            + (body[:RESUME_TEXT_MAX] if body else "(empty)")
+            + ". Continue from that state: it is yours to read at your first step, take its next step, and write a fresh STATE.md "
+              "at your first checkpoint.")
 
 
 def start_prompt(skill_dir: Path = SKILL_DIR, orders: tuple = (), sid: str = "", worktree: "Path | None" = None,
@@ -1305,6 +1348,7 @@ class Sprint:
         self.clean_end = False                   # the sprint ended on a stop that leaves nothing for the operator to read
         self.rotations = 0
         self.keeper_note = ""
+        self.resume_note = ""                    # --resume: the start-prompt text carrying the archived STATE.md (first session only)
 
     # -- the log
     def log(self, kind: str, msg: str, ref: str = "", session: str = "") -> None:
@@ -1434,6 +1478,47 @@ class Sprint:
             pass
         self.close_card(outcome)
 
+    def resume_command(self) -> str:
+        """The command that starts this sprint again: `--resume <id> --orders ...` for a named sprint (the exclusive one has no state to
+        resume: its STATE.md is folded in a normal window, then it is started as before)."""
+        script = Path(__file__).resolve().as_posix()
+        quote = lambda t: f'"{t}"' if " " in t else t                                  # noqa: E731
+        if not self.sid:
+            return f"python {quote(script)} {quote(Path(self.root).as_posix())}" + (f" --orders {','.join(self.listed)}" if self.listed else "")
+        return f"python {quote(script)} {quote(Path(self.root).as_posix())} --resume {self.sid} --orders {','.join(self.listed)}"
+
+    def card_unexpected_end(self, why: str) -> None:
+        """An end the owner has not been told of (a crash, a guard that failed, a stuck or capped sprint, a malformed file, a STOP with an
+        id the session does not card): one board card on the sprint tab, the plain sentence first, then the sprint id, the reason, the last
+        log line and the resume command. Never raises: a card that cannot be posted is a note in the log and the end goes on."""
+        try:
+            label = f"sprint {self.sid}" if self.sid else "the exclusive sprint"
+            reason = plain_line(why)[:END_CARD_REASON_MAX]
+            last = next((r for r in reversed(slog.read_records(self.home, self.sid)) if r.get("kind") != "stop"), None)
+            last_line = f"[{last['kind']}] {plain_line(last.get('msg', ''))[:160]}" if last else "none"
+            state = f"{self.sprint_dir}{os.sep}STATE.md"
+            if self.sid:
+                first = (f"Sprint {self.sid} stopped by itself and is not running now: read why below, fix what it names, then start it "
+                         "again with the resume command.")
+            else:
+                first = ("The exclusive sprint stopped by itself and is not running now: read why below, fold its state in a normal "
+                         "window, then start it again.")
+            body = (f"{first} Why: {reason}. Last log line: {last_line}. Sprint id: {self.sid or 'exclusive'}. Its state is in "
+                    f"{plain_line(state)} and its log is {plain_line(self.log_path)}. To start it again: {self.resume_command()}")
+            argv = ["add-decision", f"{label.capitalize()} stopped: {reason[:60]}", body, END_CARD_OPTION, "--tab", CARD_TAB,
+                    "--group", "action"]
+            found = WO_RE.search(why)
+            if found:
+                argv += ["--ref", found.group(0).split("/")[0]]
+            cp = self.ops.board(*argv)
+            if cp.returncode != 0 or not CARD_ID_RE.search(cp.stdout or ""):
+                raise RuntimeError(f"the board gave no card ({plain_line(cp.stderr or cp.stdout or '')[:160]})")
+        except Exception as e:
+            try:
+                self.log("note", f"the end card could not be posted ({type(e).__name__}: {plain_line(e)[:160]})")
+            except Exception:
+                pass
+
     # -- one session
     def launch(self):
         sid = str(uuid.uuid4())
@@ -1450,6 +1535,7 @@ class Sprint:
                 pass
         extra = compact_restore.resume_inventory_text(self.home, self.gate.state, self.root) if self.rotations else ""
         extra += (" " + self.keeper_note) if self.rotations and self.keeper_note else ""
+        extra += (" " + self.resume_note) if not self.rotations and self.resume_note else ""
         cmd = build_command(self.claude, self.args, sid, worktree=self.worktree, extra=extra, home=self.home, name=self.name)
         proc = self.ops.launch(cmd, self.session_env())
         self.live = proc
@@ -1644,19 +1730,25 @@ class Sprint:
             except OSError:
                 pass
         self.end_cards("sprint ended: guard-failed")
+        self.card_unexpected_end(f"guard-failed: {text}")
         self.ops.say(f"\nsprint ended: guard-failed: {text}; STATE.md carries a note. Log: {self.log_path}")
         return 1 if self.sessions else 2
 
-    def end_stop(self, ident: str, reason: str, ref: str = "") -> int:
+    def end_stop(self, ident: str, reason: str, ref: str = "", guard: str = "") -> int:
+        """The sprint ends on a STOP. `guard`: the after-close guard's failure text when the close that ended it failed the guard."""
         msg = f"{ident}: {reason}" if ident else (reason or "STOP file with no text")
         found = WO_RE.search(reason)
         self.log("stop", msg, ref or (found.group(0) if found else ""))
         self.clean_end = ident in CLEAN_STOPS
         self.end_cards(f"sprint ended: {ident or reason or 'stop'}")
+        if guard:
+            self.card_unexpected_end(f"{msg}; then the guard failed: {guard}")
+        elif ident not in CLEAN_STOPS and ident not in SESSION_CARDED_STOPS:
+            self.card_unexpected_end(msg)
         self.ops.say(f"\nsprint ended: {msg}. Log: {self.log_path}")
         return 0
 
-    def end_error(self, kind: str, msg: str, note: bool, how: str = "") -> int:
+    def end_error(self, kind: str, msg: str, note: bool, how: str = "", card: bool = True) -> int:
         if note:
             order = last_order(slog.read_records(self.home, self.sid), self.ops.worktree_orders())
             when = datetime.now().astimezone().isoformat(timespec="seconds")
@@ -1665,6 +1757,8 @@ class Sprint:
             msg = f"{msg}; {where} (last order: {note_ref(order) or 'unknown'})"
         self.log(kind, msg)
         self.end_cards(f"sprint ended: {msg}"[:140])
+        if card:
+            self.card_unexpected_end(msg)
         self.ops.say(f"\nsprint ended: {msg}. Log: {self.log_path}")
         return 1
 
@@ -1675,6 +1769,7 @@ class Sprint:
         msg = f"sprint refused at a rotation: {refusal_text(bad)}"
         self.log("error", msg)
         self.end_cards(f"sprint ended: {msg}"[:140])
+        self.card_unexpected_end(msg)
         self.ops.say(f"\nsprint ended: {msg}; {where}. Log: {self.log_path}")
         return 1
 
@@ -1708,6 +1803,23 @@ class Sprint:
         except Exception:
             pass
 
+    def archive_files(self, files: tuple, tag: str = "") -> dict:
+        """Move each existing file of `files` to `sprint/<id>/archive/<name>-<stamp><tag>.<ext>` (a second one in the same second gets a
+        number). -> {the file: where it went}. OSError when a move fails."""
+        arch, moved = self.sprint_dir / "archive", {}
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        for f in files:
+            if not f.exists():
+                continue
+            arch.mkdir(parents=True, exist_ok=True)
+            dest, n = arch / f"{f.stem}-{stamp}{tag}{f.suffix}", 1
+            while dest.exists():
+                n += 1
+                dest = arch / f"{f.stem}-{stamp}-{n}{tag}{f.suffix}"
+            retry_denied(lambda: os.replace(f, dest))
+            moved[f] = dest
+        return moved
+
     def archive_clean_end(self) -> None:
         """After a named sprint's clean end (`clean_end`), move STATE.md and STOP to `sprint/<id>/archive/<name>-<stamp>` so the same id can
         start again (the exclusive sprint's STATE.md is the interactive window's to fold, and stays). A STATE.md that carries a note of the
@@ -1725,16 +1837,7 @@ class Sprint:
                 self.log("note", "STATE.md carries a note for the operator: it and STOP stay in place; read them before the next start")
                 return
             arch = self.sprint_dir / "archive"
-            stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-            for f in (state, self.stop_file):
-                if not f.exists():
-                    continue
-                arch.mkdir(parents=True, exist_ok=True)
-                dest, n = arch / f"{f.stem}-{stamp}{f.suffix}", 1
-                while dest.exists():
-                    n += 1
-                    dest = arch / f"{f.stem}-{stamp}-{n}{f.suffix}"
-                retry_denied(lambda: os.replace(f, dest))
+            self.archive_files((state, self.stop_file))
             self.ops.say(f"sprint: clean end, STATE.md and STOP moved to {arch.relative_to(self.home).as_posix()}/ so sprint {self.sid} can start again")
         except Exception as e:
             try:
@@ -1761,6 +1864,8 @@ class Sprint:
             failed = self.run_guard("before launch")
             if failed:
                 return self.end_guard_failed(failed)
+            if getattr(a, "resume", ""):
+                self.take_resume()                   # only now: a start that fails before this leaves STATE.md and STOP for the next --resume
             self.tidy_busy()
             proc, sid = self.launch()
             allow = f" orders={','.join(a.orders)}" if a.orders else ""
@@ -1779,7 +1884,7 @@ class Sprint:
                     info = self.close(proc, "STOP", sid)
                     if info["survivors"]:
                         return self.end_error("error", "stopped with processes left", False)
-                    ended = self.end_stop(ident, reason)
+                    ended = self.end_stop(ident, reason, guard=info["guard"])
                     self.clean_end = self.clean_end and not info["guard"]
                     return 1 if info["guard"] else ended
                 signalled = self.rotate_file.exists()
@@ -1835,7 +1940,7 @@ class Sprint:
         except KeyboardInterrupt:
             if proc is not None and not self.settle_interrupted:       # else the close that was interrupted is done
                 self.close(proc, "Ctrl-C", self.sessions[-1])
-            return self.end_error("stop", "Ctrl-C in the terminal", True, "Ctrl-C in the terminal")
+            return self.end_error("stop", "Ctrl-C in the terminal", True, "Ctrl-C in the terminal", card=False)   # the operator is at the terminal
         except Exception as e:                       # never leave a session running behind a driver that fell over
             if proc is not None:
                 self.close(proc, "driver error", self.sessions[-1])
@@ -1865,6 +1970,18 @@ class Sprint:
         ensure_ignored(self.root, self.home, self.sid)
         ensure_tab(self.home)
         self.post_card()
+
+    def take_resume(self) -> None:
+        """--resume: once the claims are held (no live sprint of this id) and the first guard passed, move the sprint's leftover STATE.md (as `STATE-<stamp>-resumed.md`:
+        the mark an interactive window's first action reads to fold it into RESUME) and STOP to `archive/`, and make the first session's
+        prompt text (`resume_note`) from them, and log it. A move that fails is OSError (the loop's driver-error end), nothing launched."""
+        state = self.sprint_dir / STATE_REL.name
+        text = {f: read_text_or(f) for f in (state, self.stop_file)}
+        moved = self.archive_files((state,), tag="-resumed")
+        self.archive_files((self.stop_file,))
+        where = moved[state].relative_to(self.home).as_posix() if state in moved else ""
+        self.resume_note = resume_prompt(self.sid, Path(self.home).as_posix(), where, text[state], first_line(text[self.stop_file]))
+        self.log("note", f"resumed: STATE.md archived at {where}" if where else "resumed: no STATE.md was left to archive")
 
     def take_place(self) -> None:
         """Before anything else is touched: a named sprint claims its orders, the exclusive sprint marks itself, and each then looks
@@ -2014,7 +2131,7 @@ def main(argv=None, env=None, ops_factory=None) -> int:
         SPRINT_ID = ""
 
 
-LONG_OPTIONS = ("--autocompact", "--effort", "--model", "--add-dir", "--max-rotations", "--orders", "--id", "--window")
+LONG_OPTIONS = ("--autocompact", "--effort", "--model", "--add-dir", "--max-rotations", "--orders", "--id", "--resume", "--window")
 
 
 def option_name(token: str) -> "str | None":

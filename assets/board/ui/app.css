@@ -27,7 +27,8 @@
   .nav-item[aria-current="page"]::before { scale: 1 1; }
   .nav-item.sub { height: 32px; margin-left: var(--s-5); font-size: var(--t-sm); font-weight: 520; }
   .nav-item.sub .ic { font-size: 16px; }
-  .nav-item .count { margin-left: auto; }
+  .nav-item > span:not(.count) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }   /* a long label is one row cut with an ellipsis (the anchor carries the full label as its title) */
+  .nav-item .count { margin-left: auto; flex-shrink: 0; }
   .nav-item .count[data-zero] { opacity: .5; }
   .side-foot { margin-top: auto; padding: var(--s-4) var(--s-2) var(--s-1); font-size: var(--t-xs); color: var(--ink-3); display: flex; flex-direction: column; gap: 4px; }
   .side-foot .mock { color: var(--ink-2); font-weight: 600; }
@@ -75,6 +76,8 @@
   .dc-ctx { color: var(--ink-2); max-width: 68ch; text-wrap: pretty; white-space: pre-line; }
   .dc-where { font: var(--t-xs)/1.4 var(--font-mono); color: var(--ink-3); overflow-wrap: anywhere; }
   .dc-t { width: 100%; border-collapse: collapse; font-size: var(--t-sm); }
+  .dc-t th, .dc-t td, .st-table th, .st-table td { overflow-wrap: anywhere; }   /* every board table wraps a long cell inside its card instead of growing past it */
+  .dc-t code, .st-table code { white-space: normal; }
   .dc-t th, .dc-t td { text-align: left; padding: var(--s-1) var(--s-2); border-bottom: 1px solid var(--line); vertical-align: top; }
   .dc-t th { color: var(--ink-3); font-weight: 600; }
   .dc-t .num { text-align: right; font-variant-numeric: tabular-nums; }
@@ -157,6 +160,9 @@
   .cell-sub.clamp { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; text-wrap: pretty; }
   .cell-title .sup { font-weight: 500; color: var(--ink-3); font-size: var(--t-xs); }
   .td.prog gb-strip { width: 100%; }
+  gb-table .td { overflow-wrap: anywhere; }   /* a long cell wraps in its column, and a chip or code in it wraps too, so a view on the kit's table never runs past its row */
+  gb-table .td code { white-space: normal; }
+  gb-table .td gb-badge { max-width: 100%; height: auto; min-height: 22px; padding-block: 2px; white-space: normal; overflow-wrap: anywhere; }
   gb-table .td.status { flex-direction: column; align-items: flex-start; gap: var(--s-1); }   /* the status chip and a Pending chip stack inside their column instead of running into the next one */
   .td.prog gb-strip .segs { flex: 0 1 auto; width: 100%; }
   gb-table[static] .tr { cursor: default; }

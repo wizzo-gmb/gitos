@@ -143,7 +143,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import NamedTuple
 
-BOARD_VERSION = 39
+BOARD_VERSION = 40
 DEFAULT_HOST = "127.0.0.1"
 PORT_LO, PORT_HI = 8800, 8999
 BASE_TABS = ("decisions",)
@@ -934,6 +934,22 @@ def cmd_action_done(rest: list, tab: "str | None" = None) -> int:
 
 
 # ------------------------------------------------------------------ agent side
+OPENING_CHARS, OPENING_MAX_IDS = 200, 3
+OPENING_ID_RE = re.compile(
+    r"\b(?:WO|RL)-\d+\b|\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,}\b"
+    r"|\b[\w-]+\.(?:py|md|json|jsonl|js|html|css|txt|yml|yaml|toml|sh|ts|cfg|ini)\b"
+    r"|[\w.~-]+(?:[/\\][\w.~-]+){2,}")
+
+
+def opening_warning(title: str, body: str) -> str:
+    """One line when the first OPENING_CHARS of the title and body hold more than OPENING_MAX_IDS identifiers (work-order and
+    ruling ids, hex runs, file names, paths), else "". The card is still written: this only tells the writer."""
+    n = len(OPENING_ID_RE.findall(f"{title} {body}"[:OPENING_CHARS]))
+    return (f"warning: this card opens with {n} identifiers (ids, hashes, file names): open the title and body with one plain "
+            "sentence of what changes for the owner, and keep ids and file names in --where / --tech "
+            "(owner-board.md, The agent's side)") if n > OPENING_MAX_IDS else ""
+
+
 def new_card(tab: str, kind: str, title: str, body: str, options: list, details: str = "",
              extra: "dict | None" = None, tech: str = "") -> dict:
     """Write one card. Its `created` is a microsecond time strictly after every existing card's, so the newest card
@@ -960,6 +976,9 @@ def new_card(tab: str, kind: str, title: str, body: str, options: list, details:
             raise BoardError(f"card refused: {why}")
         card["card_hash"] = content_hash(card)
         write_json(CARDS / (cid + ".json"), card)
+    why = opening_warning(title, body)
+    if why:
+        print(why, file=sys.stderr)
     return card
 
 
@@ -3655,7 +3674,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._err(404, "no such card")
         if c["status"] == "closed":
             return self._err(409, "the card is closed")
-        if c["locked"]:
+        if c["locked"] and c["answer"].get("option") is not None:      # a note-only answer authorises nothing: it stays open to an option
             return self._err(409, f"locked: Claude read this at {c['locked']}")
         note = body.get("note")
         if note is not None and not isinstance(note, str):

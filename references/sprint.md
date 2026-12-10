@@ -58,10 +58,26 @@ Start them a few seconds apart. This is advice only; the engine does not depend 
 launches each with its own `--window` call, a few seconds apart.
 
 A window does not report back, so the orchestrator that launched the sprints watches their logs: in the background it runs
-`python <skill>/scripts/sprint_log.py wait-stop --id a --id b [--timeout S] [--since ISO-TIME]` (no `--id`: the exclusive sprint),
-which reads only, and ends when any listed sprint's `log.jsonl` has a `stop` or `error` record, printing `<sprint> <time> <kind>
-<order> <reason>` (exit 0; exit 3 when the timeout passes first). The orchestrator then reads the reason and fixes and relaunches,
+`python <skill>/scripts/sprint_log.py wait-stop [--id a --id b | --all-live] [--timeout S] [--since ISO-TIME|now]` (no `--id`: the
+exclusive sprint; `--all-live`: every live sprint, re-read each loop, so a sprint launched later is watched, and a driver that is gone
+with no end record ends it as an `error` line), which reads only, counts each log's current run (after its last `start`), and ends
+when a watched sprint's `log.jsonl` has a `stop` or `error` record, printing `<sprint> <time> <kind> <order> <reason>` (exit 0; exit 3
+when the timeout passes first; a `--since` later than now is refused, exit 1). The orchestrator then reads the reason and fixes and relaunches,
 folds the STATE, or tells you (`references/orchestrator/sprint-prep.md`, step 6).
+
+**Starting a stopped sprint again.** A named sprint that stopped for your answer (`operator-decision` and the other stops that ask you a
+question) leaves its `STATE.md` and `STOP`, and a plain launch is refused while they exist. Answer what it asked, then run
+`python <skill>/scripts/gitos-sprint.py --resume NAME --orders 253,254`: the driver (when sprint NAME is not running) moves both files into
+`<home>/sprint/NAME/archive/` (the state as `STATE-<stamp>-resumed.md`) and starts the same id, and the first session's start prompt
+carries the archived state so it continues from it. `--resume` is for a named sprint (it needs `--orders`, and `--id` may be given
+only with the same name); a launch without it keeps the refusal. The next normal orchestrator window still folds the archived state
+into RESUME (`references/orchestrator/first-action.md`, step 9). When a start fails before the first session (a failed guard, say), the
+files stay in place and the next `--resume` finds them.
+
+A sprint that ends on something the session did not already card (a failed guard, a crash, `stuck`, `--max-rotations`, a file that went
+bad, a `STOP` with another reason) posts one card on the board's sprint tab: a plain sentence first, then the sprint id, the reason, the
+last log line, where its state and log are, and the `--resume` command. A card that cannot be posted is a log line. A Ctrl-C at the
+terminal posts none.
 
 - **Its own state.** A named sprint keeps `STATE.md`, `log.jsonl`, `STOP`, `ROTATE`, `BUSY` and `archive/` under
   `<home>/sprint/<id>/`, and has its own Stop card (the board's *Sprints* view shows it). A card names its sprint and stops
@@ -83,10 +99,12 @@ folds the STATE, or tells you (`references/orchestrator/sprint-prep.md`, step 6)
   state does not block it. A claim whose process is gone (or whose pid now belongs to another process) is stale: a new sprint
   takes it over and says so in its `STATE.md`, and the canary reports it (`sprint-claim-stale`).
 - **Landing.** The session lands each resolved order with `worktree.py land --wait S`. First `land` checks that the main checkout
-  is clean and on the main branch, and refuses at once if not (before the lock and the gate). It then reaps the sprint's own
+  is on the main branch and has no changed tracked file the fast-forward would change (a changed file the landing leaves alone does not
+  refuse; git that cannot say refuses), and refuses at once if not (before the lock and the gate). It then reaps the sprint's own
   merged, clean workers, so the canary does not meet them. Under the per-home merge lock
   (`<home>/sprint/merge.lock`, one holder at a time; `worktree.py lock acquire|release|status`) it merges the main branch into the
-  sprint branch, regenerates the indexes, runs the gate and fast-forwards the main branch. The gate is the canary, then the
+  sprint branch, regenerates the indexes, runs the gate and fast-forwards the main branch. The gate is the canary (every gating finding refuses, except a prose finding about main's RESUME or the side
+  assessor's that the branch did not change, which is printed and not refused), then the
   command in `<home>/sprint-gate.json` (`{"command": ["argv", ...], "timeout_s": N}`) if the repo has one. A refusal (a
   conflict, a failed gate, a dirty or off-branch main checkout, a lock that stays held) is a Stop card, never a guess. Keep
   your own checkout on the main branch and clean while sprints run.
@@ -127,8 +145,9 @@ Each refusal is one sentence on the screen, nothing is launched, and the exit st
 - the repo root is not trusted in your `~/.claude.json`: open Claude in the repo once and accept the trust dialog (a prompt would
   otherwise wait behind it with no one there). Claude Code does not inherit trust from a parent folder, so a trusted parent is
   not enough. This holds for every sprint, the exclusive one too. The driver only reads that file;
-- a `STOP` file from an earlier sprint: read `<home>/sprint/STOP`, then delete it;
-- a `<home>/sprint/STATE.md` left by an earlier sprint (*State*): fold it in a normal orchestrator window first;
+- a `STOP` file from an earlier sprint: read `<home>/sprint/STOP`, then delete it (a named sprint may be started again with `--resume`);
+- a `<home>/sprint/STATE.md` left by an earlier sprint (*State*): fold it in a normal orchestrator window first (or, for a named sprint,
+  start it again with `--resume NAME`);
 - `--autocompact` below 200k, or above the model's context window (a window that small makes the session compact again and
   again);
 - a `--model` that is not the ceiling model of the repo's model-optimization mapping (checked only when that mapping is on);

@@ -54,7 +54,7 @@ no single file shows.
 ├── raw/                   Drop-zone for material to ingest (docs, specs, transcripts)
 │   └── _extracted/        Cached text from PDFs/binaries
 ├── wiki/
-│   ├── sources/           One factual summary per ingested document
+│   ├── sources/           One factual summary per ingested document, or one outside party's message verbatim
 │   ├── entities/          The repo's "nouns" that need more than their code says
 │   ├── concepts/          Patterns, conventions, invariants, traps spanning files
 │   ├── decisions/         ADR-style records: WHY, and what was rejected
@@ -90,7 +90,11 @@ rests_on: [path/or/commit, ...]                # optional: what the page depends
 - `historical: true` (optional) opts a page out of the age test (a page transcribing a fixed source).
 
 **Source** — a factual summary of one ingested document that is not itself in the repo (an external spec, API docs).
-Never a summary of a file the repo holds. **Entity** — a noun (service, module, external system) whose cross-cutting
+Never a summary of a file the repo holds. The exception is a message from an outside party (vendor, broker, regulator,
+customer, another team): stored **verbatim** as a source page when first received, with the date, the sender's role and the
+channel, `historical: true`. Later work quotes that page; a paraphrase anywhere is labelled as the author's reading.
+Redact personal data and credentials (keep the role, not the name or address); if the text cannot be stored, the page
+records where it lives. **Entity** — a noun (service, module, external system) whose cross-cutting
 facts or traps no single file shows; it maps into code and never copies it. **Concept** — a pattern, convention,
 invariant or trap spanning files. **Decision** — the highest-value type: context in a line, options weighed with the
 reason each lost, the decision and **why**, and what must stay true. A decision is **never rewritten**: a reversal is a

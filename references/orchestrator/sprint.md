@@ -175,11 +175,18 @@ In this order, and nothing between them:
    A worker still running has its reattach line there, or you wait for it first.
 2. **A board card, only when the operator must answer** (`operator-decision`, `outward-action`, `implementer-blocker`,
    `part0-no-go`, `verify-failed-twice`): `board.py add-decision`, with `--ref WO-NNN`, written for the owner (what you need and what
-   each option does). Not for `no-open-order` or `stop-card`.
+   each option does). Not for `no-open-order` or `stop-card`. The driver posts the card for every other end (a failed guard, a crash,
+   `stuck`, `--max-rotations`, a file that went bad, a `STOP` id outside the five): never write that card yourself.
 3. **`<home>/sprint/STOP`.** Create the directory if missing. The file is one line of plain text, `<id>: <reason>`, at most 200
    characters, naming the order when there is one. It is written **last**: the driver acts on its existence, so nothing may
    follow it. A `STOP` file that already exists is left as it is.
 4. **End the session.** Your last reply is the marker line, then the same one-line reason on the next line (the STOP file's, or the ROTATE file's in a rotation). Make no further tool call.
+
+After a stop that waited for the operator (the five cards above), the sprint is not waiting: it has ended and holds no claim. The
+operator answers the card, then starts the same id again with `python <skill>/scripts/gitos-sprint.py --resume <id> --orders <list>`;
+the driver archives your `STATE.md` and `STOP` and the new session's start prompt carries that state (`references/sprint.md`, *Several
+sprints at once*). So the STATE you write in step 1 is what the next session starts from: name the answer you need and the exact next
+step once it is given.
 
 ## Rotation
 

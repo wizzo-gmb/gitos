@@ -43,7 +43,9 @@ The `loose-ends` category (report-only) flags a parked work-order with no `trigg
 for a repo or a sprint's gate. What it does have is the advisory: a finding flagged `"advisory": true` is reported, in the
 human report and in `--json`, but is not counted and does not change the exit code. Which findings are advisory is fixed in
 `canary.py`, per kind; a repo cannot move a finding between gating and advisory. A gating finding stops resolution and a
-sprint's `land` until it is fixed. If a convention of the engine does not fit a healthy repo, file a work-order that teaches
+sprint's `land` until it is fixed; the one exception is `land` only: a prose finding about a RESUME file (it carries `prose_file`, the file's
+home-relative path) that the landing branch did not change is the main branch's own, so `land` prints it and goes on, and the finding stays gating
+for resolution. If a convention of the engine does not fit a healthy repo, file a work-order that teaches
 the canary the shape.
 
 **`unrouted-dispatch` (advisory).** Counts the `Agent` dispatches of the last 7 days that set no `model` or no `effort` (a `fork` is skipped), read from this repo's session logs: its own log folder, plus sessions started in a parent or child folder whose records show a `cwd` inside the repo (the rule `harness.py audit` uses). It reports the count, the latest three (session, time, description) and the remedy. It is the backstop for a session that did not load the repo's dispatch-guard hook, and is silent when there are none. The owner board's canary line shows the count beside the finding total.
