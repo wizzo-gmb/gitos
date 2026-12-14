@@ -22,6 +22,13 @@ version exists in the range `(min_compatible_engine, target_version]`.
 
 ---
 
+## v96 — 2026-12-14
+breaking: no
+
+- Canary: the landed-order check no longer counts a merge of an order into another order's branch (`Merge wo-N into wo-M`) as a landing; a merge `into` any other branch still counts. An open order that is parked or says `pending:` is not reported as landed-not-resolved (the `order-pending` advisory still lists it), and the finding names `pending:` for an order landed in part. The skip works in a repo's home copy of the canary, which reads the ledger tool from the installed skill (WO-239, from a federated repo's proposal)
+
+---
+
 ## v95 — 2026-12-14
 breaking: no
 

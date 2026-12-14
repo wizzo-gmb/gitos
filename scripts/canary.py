@@ -1986,13 +1986,16 @@ LANDED_MERGE_RE = re.compile(r"^Merge branch '(?:[^']*/)?wo[-_]?(\d{3})(?!\d)(?!
 # The other forms this engine's orchestrators write (WO-238; the Part-0 probe read every merge subject of this repo):
 # `Merge WO-NNN[: ...| (...)]`, `Merge wo-NNN[: ...| (...)| R1 ...]`, and `WO-NNN: merge wo-NNN (...)`. The order id must be the
 # next token, so `Merge main into wo-NNN` (the order is the target) and `Merge L46` never match. A slice is not the order:
-# `-sN`, ` SN` and `/SN` right after the id are refused.
+# `-sN`, ` SN` and `/SN` right after the id are refused. A subject whose id is followed by `into wo-MMM` (a merge of the order
+# into another order's branch) is refused too (WO-239): the id comes first there as well, so the id check alone does not see
+# it. A merge `into` any other branch (`into develop`) still counts: git writes that for a real landing on a non-default trunk.
 _LANDED_ID = r"wo[-_]?(\d{3})(?!\d)(?!-s\d)(?![ /]s\d)"
 LANDED_MERGE_FORMS = (
     LANDED_MERGE_RE,
     re.compile(r"^Merge\s+" + _LANDED_ID, re.IGNORECASE),
     re.compile(r"^WO-\d{3}:\s*merge\s+" + _LANDED_ID, re.IGNORECASE),
 )
+_INTO_ORDER_BRANCH = re.compile(r"\S*\s+into\s+'?(?:[^\s']*/)?wo[-_]?\d{3}", re.IGNORECASE)
 LANDED_SCAN = 400               # how many recent merge commits are read
 
 
@@ -2000,11 +2003,13 @@ def landed_order(subject: str) -> "str | None":
     """The order number a merge subject lands, or None (a slice, a merge into a branch, or not an order)."""
     for rx in LANDED_MERGE_FORMS:
         if m := rx.match(subject.strip()):
+            if _INTO_ORDER_BRANCH.match(subject.strip()[m.end():]):
+                return None
             return m.group(1)
     return None
 
 
-def landed_unresolved(home: Path) -> list[dict]:
+def landed_unresolved(home: Path, skill_dir: "Path | None" = None) -> list[dict]:
     """Open work-orders whose `wo-NNN` branch has a merge commit on the current branch.
 
     Read-only, git optional: any git failure returns [] (the check did not look, and a canary
@@ -2022,14 +2027,23 @@ def landed_unresolved(home: Path) -> list[dict]:
     if cp.returncode != 0:
         return []
     merged = {n for line in cp.stdout.splitlines() if (n := landed_order(line))}
+    if skill_dir is None:                   # the home copy has no ledger_index.py beside it: look in the installed skill (WO-239 R1)
+        skill_dir = resolve_skill_dir(None)
+    src = _ledger_index_src(home, skill_dir)
+    li = _load_module("_gitos_ledger_index_landed", src) if src else None
     out: list[dict] = []
     for nnn in sorted(set(on_root) & merged):
         name = on_root[nnn][0]
+        if li is not None:                  # landed in part and kept open on purpose: parked, or waiting on `pending:` (WO-239)
+            meta = li.parse_front_matter(_read(home / "work-orders" / name) or "")[0]
+            if li.is_parked(meta) or _pending_text(meta):
+                continue
         out.append({"kind": "order-landed-not-resolved", "wo": f"WO-{nnn}", "file": f"work-orders/{name}",
                     "finding": f"WO-{nnn} has a merge commit for its branch on this branch but "
                                f"work-orders/{name} is still open -> resolve it: move it to "
                                f"resolved/, run ledger_index.py, update RESUME.md in place, "
-                               f"then re-run the canary"})
+                               f"then re-run the canary (if it is landed in part and stays open, set "
+                               f"`pending: <what it waits on>` in its front matter)"})
     return out
 
 
@@ -4232,7 +4246,7 @@ def run(home: Path, skill_dir: Path | None, today: date, stale_days: int = 90,
     # ledger + dead links
     if (home / "INDEX.md").is_file() or (home / "work-orders").is_dir():
         r["ledger"].extend(check_ledger(home))
-        r["ledger"].extend(landed_unresolved(home))
+        r["ledger"].extend(landed_unresolved(home, skill_dir))
         r["ledger"].extend(check_slices(home, skill_dir, today))
         r["links"].extend(check_links(home))
         checked.update(("ledger", "links"))
