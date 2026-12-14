@@ -147,7 +147,7 @@ assessment mode is refused, at launch and at every rotation, while a sprint runs
 (the rule in *First action*). A side window is never refused for a sprint. At each rotation the driver runs the memory keeper over the stores you read (`references/upkeep.md`).
 
 **The resume file is `<home>/assessments/RESUME.md`, written only by you** and never `<home>/RESUME.md`, which stays the
-orchestrator's and which you still only read as a claim. Replace it wholesale at a checkpoint. In assessment mode it holds, each under its own
+orchestrator's and which you still only read as a claim. Edit it in place at a checkpoint. In assessment mode it holds, each under its own
 heading and short enough to read in one go:
 
 1. **Assessment folder.** The `<YYYY-MM-DD>-<slug>` folder, the focus and the model this window runs on.
@@ -207,7 +207,7 @@ above applies to the report folders only. At 75 % of the window after your secon
 brain's decisions, concepts and standing rules, plan, roadmap, map or scope documents those link to. Open orders are work,
 not goal. `goal-sources.json` is a list of `{"id", "path", "stale"?}`, or `{"sources": [...]}`, or `{id: path}`.
 
-**Resume file (side).** `<home>/assessments/RESUME.md`, git-ignored, replaced wholesale, live state plus pointers only
+**Resume file (side).** `<home>/assessments/RESUME.md`, git-ignored, edited in place, live state plus pointers only
 (`references/glossary.md` -> RESUME), under 150 lines and its start-up budget (`orchestrator/checkpoint.md`, *Start-up files*; you slim only this file). Headings: `## Framing`, `## Goal now` (at most 8 lines),
 `## Open asks`, `## Live rulings` (an index of RL ids), `## Notes` (at most 10, each ending in an until), `## Pointers`.
 Settled or superseded items leave it; they stay in the rulings record. The `## Framing` line shape, one bullet or table row

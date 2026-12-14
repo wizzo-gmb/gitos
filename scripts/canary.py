@@ -1539,7 +1539,7 @@ def check_federation(home: Path, skill_dir: Path | None,
 
 
 # ------------------------------------------------------- the resume category (WO-053)
-# `<home>/RESUME.md` answers "what is true RIGHT NOW" and is replaced wholesale at every
+# `<home>/RESUME.md` answers "what is true RIGHT NOW" and is edited in place at every
 # checkpoint. Two things can go wrong with it, and only one of them is freshness.
 RESUME_FILENAME = "RESUME.md"
 # The durable stores a resume POINTS AT. If one of these moved on and the resume did not, the
@@ -1723,7 +1723,7 @@ RESUME_LINE_CHARS = 400          # a RESUME line past this is prose, not state o
 # The `##` headings a RESUME may carry: the template's set and the side assessor's set (`assets/RESUME.md.tmpl`,
 # `references/roles/assessor.md`), by leading words (`Notes` covers `Notes (short-term)`), plus a small NAMED allowance of
 # state-shaped headings an orchestrator adds by habit. A heading outside both is a section that is not state or a pointer.
-RESUME_ALLOWED_HEADINGS = ("serving", "in flight", "background inventory", "owner board", "waiting on whom", "next",
+RESUME_ALLOWED_HEADINGS = ("owed", "serving", "in flight", "background inventory", "owner board", "waiting on whom", "next",
                            "notes", "standing rules", "pointers", "framing", "goal now", "open asks", "live rulings")
 RESUME_HEADING_ALLOWANCE = ("now", "critical path")
 RESUME_LOG_HEADING_RE = re.compile(r"\b(?:log|history|journal|timeline|chronolog\w*|changelog|activity)\b", re.IGNORECASE)
@@ -1941,7 +1941,7 @@ def resume_stale_item(home: Path) -> dict | None:
                 "behind_seconds": int(newest_mtime - resume_mtime),
                 "finding": f"{RESUME_FILENAME} is older than {newest_name} -> the work "
                            f"state moved on and the live resume did not; refresh it at "
-                           f"the next checkpoint (replace it wholesale, never append)"}
+                           f"the next checkpoint (edit its records in place, never append)"}
     return None
 
 
@@ -1983,7 +1983,25 @@ def resume_stamp_skew_item(home: Path) -> dict | None:
 # subject names the branch) and a repo with no git. Both stay silent rather than guess.
 # A `wo-NNN-sN` slice branch is one slice of a folder order, not the order: its merge says nothing about the rest.
 LANDED_MERGE_RE = re.compile(r"^Merge branch '(?:[^']*/)?wo[-_]?(\d{3})(?!\d)(?!-s\d+[a-z]?[^']*')[^']*'", re.IGNORECASE)
+# The other forms this engine's orchestrators write (WO-238; the Part-0 probe read every merge subject of this repo):
+# `Merge WO-NNN[: ...| (...)]`, `Merge wo-NNN[: ...| (...)| R1 ...]`, and `WO-NNN: merge wo-NNN (...)`. The order id must be the
+# next token, so `Merge main into wo-NNN` (the order is the target) and `Merge L46` never match. A slice is not the order:
+# `-sN`, ` SN` and `/SN` right after the id are refused.
+_LANDED_ID = r"wo[-_]?(\d{3})(?!\d)(?!-s\d)(?![ /]s\d)"
+LANDED_MERGE_FORMS = (
+    LANDED_MERGE_RE,
+    re.compile(r"^Merge\s+" + _LANDED_ID, re.IGNORECASE),
+    re.compile(r"^WO-\d{3}:\s*merge\s+" + _LANDED_ID, re.IGNORECASE),
+)
 LANDED_SCAN = 400               # how many recent merge commits are read
+
+
+def landed_order(subject: str) -> "str | None":
+    """The order number a merge subject lands, or None (a slice, a merge into a branch, or not an order)."""
+    for rx in LANDED_MERGE_FORMS:
+        if m := rx.match(subject.strip()):
+            return m.group(1)
+    return None
 
 
 def landed_unresolved(home: Path) -> list[dict]:
@@ -2003,15 +2021,14 @@ def landed_unresolved(home: Path) -> list[dict]:
         return []
     if cp.returncode != 0:
         return []
-    merged = {m.group(1) for line in cp.stdout.splitlines()
-              if (m := LANDED_MERGE_RE.match(line.strip()))}
+    merged = {n for line in cp.stdout.splitlines() if (n := landed_order(line))}
     out: list[dict] = []
     for nnn in sorted(set(on_root) & merged):
         name = on_root[nnn][0]
         out.append({"kind": "order-landed-not-resolved", "wo": f"WO-{nnn}", "file": f"work-orders/{name}",
                     "finding": f"WO-{nnn} has a merge commit for its branch on this branch but "
                                f"work-orders/{name} is still open -> resolve it: move it to "
-                               f"resolved/, run ledger_index.py, replace RESUME.md wholesale, "
+                               f"resolved/, run ledger_index.py, update RESUME.md in place, "
                                f"then re-run the canary"})
     return out
 
@@ -2234,6 +2251,122 @@ def sprint_items(home: Path, skill_dir: "Path | None" = None) -> list[dict]:
     return out
 
 
+# ------------------------------------------------------- the owed list (WO-237)
+# `## Owed` is the first section of a RESUME: a count line, then one single-item record per line. A fresh window reads each record
+# back, so an item buried inside another one is the failure this finding gates (`assets/RESUME.md.tmpl`, `checkpoint.md`).
+RESUME_OWED_HEADING_RE = re.compile(r"^##\s+Owed\b", re.IGNORECASE)
+RESUME_OWED_COUNT_RE = re.compile(r"^Owed:\s*(\d+)\s*(?:\(([^)]*)\))?\s*$", re.IGNORECASE)
+RESUME_OWED_RECORD_RE = re.compile(r"^-\s+\[([^\]\s][^\]]*)\]\s+(\S.*)$")
+RESUME_OWED_STATUSES = ("doing", "waiting", "ready")
+RESUME_OWED_WO_RE = re.compile(r"\bWO-\d+\b")
+RESUME_OWED_LIST_MARK_RE = re.compile(r"(?:^|\s)\(?(?:[1-9]|[a-z]|ii|iii|iv)\)\s|(?:^|\s)[1-9]\.\s")
+
+
+def _owed_section(text: str) -> "list[tuple[int, str]] | None":
+    """The lines of the `## Owed` section as (line number, line), comments, fences and blank lines dropped; None with no such section."""
+    out, found, in_fence, in_comment = [], False, False, False
+    for n, raw in enumerate(text.splitlines(), 1):
+        if FENCE.match(raw):
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            continue
+        if not found:
+            found = bool(RESUME_OWED_HEADING_RE.match(raw))
+            continue
+        if re.match(r"^##\s", raw):
+            break
+        line = raw.strip()
+        if in_comment:
+            in_comment = "-->" not in line
+            continue
+        if line.startswith("<!--"):
+            in_comment = "-->" not in line
+            continue
+        if line and line != "---":
+            out.append((n, line))
+    return out if found else None
+
+
+def _owed_record_problems(rid: str, body: str, line: str) -> list[str]:
+    """What is wrong with one record of the owed list: a malformed field, over RESUME_LINE_CHARS, or more than one item."""
+    problems = []
+    segs = [s.strip() for s in body.split(" \u00b7 ")]
+    action, fields = [segs[0]], {}
+    for s in segs[1:]:
+        m = re.match(r"(waiting on|if|status):\s*(.*)$", s, re.IGNORECASE)
+        if m and m.group(1).lower() not in fields:
+            fields[m.group(1).lower()] = m.group(2).strip()
+        else:
+            action.append(s)
+    act = " ".join(action)
+    if not act.strip():
+        problems.append("no next action")
+    if not fields.get("waiting on"):
+        problems.append("no `waiting on:` field")
+    if fields.get("status", "").lower() not in RESUME_OWED_STATUSES:
+        problems.append("`status:` is not one of " + "/".join(RESUME_OWED_STATUSES))
+    if len(line) > RESUME_LINE_CHARS:
+        problems.append(f"{len(line)} characters, over {RESUME_LINE_CHARS}")
+    if ";" in line:
+        problems.append("a `;` (a second item)")
+    if len(RESUME_OWED_LIST_MARK_RE.findall(act)) >= 2:
+        problems.append("a numbered or lettered list")
+    ids = set(RESUME_OWED_WO_RE.findall(rid + " " + act))
+    if len(ids) >= 2:
+        problems.append("two order ids (" + ", ".join(sorted(ids)) + ")")
+    return problems
+
+
+def resume_owed_items(text: str, label: str) -> list[dict]:
+    """`resume-owed-shape` (gating): in a RESUME's `## Owed` section, a record over RESUME_LINE_CHARS characters or holding two or more items
+    (a `;`, a numbered or lettered list, two order ids in the id and the action), a record missing its `waiting on:` or a valid `status:`, a
+    line that is no record, or a count line that is missing or disagrees with the records (the number, or the ids it lists).
+    `resume-owed-missing` (advisory): no `## Owed` section, so a RESUME written before it gets a nudge to adopt it and no red.
+    The order ids of the `waiting on:` and `if:` fields are not judged: a trigger may name another order."""
+    sec = _owed_section(text)
+    if sec is None:
+        return [{"kind": "resume-owed-missing", "advisory": True, "prose_file": label,
+                 "finding": f"{label} has no `## Owed` section -> add it as the first section: a count line, then one single-item record per "
+                            f"line (`assets/RESUME.md.tmpl`, `references/upgrade.md`); a window reads each record back at its start"}]
+    items, records, counts = [], [], []
+    for n, line in sec:
+        m = RESUME_OWED_RECORD_RE.match(line)
+        c = RESUME_OWED_COUNT_RE.match(line)
+        if c:
+            counts.append((n, line, int(c.group(1)), c.group(2)))
+        elif m:
+            records.append((n, line, m.group(1).strip()))
+            problems = _owed_record_problems(m.group(1), m.group(2), line)
+            if problems:
+                items.append({"kind": "resume-owed-shape", "line": n, "text": line[:RESUME_LINE_CAP],
+                              "finding": f"{label}:{n} owed record [{m.group(1).strip()}] is malformed or holds more than one item "
+                                         f"({'; '.join(problems)}) -> one record, one item: split it into records, or keep the next action "
+                                         f"and move the rest to the ledger"})
+        elif not (line.startswith("*") and line.endswith("*")):
+            items.append({"kind": "resume-owed-shape", "line": n, "text": line[:RESUME_LINE_CAP],
+                          "finding": f"{label}:{n} is in `## Owed` but is neither the count line nor a record "
+                                     f"(`- [<id>] <next action> \u00b7 waiting on: <who|nobody> \u00b7 status: <doing|waiting|ready>`) -> "
+                                     f"make it a record, or move it to the section it belongs to"})
+    ids = [r[2] for r in records]
+    if len(counts) != 1:
+        items.append({"kind": "resume-owed-shape", "line": counts[1][0] if counts else None, "text": "",
+                      "finding": f"{label} `## Owed` has {len(counts)} count lines -> it needs exactly one, `Owed: N (id, id)`, "
+                                 f"the first line after the heading"})
+    else:
+        n, line, want, listed = counts[0]
+        shown = sorted(x.strip() for x in (listed or "").split(",") if x.strip())
+        if want != len(records):
+            items.append({"kind": "resume-owed-shape", "line": n, "text": line[:RESUME_LINE_CAP],
+                          "finding": f"{label}:{n} count line says {want} but `## Owed` holds {len(records)} records -> "
+                                     f"correct the count, or restore the record that was dropped"})
+        elif shown != sorted(ids):
+            items.append({"kind": "resume-owed-shape", "line": n, "text": line[:RESUME_LINE_CAP],
+                          "finding": f"{label}:{n} count line lists ({', '.join(shown) or 'no ids'}) but the records are "
+                                     f"({', '.join(sorted(ids)) or 'none'}) -> list each record's id in the count line"})
+    return [{**it, "prose_file": label} for it in items]      # WO-233: a finding about a checkpoint file's text names the file
+
+
 def check_resume(home: Path) -> tuple[list[dict], str | None]:
     """The live session pointer: `<home>/RESUME.md`.  -> (items, skip-reason | None).
 
@@ -2270,6 +2403,7 @@ def check_resume(home: Path) -> tuple[list[dict], str | None]:
         items.append(skew)
 
     items.extend(resume_text_items(text, RESUME_FILENAME))
+    items.extend(resume_owed_items(text, RESUME_FILENAME))
     return items, None
 
 
@@ -2282,8 +2416,8 @@ def resume_text_items(text: str, label: str, heading_re=RESUME_NOTES_HEADING_RE)
     if n_lines > RESUME_LINE_LIMIT:
         items.append({"kind": "resume-oversized", "lines": n_lines,
                       "finding": f"{label} is {n_lines} lines, over the "
-                                 f"{RESUME_LINE_LIMIT}-line limit -> it is replaced wholesale at "
-                                 f"every checkpoint, so keep volatile state and pointers only and "
+                                 f"{RESUME_LINE_LIMIT}-line limit -> keep volatile state and pointers only, "
+                                 f"retire what is done or expired at every checkpoint and "
                                  f"move anything durable to the brain or the ledger"})
     elif len(text) > RESUME_CHAR_BUDGET:       # the byte budget is advisory; the line limit gates, as it always did
         items.append({"kind": "resume-oversized", "advisory": True, "lines": n_lines, "chars": len(text),
@@ -2307,9 +2441,9 @@ def resume_text_items(text: str, label: str, heading_re=RESUME_NOTES_HEADING_RE)
     for n, line in rule_lines:
         items.append({"kind": "resume-standing-rule", "line": n, "text": line,
                       "finding": f"{label}:{n} states a standing rule rather than "
-                                 f"pointing at one -> this file is replaced wholesale at every "
-                                 f"checkpoint, so the rule would be destroyed by the next "
-                                 f"rotation; move it to the brain and point at it from here"})
+                                 f"pointing at one -> this file holds state that ends and a checkpoint "
+                                 f"retires it, so the rule would be lost with its section; "
+                                 f"move it to the brain and point at it from here"})
     # 3. the same division judged by SHAPE: a bullet under a rules heading that points at nothing.
     #    A line already reported above is not reported twice.
     seen_lines = {n for n, _ in rule_lines}

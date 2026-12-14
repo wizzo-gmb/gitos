@@ -1,8 +1,12 @@
 """Restore working state after a compaction or a `/clear`, and back-stop a missed resolution.
 
 Two hooks in one file, one entry: `SessionStart` matched on `compact|clear|resume` restores, and `Stop`
-asks once when a work-order has landed unresolved, an implementer's notes wait for adjudication, or RESUME
-is behind the ledger (see `stop_output`). The text below describes the restore half.
+asks when a work-order has landed unresolved or an implementer's notes wait for adjudication (a BLOCKING ask: it re-opens the
+turn, at most once per operator message), and queues the ADVISORY findings (RESUME behind the ledger or its stamp off the clock,
+a reapable worktree, the memory keeper's clause, the seam line, the delegate and capacity lines) in a per-session temp file; the
+`UserPromptSubmit` entry hands them to the model once, at the operator's next message, so a finished reply stays the last message
+the operator sees (WO-236; see `stop_output`). A sprint session has no operator message to carry a deferred line, so it keeps
+every finding as a blocking ask. The text below describes the restore half.
 
 A sprint session (GITOS_SPRINT=1) keeps its state in `<home>/sprint/STATE.md` and never writes RESUME.md: its restore also
 prints STATE.md, its rotation line says to checkpoint there, its `Stop` entry never calls RESUME behind and prints nothing
@@ -89,6 +93,8 @@ RESUME_FILENAME = "RESUME.md"
 STANDING_RULES_REL = Path("brain") / "wiki" / "concepts" / "standing-rules.md"
 COUNT_PREFIX = "gitos-compact-count-"
 STOP_PREFIX = "gitos-stop-seen-"
+PENDING_PREFIX = "gitos-stop-pending-"
+REOPENED_PREFIX = "gitos-stop-reopened-"
 OPEN_WO_CAP = 10
 WORKTREE_CAP = 8
 ROTATE_AT = 2
@@ -626,7 +632,7 @@ def managed_rotation_text(home, role, why="", live=None):
     lead = ("was asked to rotate now, so it rotates" if now else
             "has grown past its context budget, so it rotates now" if ctx else "has compacted twice, so it rotates now")
     return (f"gitos compact_restore: this {role} window {lead}, at the end of this turn and not in the middle of "
-            f"one. Do exactly this, in order, and nothing else: {notice}(2) checkpoint {resume} (replace it wholesale; {inventory_ask(live)}); "
+            f"one. Do exactly this, in order, and nothing else: {notice}(2) checkpoint {resume} (edit its records and sections in place; {inventory_ask(live)}); "
             f"(3) write {managed_file(home, 'ROTATE', role)} with one line, the reason: {reason}; (4) end your turn. "
             "The managed driver closes this window once it is idle and starts the next one; do not start any other work.")
 
@@ -1658,79 +1664,87 @@ def own_order(item, orders):
     return m is None or int(m.group(1)) in orders
 
 
-def stop_state(home, canary, sprint=False, sid="", orders=frozenset()):
-    """The unresolved-state findings for a home. -> (state key, instruction) or None. Four sources: an order landed
-    and still open, RESUME.md behind the ledger, notes waiting for adjudication, a reapable worktree. In a sprint
-    (`sprint` true) RESUME.md is not the sprint's file: it is never called behind and never asked to be rewritten, and
-    the state to update is `<home>/sprint/STATE.md` (`<home>/sprint/<id>/STATE.md` for a named sprint, `sid`). A sprint with named
-    `orders` (the numbers of `GITOS_SPRINT_ORDERS`) is asked only about those orders: another order's landing or notes are not its
-    business."""
-    keys, asks = [], []
-    for item in (i for i in canary.landed_unresolved(home) if own_order(i, orders)):
-        keys.append(f"landed:{item['wo']}")
-        asks.append(f"{item['wo']} has landed but is still open in work-orders/")
+def stop_state(home, canary, sprint=False, sid="", orders=frozenset(), part="all"):
+    """The unresolved-state findings for a home. -> (state key, instruction) or None. Two classes (WO-236). BLOCKING: an order landed
+    and still open, notes waiting for adjudication; these re-open the turn at `Stop`. ADVISORY: RESUME.md behind the ledger or its
+    `Refreshed:` stamp off the clock, a reapable worktree, the memory keeper's clause; these are queued and delivered at the operator's
+    next message (`defer_advisories`, `prompt_output`). `part` picks "blocking", "advisory" or "all" (a sprint session, which has no
+    operator message to carry a deferred line, takes "all": today's behaviour). In a sprint (`sprint` true) RESUME.md is not the
+    sprint's file: it is never called behind and never asked to be rewritten, and the state to update is
+    `<home>/sprint/STATE.md` (`<home>/sprint/<id>/STATE.md` for a named sprint, `sid`). A sprint with named `orders` (the numbers of
+    `GITOS_SPRINT_ORDERS`) is asked only about those orders: another order's landing or notes are not its business. The "finish the
+    resolution" instruction is given only when an order has landed: a stale RESUME alone asks only for a refresh."""
+    want = {"blocking": (True,), "advisory": (False,)}.get(part, (True, False))
+    items = []          # (blocking, key, ask, tail instruction or None)
+    landed = [i for i in canary.landed_unresolved(home) if own_order(i, orders)]
+    for item in landed:
+        items.append((True, f"landed:{item['wo']}", f"{item['wo']} has landed but is still open in work-orders/", None))
     stale = None if sprint else canary.resume_stale_item(home)
-    if stale is not None:
-        keys.append(f"stale:{stale['newer']}@{stale.get('newer_mtime', 0)}")
-        asks.append(f"RESUME.md is older than {stale['newer']}")
-    skew = None if sprint else canary.resume_stamp_skew_item(home)
-    if skew is not None:
-        keys.append(f"skew:{skew['stamp']}")
-        asks.append(f"RESUME.md `Refreshed:` is {skew['skew_minutes']} minutes off the clock")
     # RESUME behind a ledger file of an order that still has an open slice is only a stale resume: the order is
     # not ready to resolve, so the resolution text is for the landed orders and the closed-slice case.
     stale_open = stale is not None and has_open_slice(home, stale["newer"])
-    resolve_asks = [a for a in asks if not (stale_open and a.startswith("RESUME.md is older"))]
+    if stale is not None:
+        if stale_open:
+            tail = ("RESUME.md is out of date: refresh it (edit its records in place); the order has an open slice, "
+                    "so do not resolve it yet")
+        elif landed:
+            tail = None             # the resolution instruction already updates RESUME.md
+        else:
+            tail = "refresh RESUME.md (edit its records in place); no order has landed, so there is nothing to resolve"
+        items.append((False, f"stale:{stale['newer']}@{stale.get('newer_mtime', 0)}", f"RESUME.md is older than {stale['newer']}", tail))
+    skew = None if sprint else canary.resume_stamp_skew_item(home)
+    if skew is not None:
+        items.append((False, f"skew:{skew['stamp']}", f"RESUME.md `Refreshed:` is {skew['skew_minutes']} minutes off the clock",
+                      "re-stamp RESUME.md `Refreshed:` with the output of `python <skill>/scripts/compact_restore.py now`"))
     # An implementer's report that landed: Implementer notes filled, no adjudication yet (the canary's own test).
-    # An advisory line only; a check that cannot look says nothing.
+    # A check that cannot look says nothing.
     try:
         waiting = [f["wo"] for f in canary.open_notes_waiting(home) if own_order(f, orders)]
     except Exception:
         waiting = []
     if waiting:
         shown = ", ".join(waiting[:3]) + (f" and {len(waiting) - 3} more" if len(waiting) > 3 else "")
-        keys.append("notes:" + ",".join(waiting))
-        asks.append(f"{shown} {'has' if len(waiting) == 1 else 'have'} notes waiting for adjudication")
+        items.append((True, "notes:" + ",".join(waiting),
+                      f"{shown} {'has' if len(waiting) == 1 else 'have'} notes waiting for adjudication",
+                      "adjudicate each note point now, in this turn (ACCEPT, DEFER or REJECT, then route it)"))
     # A reapable worktree that is still on disk. Branch-only leftovers are the canary's to report
     # (it also covers abandoned ones, which need the operator and are never raised here).
-    reap = []
     try:
         reap = [f for f in canary.worktree_items(home) if f["kind"] == "worktree-reapable"
                 and f.get("has_worktree") and own_order(f, orders)]
     except Exception:
         reap = []
     for f in reap:
-        keys.append(f"reap:{f['name']}")
-        asks.append(f"the worktree {f['name']} is merged and clean")
-    keeper = upkeep_stop_item(home, sprint)
-    if keeper is not None:
-        keys.append(keeper[0])
-        asks.append(keeper[1])
-    tail = []
-    if resolve_asks and sprint:
-        tail.append("finish the resolution now: move the order to work-orders/resolved/, update its "
-                    f"INDEX row, record the state in {sprint_dir(sprint_home(home), sid) / STATE_REL.name} (never RESUME.md), then run canary.py")
-    elif resolve_asks:
-        tail.append("finish the resolution now: move the order to work-orders/resolved/, update its "
-                    "INDEX row, replace RESUME.md wholesale, then run canary.py")
-    if stale_open:
-        tail.append("RESUME.md is out of date: refresh it (replace it wholesale); the order has an open slice, "
-                    "so do not resolve it yet")
-    if skew is not None:
-        tail.append("re-stamp RESUME.md `Refreshed:` with the output of `python <skill>/scripts/compact_restore.py now`")
-    if waiting:
-        tail.append("adjudicate each note point now, in this turn (ACCEPT, DEFER or REJECT, then route it)")
+        items.append((False, f"reap:{f['name']}", f"the worktree {f['name']} is merged and clean", None))
     if reap:
         target = reap[0]["wo"].replace("WO-", "") if len(reap) == 1 and reap[0]["wo"] else "--merged"
-        tail.append(f"reap {'it' if len(reap) == 1 else 'them'} with "
-                    f"`python <skill>/scripts/worktree.py reap {target}`")
+        items.append((False, None, None, f"reap {'it' if len(reap) == 1 else 'them'} with "
+                                          f"`python <skill>/scripts/worktree.py reap {target}`"))
+    keeper = upkeep_stop_item(home, sprint)
     if keeper is not None:
-        tail.append("list the memory keeper's findings with `python <skill>/scripts/upkeep.py check` (read only); its edit rows are applied by "
-                    "`upkeep.py pass` once your checkpoint is committed")
+        items.append((False, keeper[0], keeper[1],
+                      "list the memory keeper's findings with `python <skill>/scripts/upkeep.py check` (read only); its edit rows are applied by "
+                      "`upkeep.py pass` once your checkpoint is committed"))
+    if landed:
+        if sprint:
+            res = ("finish the resolution now: move the order to work-orders/resolved/, update its "
+                   f"INDEX row, record the state in {sprint_dir(sprint_home(home), sid) / STATE_REL.name} (never RESUME.md), then run canary.py")
+        else:
+            res = ("finish the resolution now: move the order to work-orders/resolved/, update its "
+                   "INDEX row, update RESUME.md in place (retire the order's `## Owed` record), then run canary.py")
+        items.append((True, None, None, res))
+    # tail order as before: resolution, stale, skew, notes, reap, keeper
+    order = {"finish": 0, "RESUME.md is out": 1, "refresh": 1, "re-stamp": 2, "adjudicate": 3, "reap": 4, "list": 5}
+    chosen = [it for it in items if it[0] in want]
+    keys = [it[1] for it in chosen if it[1]]
+    asks = [it[2] for it in chosen if it[2]]
+    tails = sorted((it[3] for it in chosen if it[3]), key=lambda t: next((v for k, v in order.items() if t.startswith(k)), 9))
     if not keys:
         return None
-    text = ("gitos compact_restore: " + "; ".join(asks) + ". If you are the orchestrator, "
-            + ", then ".join(tail) + ". An implementer or any other role ignores this.")
+    text = "gitos compact_restore: " + "; ".join(asks) + "."
+    if tails:
+        text += " If you are the orchestrator, " + ", then ".join(tails) + "."
+    text += " An implementer or any other role ignores this."
     return "|".join(keys), text
 
 
@@ -1805,8 +1819,80 @@ def stop_seen_path(root, session_id):
     return Path(tempfile.gettempdir()) / f"{STOP_PREFIX}{digest[:16]}.txt"
 
 
+def _session_file(root, session_id, prefix):
+    key = f"{Path(root).resolve()}|{session_id}"
+    return Path(tempfile.gettempdir()) / f"{prefix}{hashlib.sha256(key.encode('utf-8')).hexdigest()[:16]}.txt"
+
+
+def stop_pending_path(root, session_id):
+    """Per-user temp file of the advisory lines this session has queued for the operator's next message (WO-236)."""
+    return _session_file(root, session_id, PENDING_PREFIX)
+
+
+def stop_reopened_path(root, session_id):
+    """Per-user temp flag: a blocking ask already re-opened the turn since the operator's last message (WO-236)."""
+    return _session_file(root, session_id, REOPENED_PREFIX)
+
+
+def _advisory_dedupe_key(key):
+    """A stale-RESUME key carries the newer file's mtime; the deferred line is once per file per session, not once per edit."""
+    return key.split("@", 1)[0] if key.startswith("stale:") else key
+
+
+def defer_advisories(path, seen, pending_path, advisories):
+    """Queue each advisory (key, text) not yet told this session: the key is recorded in the seen-file BEFORE the line is queued, and a
+    record that cannot be written queues nothing. Returns False when the seen-file could not be written."""
+    for key, text in advisories:
+        dkey = _advisory_dedupe_key(key)
+        if dkey in seen:
+            continue
+        try:
+            with open(path, "a", encoding="utf-8") as fh:
+                fh.write(dkey + "\n")
+            with open(pending_path, "a", encoding="utf-8") as fh:
+                fh.write(json.dumps(text, ensure_ascii=False) + "\n")
+        except OSError:
+            return False
+        seen.append(dkey)
+    return True
+
+
+def drain_deferred(payload):
+    """The `UserPromptSubmit` half of WO-236: clear this session's re-opened flag (the operator spoke) and return the queued advisory
+    lines once, or None. Silent in a sprint session (its Stop keeps the one-bundle behaviour) and in a linked worktree. Never raises."""
+    try:
+        if in_sprint() or not isinstance(payload, dict):
+            return None
+        found = locate(payload)
+        if found is None:
+            return None
+        session = payload.get("session_id")
+        session = session if isinstance(session, str) else ""
+        root = found[1]
+        try:
+            stop_reopened_path(root, session).unlink()
+        except OSError:
+            pass
+        pending = stop_pending_path(root, session)
+        try:
+            lines = [json.loads(x) for x in pending.read_text(encoding="utf-8").splitlines() if x.strip()]
+        except (OSError, ValueError):
+            return None
+        try:
+            pending.unlink()
+        except OSError:
+            return None             # a queue that cannot be cleared is not printed: it would repeat at every prompt
+        lines = [x for x in lines if isinstance(x, str)]
+        return "\n".join(lines) if lines else None
+    except Exception:
+        return None
+
+
 def stop_output(payload):
     """The JSON for a `Stop` payload, or None for no output at all.
+
+    Blocking findings re-open the turn; advisory ones are queued for the next `UserPromptSubmit` (WO-236), and in a non-sprint window
+    a blocking ask re-opens at most once between two operator messages (a flag the next prompt clears).
 
     LOOP GUARD, two layers. `stop_hook_active` true means the client is already continuing
     because of a stop hook, so this prints nothing. Independently, each distinct state is raised
@@ -1847,20 +1933,39 @@ def stop_output(payload):
     canary = _canary()
     if canary is None:
         return None
-    state = stop_state(home, canary, sprint, sid, sprint_orders() if sprint else frozenset())
-    notice = plain_notice(payload, home, root, message, state is None)
+    orders = sprint_orders() if sprint else frozenset()
     session = payload.get("session_id")
-    path = stop_seen_path(root, session if isinstance(session, str) else "")
+    session = session if isinstance(session, str) else ""
+    path = stop_seen_path(root, session)
     try:
         seen = path.read_text(encoding="utf-8").splitlines()
     except OSError:
         seen = []
-    for key, text in (c for c in (state, notice, delegate_notice(payload), capacity_notice(payload, home)) if c is not None):
+    if sprint:          # no operator message arrives to carry a deferred line: every finding re-opens, as before WO-236
+        state = stop_state(home, canary, sprint, sid, orders)
+        notice = plain_notice(payload, home, root, message, state is None)
+        blocking = [c for c in (state, notice, delegate_notice(payload), capacity_notice(payload, home)) if c is not None]
+        advisory = []
+    else:
+        state = stop_state(home, canary, sprint, sid, orders, "blocking")
+        advisory_state = stop_state(home, canary, sprint, sid, orders, "advisory")
+        notice = plain_notice(payload, home, root, message, state is None and advisory_state is None)
+        blocking = [c for c in (state, notice if notice and notice[0].startswith("ctx:") else None) if c is not None]
+        advisory = [c for c in (advisory_state, notice if notice and not notice[0].startswith("ctx:") else None,
+                                delegate_notice(payload), capacity_notice(payload, home)) if c is not None]
+    if advisory and not defer_advisories(path, seen, stop_pending_path(root, session), advisory):
+        return None
+    reopened = stop_reopened_path(root, session)
+    if blocking and not sprint and reopened.exists():
+        return None         # one re-opening per operator message
+    for key, text in blocking:
         if key in seen:
             continue
         try:
             with open(path, "a", encoding="utf-8") as fh:
                 fh.write(key + "\n")
+            if not sprint:
+                reopened.write_text("1", encoding="utf-8")
         except OSError:
             return None
         return json.dumps({"hookSpecificOutput": {"hookEventName": STOP_EVENT,
@@ -1878,7 +1983,7 @@ def is_rotate_word(prompt):
     return isinstance(prompt, str) and prompt.strip().rstrip(".!").strip().lower() == ROTATE_WORD
 
 
-def prompt_output(payload):
+def managed_prompt_output(payload):
     """The `UserPromptSubmit` JSON for a prompt typed in a managed window, or None for no output. Only the window whose GITOS_MANAGED_ROLE
     names the role is touched, and only its own flag: the operator typing `quiet` sets it (and the directive is given); any other typed
     prompt clears it; the driver's own prompts (DRIVER_PROMPT) and a message another session sent (`is_inbound_message`) leave it as it is and, when it is set, carry the directive again, which is
@@ -1911,6 +2016,23 @@ def prompt_output(payload):
     if not quiet:
         return None
     return json.dumps({"hookSpecificOutput": {"hookEventName": PROMPT_EVENT, "additionalContext": quiet_text(role)}}, ensure_ascii=False)
+
+
+def prompt_output(payload):
+    """The `UserPromptSubmit` JSON, or None for no output: the managed-window part (`managed_prompt_output`) plus, in any window, the
+    advisory lines `Stop` queued since the last message (WO-236), as `additionalContext` (the model reads it; the chat does not show it)."""
+    deferred = drain_deferred(payload)
+    out = managed_prompt_output(payload)
+    if deferred is None:
+        return out
+    if out is None:
+        return json.dumps({"hookSpecificOutput": {"hookEventName": PROMPT_EVENT, "additionalContext": deferred}}, ensure_ascii=False)
+    try:
+        data = json.loads(out)
+        data["hookSpecificOutput"]["additionalContext"] += "\n" + deferred
+        return json.dumps(data, ensure_ascii=False)
+    except (ValueError, KeyError, TypeError):
+        return out
 
 
 def quiet_command(argv):

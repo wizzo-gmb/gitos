@@ -5,7 +5,7 @@ new window, and at work-loop step 8.
 
 ## Next (work-loop step 8)
 
-8. **Next.** Take the next confirmed work-order; refresh the next steps in `RESUME.md`.
+8. **Next.** Take the next confirmed work-order; update the `## Owed` records in `RESUME.md`.
    **Then check the rotation triggers** — one fired means checkpoint now (refresh `RESUME.md` and
    regenerate the board) and offer the operator a fresh window in one line. In sprint mode there is no offer: a sprint
    checkpoints to `<home>/sprint/STATE.md`, never `RESUME.md`, then writes `sprint/ROTATE` (`sprint.md`).
@@ -29,13 +29,20 @@ goes. Those three — cost, cache invalidation, goal drift — are what this loo
 quality cliff exists at some size. Rotation is hygiene, not a rescue from a measured cliff.
 
 **The checkpoint.** At a verified work-order, before a likely compaction, and on any trigger
-below: commit the verified state, regenerate the board (`ledger_index.py`), run the brain's checkpoint reconcile, and **replace `<home>/RESUME.md`
-wholesale** — what is serving, what is in flight *and how to reattach or verify it*, what waits on
-whom beyond the operator's list (the operator's own list is the view `loose_ends.py status` prints, never restated in
-RESUME), the next three steps, pointers to the standing rules. Short (target under 150 lines) and
+below: commit the verified state, regenerate the board (`ledger_index.py`), run the brain's checkpoint reconcile, and **edit
+`<home>/RESUME.md` in place**, a record or a section at a time. The first section, `## Owed`, holds the owed work: a count line
+`Owed: N (id, id)`, then one record per line, `- [<id>] <next action> · waiting on: <who|nobody> · if: <trigger> · status: <doing|waiting|ready>`
+(the `if:` field is optional). A record holds one item, and a second item is a second record. At each checkpoint add, change or retire
+records one at a time and keep the count line equal to the records. A record that is done goes to the ledger (the order's resolution)
+and one that expired is deleted; neither stays with a mark. The other sections are edited where they stand: what is serving, what is
+in flight *and how to reattach or verify it*, what waits on whom beyond the operator's list (the operator's own list is the view
+`loose_ends.py status` prints, never restated in RESUME), pointers to the standing rules. Short (target under 150 lines) and
 pointer-only; the template is the engine's `assets/RESUME.md.tmpl`, laid by the scaffold. The
-canary reports a RESUME over 150 lines (`resume-oversized`) and a bullet under a rules heading that
-points at nothing (`resume-rules-section`).
+canary reports a RESUME over 150 lines (`resume-oversized`), a bullet under a rules heading that
+points at nothing (`resume-rules-section`), and an `## Owed` record over 400 characters or holding more than one item, or a count line that
+disagrees with the records (`resume-owed-shape`, which gates). A RESUME with no `## Owed` section gets an advisory (`resume-owed-missing`).
+**Classify every line** at each checkpoint: a live owed record, a current directive (a note with an *until*), expired, or history. The
+last two are deleted. History stays in the ledger and git, and no expiry marker is kept in the file.
 **Flush the short-term notes** (`## Notes (short-term)`, at most 10, each ending `until: <event or date>`) as you write: *until*
 met or no longer true → delete; still live → keep; proved durable → promote through the write test (brain, standing rules or a code
 comment); turned out to be work → a loose end or work-order. A note survives only by being carried forward on purpose, and its
@@ -45,7 +52,7 @@ ISO-8601 with offset), run at the checkpoint and pasted; any time you write into
 write a time from memory (the canary reports a stamp far from the file's write time: `resume-stamp-skew`).
 RESUME carries state only. If a line in it differs from the standing rules or the tier mapping, remove the line: the
 rules and the mapping win. **Five rules keep it small** (the canary advises on each; *Start-up files*, below): one fact lives in one
-section; rewrite in place, never append; a log holds the current window only; no rule and no procedure (they point at the brain or a
+section; edit in place, never append; a log holds the current window only; no rule and no procedure (they point at the brain or a
 reference); provenance stays in the ledger and git. List, as links, only the topic pages the work ahead touches (`references/brain-schema.md`,
 *Core rules and topic pages*), not every page.
 **Drain the loose ends** at each checkpoint, for the whole list (*Draining the loose ends*).
@@ -93,9 +100,15 @@ running process that has no row. <!-- rule:background-sweep -->
    whatever its compaction count (the safety net). The same hook restores `RESUME.md`, its freshness, the
    standing-rules pointer, live facts (branch, worktrees, open orders) and this repo's federation
    heartbeat after every compaction, and does the same on `/clear` without counting it. A `Stop`
-   entry of the same hook asks once when an order has landed unresolved, an implementer's notes wait for adjudication, or `RESUME.md` is
-   behind the ledger, and (trigger 1) once per resolved order when nothing is in flight, a seam line to checkpoint and offer a fresh window; it fires only after a reply that opens with your orchestrator marker, and is silent
-   in a linked worktree. Nothing here triggers compaction: a hook or model cannot.
+   entry of the same hook has two classes of finding, and fires only after a reply that opens with your orchestrator marker (silent
+   in a linked worktree). A **blocking** ask re-opens the turn: an order landed unresolved, an implementer's notes wait for
+   adjudication, and the 75 % rotation line; it comes at most once per operator message. An **advisory** one never re-opens the
+   turn, so your reply stays the last message the operator sees: `RESUME.md` behind the ledger or its `Refreshed:` stamp off the clock, a
+   reapable worktree, the memory keeper's clause, the seam line (once per resolved order when nothing is in flight: checkpoint and offer a fresh window), the
+   delegate and capacity lines. It is queued and reaches you as context at the start of the operator's next message, once; a
+   window the operator then leaves never shows it (the canary reports the same state at your first action). A stale `RESUME.md` with no landed
+   order asks only for a refresh, never a resolution. A sprint session keeps every finding as a blocking ask.
+   Nothing here triggers compaction: a hook or model cannot.
 
    After a compaction or a clear, re-read the router (`SKILL.md`) and your role brief in full
    before the next action: the hook's first line asks for it, because a compaction keeps only
@@ -127,8 +140,8 @@ not and is never restarted: its row says how to follow it. A run started in your
 with `--window` and a local run with `--detach`.
 
 **The new window.** Bootstrap is unchanged (*First action*): handoff once, `INDEX.md`, the brain,
-drift check, ensure-git, canary — plus step 9, read `RESUME.md` and verify what it claims is
-running, then continue with the same role and the same focus marker. **Read the *Background inventory* first**
+drift check, ensure-git, canary, plus step 9: read `RESUME.md`, read every `## Owed` record back with its disposition and verify what it
+claims is running, then continue with the same role and the same focus marker. **Read the *Background inventory* first**
 (`compact_restore.py inventory plan orchestrator`; a managed window's first prompt already carries it): a subagent row whose order is
 open, whose worktree holds no hand-back and whose branch is unmerged is re-dispatched at the same model and effort, briefed with the
 order and what the branch already holds; any other subagent row is stale, so put a board card marked stale and dispatch nothing; a
@@ -145,7 +158,8 @@ line over 400 characters, a section outside the template's set, a log line dated
 and on a standing rule past its review date (`rule-review-due`: `references/canary.md`). On an overrun, run the **consolidation pass** at
 this checkpoint, on your own files only (each role slims its own):
 
-1. Write a removal table: each line or rule that leaves, tagged `duplicate-of <where>`, `expired`, `state` or `history`.
-2. A light-tier worker may draft the table and the slimmed file; you verify it against the table and commit it.
+1. Classify each line as at every checkpoint (live record, current directive, expired, history) and delete the expired and the history
+   lines. Write a removal table only for an owner rule that leaves, tagged `duplicate-of <where>` or `expired`.
+2. A light-tier worker may draft the slimmed file and the table; you verify it against the table and commit it.
 3. Every dropped owner rule that is neither a duplicate nor self-expired goes to the owner on one plan card before it goes.
 4. Nothing runs the pass for you: the canary advises and you act.

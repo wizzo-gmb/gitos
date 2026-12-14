@@ -105,7 +105,7 @@ SIDE_RULES = ("This is the side assessor: you are read-only, you rule only on wh
               "The ruling header line ends at read=<sha>: put any remark in a section, and run verify-ruling on the exact text you send. ")
 SIDE_ROTATION = ("This window rotates itself at 75 % of its compaction window after its second compaction: at the end of a turn the harness asks you for a one-line notice, an "
                  "assessments/RESUME.md checkpoint and a rotate signal; do exactly that when asked, and never stop in the middle of a turn for "
-                 "it. Keep assessments/RESUME.md to live state and pointers (about 100 lines, replaced wholesale at a checkpoint, each short-term "
+                 "it. Keep assessments/RESUME.md to live state and pointers (about 100 lines, edited in place at a checkpoint, each short-term "
                  "note ending in an until). Write only that file and the ruling record. ")
 
 

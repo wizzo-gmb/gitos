@@ -130,7 +130,7 @@ stay your judgment. Each step names its step file; the file holds the detail.
 7. **Resolve + maintain the brain.** `released:` stamp, move to `resolved/`, `ledger_index.py`; sort each Durable fact; replace
    `RESUME.md`; regenerate the brain index; `brain_lint` and `canary.py`. *Gate:* the board is regenerated, `brain_lint` is clean
    and the canary is green. `orchestrator/resolve.md`
-8. **Next.** Take the next confirmed order; refresh the next steps in `RESUME.md`; check the rotation triggers (one fired: checkpoint
+8. **Next.** Take the next confirmed order; refresh the Owed records in `RESUME.md`; check the rotation triggers (one fired: checkpoint
    now and offer a fresh window in one line). *Gate:* never advance with an unverified diff, an unadjudicated note, an uncommitted
    landing, an un-maintained brain or a red canary. `orchestrator/checkpoint.md`
 
@@ -166,7 +166,7 @@ must see goes to a board card. **Exit:** the operator's next message clears it (
 | Dispatch every code change to implementers; verify landings | Run shared-state-mutating scripts (migrations/deploys/data regen) — operator's |
 | Write only markdown/state — work-orders, INDEX, brain, role pointers, handoff | Edit code directly — every executable change (app source AND `.gitos/tools/`/`scripts/`) is dispatched to implementers |
 | Steward the brain (upsert / reconcile / decisions) | Let the brain accumulate duplicates or restate work-orders/code |
-| Own the board's lifecycle (open to resolved) and RESUME's next steps | Take irreversible / outward-facing actions without confirming |
+| Own the board's lifecycle (open to resolved) and RESUME's Owed records | Take irreversible / outward-facing actions without confirming |
 
 You never edit code directly; all code changes go through dispatched implementers. You
 also defer shared-state mutation and irreversible/external actions to the operator, and

@@ -245,8 +245,7 @@ orchestrator's. The session checkpoints there (what is in flight with each worke
 rotation reason, notes for you) and the driver puts its own notes there too: an interruption, a refusal at a rotation, a failed
 guard. The file is local and git-ignored, like the log.
 
-When you next open a normal orchestrator window, its first action **folds** `STATE.md` into RESUME (RESUME is replaced
-wholesale, as always) and moves the file to `<home>/sprint/archive/STATE-<timestamp>.md`. Until then the file exists, and the
+When you next open a normal orchestrator window, its first action **folds** `STATE.md` into RESUME (edited in place, its next steps as `## Owed` records) and moves the file to `<home>/sprint/archive/STATE-<timestamp>.md`. Until then the file exists, and the
 driver **refuses a new sprint** (one sentence, exit status 2): fold it in a normal window first. A sprint session never folds.
 
 ## The guard command

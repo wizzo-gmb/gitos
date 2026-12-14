@@ -527,7 +527,7 @@ def board_tokens(root: Path, home: Path, label: str) -> "tuple[dict, bool]":
 
 def ensure_resume_board(resume: Path, section: str, replace: bool = False) -> bool:
     """Insert the `## Owner board` section into an existing RESUME that lacks it (before `## Waiting on whom`, else
-    before `## Next three steps`, else at the end). Nothing else is rewritten, unless `replace` (a hub route) and the
+    before `## Next three steps` of an older RESUME, else at the end). Nothing else is rewritten, unless `replace` (a hub route) and the
     section there says something else: then that section is replaced. -> True when it wrote."""
     raw = resume.read_bytes().decode("utf-8")
     eol = "\r\n" if "\r\n" in raw else "\n"
@@ -1174,8 +1174,8 @@ def main() -> int:
             print(f"OK   appended `{line}` to .gitignore" if appended else f"SKIP .gitignore already ignores {line}")
 
     # ---- live session resume (WO-053) -------------------------------------
-    # `<home>/RESUME.md` is the store for what is true RIGHT NOW: replaced wholesale at every
-    # checkpoint, volatile state plus POINTERS into the durable stores, and deletable without
+    # `<home>/RESUME.md` is the store for what is true RIGHT NOW: edited in place at every
+    # checkpoint (the owed work one record at a time), volatile state plus POINTERS into the durable stores, and deletable without
     # loss (references/glossary.md -> Resume; references/roles/orchestrator.md -> Checkpoint +
     # rotation). Laid here so a fresh window always has somewhere to find its place.
     #

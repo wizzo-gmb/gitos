@@ -31,7 +31,7 @@ model-optimization mapping. Where this file and another step file differ, this f
 
 ## The state file
 
-`<home>/sprint/STATE.md` is replaced wholesale at every checkpoint, short and pointer-only like RESUME (the same hygiene: `checkpoint.md`, *Start-up files*), with these sections and
+`<home>/sprint/STATE.md` is rewritten at every checkpoint, short and pointer-only like RESUME (the same hygiene: `checkpoint.md`, *Start-up files*), with these sections and
 a `Refreshed:` line: **In flight** (each worker running: what it is, its branch or worktree and the reattach or verify line),
 **Background inventory** (the table of `checkpoint.md`: `kind | order/slice | worktree | branch | last commit | model | effort | still valid if | command`, one row per subagent, watcher or run still going; with none, the header and no rows), **Last order** (the order in progress or just finished and where it stands), **Stop or rotate** (the stop id or the rotation
 reason, and the exact next step) and **Notes for the operator** (what the person who folds it must know; the driver puts its notes
@@ -170,8 +170,8 @@ A `STOP` file you find at your very start: end the session at once and write not
 
 In this order, and nothing between them:
 
-1. **STATE.** Checkpoint (`checkpoint.md`): commit the verified state, regenerate the board, and replace
-   `<home>/sprint/STATE.md` wholesale (never `RESUME.md`). It names the stop id, the order it stopped on and the exact next step.
+1. **STATE.** Checkpoint (`checkpoint.md`): commit the verified state, regenerate the board, and rewrite
+   `<home>/sprint/STATE.md` (never `RESUME.md`). It names the stop id, the order it stopped on and the exact next step.
    A worker still running has its reattach line there, or you wait for it first.
 2. **A board card, only when the operator must answer** (`operator-decision`, `outward-action`, `implementer-blocker`,
    `part0-no-go`, `verify-failed-twice`): `board.py add-decision`, with `--ref WO-NNN`, written for the owner (what you need and what

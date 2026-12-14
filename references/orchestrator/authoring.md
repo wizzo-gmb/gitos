@@ -80,8 +80,8 @@ session running?*
   **handoff** (birth record, immutable).
 - **No** → `<home>/RESUME.md`, the live session pointer.
 
-**A standing rule never goes in RESUME.** RESUME is replaced wholesale at every checkpoint, so a
-rule written there is destroyed by the rotation mechanism itself — the file meant to outlive
+**A standing rule never goes in RESUME.** RESUME holds state that ends, and every checkpoint retires its
+records and sections as they finish, so a rule written there goes with them: the file meant to outlive
 compaction would be the thing that loses the rule. The rule goes to the brain; **RESUME points at
 it**. That is also what keeps `references/glossary.md`'s *nothing is in two places* true with a
 fifth store present: RESUME holds a reference, not a copy. Built backwards, this loop causes the

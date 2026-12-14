@@ -22,6 +22,15 @@ version exists in the range `(min_compatible_engine, target_version]`.
 
 ---
 
+## v95 — 2026-12-14
+breaking: no
+
+- Stop hook: advisory findings (stale RESUME, stamp skew, reapable worktree, memory keeper, seam, delegate, capacity) no longer re-open a finished turn; they reach the model at the operator's next message; a blocking ask re-opens at most once per message; a stale RESUME alone asks only for a refresh (WO-236)
+- RESUME: a counted `## Owed` list of single-item records opens the file, edited one record at a time instead of replaced wholesale, read back by a fresh window before new work; expired lines deleted; canary `resume-owed-shape` gates a buried or malformed record, `resume-owed-missing` advises a RESUME without the section; evidence in the order (WO-237)
+- Canary: the landed-order check reads every merge message form orchestrators write (`Merge WO-NNN`, `Merge wo-NNN: ...`, `WO-NNN: merge wo-NNN`), slices and merges into a branch excluded (WO-238)
+
+---
+
 ## v94 — 2026-12-09
 breaking: no
 

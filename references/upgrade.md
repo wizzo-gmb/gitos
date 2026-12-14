@@ -203,6 +203,13 @@ Direct the running orchestrator to:
   <root> --git skip` seeds it from the engine template and never touches an existing one — then
   refresh it from the repo's actual current state at this upgrade's own checkpoint.
 
+  **Adopt the owed list (WO-237).** A RESUME with no `## Owed` section gets the advisory `resume-owed-missing`, never a red. At this
+  upgrade's checkpoint add the section as the first one, from the template (`assets/RESUME.md.tmpl`): move each owed item out of the
+  old next steps, notes and in-flight prose into its own record, one item per line, `- [<id>] <next action> · waiting on: <who|nobody> ·
+  if: <trigger> · status: <doing|waiting|ready>`, then write the count line `Owed: N (id, id)` to match. Split a paragraph that carries
+  several items into several records, and delete what is expired or history (the ledger and git keep it). After this the canary
+  gates on a record over 400 characters or holding two items, and on a count line that disagrees with the records (`resume-owed-shape`).
+
   Then look for **per-harness resume files**: a `CLAUDE-RESUME.md`, `CODEX-RESUME.md`,
   `RESUME-<harness>.md` or similar at the repo root or under `<home>/`. Each becomes a **one-line
   pointer** to `<home>/RESUME.md`, because N resume files are N things to go stale independently
@@ -216,8 +223,8 @@ Direct the running orchestrator to:
   files → this half is a no-op; say nothing.
 
   *What never moves here:* a **standing rule** found in one of those files goes to the brain, not
-  into `RESUME.md`. `RESUME.md` is replaced wholesale at every checkpoint, so a rule parked there
-  is destroyed by the next rotation — `canary.py`'s `resume/standing-rule` reports it;
+  into `RESUME.md`. `RESUME.md` holds state that ends and every checkpoint retires what is done, so a rule parked there
+  is lost with it; `canary.py`'s `resume/standing-rule` reports it;
 - **refresh lens copies from the global library** — lenses are off by default and a repo selects global lenses by
   name in `<home>/lenses.json` (SKILL.md → *Lenses*). Whether to turn them on is a question of the offer round
   (**4q**), not asked here. For each repo copy that is byte-identical to a global lens, suggest selecting the

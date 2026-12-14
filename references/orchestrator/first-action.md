@@ -36,8 +36,9 @@ Bootstrap your state before doing anything:
    *State canary*. Then run the status commands of summary lines 5-8, below, in that order.
 9. **Fold an unfolded sprint state first (interactive windows only; a sprint session skips this).** A sprint keeps its own
    state in `<home>/sprint/STATE.md` and never writes RESUME, so when that file exists the last unattended run left state
-   RESUME does not hold: read it, then **replace RESUME wholesale** with what is still true (what is in flight and its reattach
-   lines, the last order, the stop or rotation reason, the driver's and the session's notes for the operator, the next steps),
+   RESUME does not hold: read it, then **edit RESUME in place** with what is still true (what is in flight and its reattach
+   lines, the last order, the stop or rotation reason, the driver's and the session's notes for the operator; each next step is an
+   `## Owed` record),
    and move the file to `<home>/sprint/archive/STATE-<YYYYMMDD-HHMMSS>.md` (create the folder if missing; the move is what marks
    it folded, and the driver refuses a new sprint until it is done). Say in the summary that you folded it and what it carried.
    **Several named sprints may have left state:** fold every unfolded one, `<home>/sprint/STATE.md` (the exclusive sprint) and
@@ -58,9 +59,11 @@ Bootstrap your state before doing anything:
    Then read RESUME as below.
 
    **Read `<home>/RESUME.md`** — where the last window left off (what is serving, what is in
-   flight and how to reattach it, who is waited on, the next three steps, pointers to the
+   flight and how to reattach it, who is waited on, the owed work as `## Owed` records, pointers to the
    standing rules). Read it **with the ledger at step 2**; it is numbered last because
    *verifying* what it claims is running needs the canary (step 7) to have run first. Then
+   **read back every `## Owed` record**: list each with its disposition in this window (doing now, waiting on X, done) in the first
+   report, before any new work, so that no record is acted on first and the rest left. Then
    **verify each claim** — a worker, branch or job RESUME names either answers or is reported
    dead, and a dead one is corrected in the next refresh rather than carried. No RESUME.md and
    no running session to resume → nothing to do here; the ledger and the brain are the state.
@@ -95,8 +98,8 @@ nothing means say nothing); none of these blocks starting work, except where a l
     (`references/orchestrator/dispatch.md`, *Assessor first*). Nothing here starts it.
 9. **Assessment** (below), only if the canary's `assessment-unanswered` advisory names a report: one line, the report's
    path. It does not block starting work.
-10. **RESUME** (step 9): every sprint state you folded (one line each), any sprint worktree left behind, what you verified, and
-    any claim found dead.
+10. **RESUME** (step 9): the read-back of every `## Owed` record with its disposition (before new work), every sprint state you
+    folded (one line each), any sprint worktree left behind, what you verified, and any claim found dead.
 
 ## Assessments
 

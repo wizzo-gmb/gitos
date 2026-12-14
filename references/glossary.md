@@ -44,8 +44,9 @@ not the thesis's verb "hand off".
 
 **RESUME** (`<home>/RESUME.md`)
 The live session pointer: what is serving or running and how to stop it, what is in flight and how to reattach,
-who is waited on, the next three steps, the owner's *directives* (its Notes), pointers to the standing rules. State
-only, each fact in one section, rewritten in place at every checkpoint (never appended to) and deletable without loss:
+who is waited on, the owed work (`## Owed`, first: a count line and one single-item record per line), the owner's *directives*
+(its Notes), pointers to the standing rules. State only, each fact in one section, edited in place at every checkpoint (a record or
+a section at a time, never appended to) and deletable without loss:
 a line that would still be true in a fresh clone belongs in the brain, the ledger or the handoff, and RESUME only points
 at it. It holds no rule and no procedure, a log in it holds the current window only, and provenance stays in the ledger
 and git. The side assessor's resume file follows the same rules.

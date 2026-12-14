@@ -1,10 +1,24 @@
 # {{PROJECT_NAME}} — RESUME (live session state)
 
-What is true **right now**, this session. Replaced wholesale at every checkpoint: volatile
-state plus **pointers**, and nothing that would survive without a session running. The
-division and its one-question test: `references/glossary.md` → **Resume**.
+What is true **right now**, this session: volatile state plus **pointers**, and nothing that would
+survive without a session running. A checkpoint edits it in place: the owed work one record at a time,
+every other section where it stands. The division and its one-question test: `references/glossary.md` → **Resume**.
 
 Refreshed: {{DATE}} <!-- at each checkpoint paste `python <SKILL_DIR>/scripts/compact_restore.py now` here, never a time from memory --> · Home: `{{HOME}}/` · Ledger: `{{HOME}}/INDEX.md` · Brain: `{{HOME}}/brain/wiki/index.md`
+
+---
+
+## Owed
+
+<!-- One record per owed item, one item per line, in the format below. A second item is a second record. The `if:` field is optional.
+     - [<id>] <next action> · waiting on: <who|nobody> · if: <trigger> · status: <doing|waiting|ready>
+     The count line says how many records follow and lists their ids, so a dropped record shows. At a checkpoint add, change or
+     retire records one at a time. A record that is done goes to the ledger and an expired one is deleted; none stays with a mark.
+     A fresh window reads every record back before new work (`references/orchestrator/first-action.md`, step 9). -->
+
+Owed: 0
+
+*Nothing owed.*
 
 ---
 
@@ -68,14 +82,6 @@ The operator's list: `loose_ends.py status <repo-root>`.
 
 ---
 
-## Next three steps
-
-1. —
-2. —
-3. —
-
----
-
 ## Notes (short-term)
 
 <!-- Directives and short-term notes: one bullet per note, owner directives first, `- <note> — until: <event or date>`,
@@ -92,9 +98,9 @@ The operator's list: `loose_ends.py status <repo-root>`.
 ## Standing rules — pointers only
 
 Standing operator rules (permissions, caps, prohibitions, preferences) live in the brain and
-are **pointed at** from here. This file is replaced at every checkpoint, so a rule written
-into it would be destroyed by the next rotation — the one failure the division exists to
-prevent (`references/orchestrator/authoring.md` → *Rules go to files*).
+are **pointed at** from here. This file holds state that ends, and a checkpoint retires a section or
+record once it is done, so a rule written into it is lost with it: the one failure the division exists
+to prevent (`references/orchestrator/authoring.md` → *Rules go to files*).
 
 - `{{HOME}}/brain/wiki/concepts/standing-rules.md` — the operator's standing rules.
 

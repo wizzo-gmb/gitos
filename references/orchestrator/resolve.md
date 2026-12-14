@@ -103,7 +103,7 @@ Read this when a landing is verified and you adjudicate its notes (work-loop ste
    **Sort each `### Durable facts` item** (judgment, one sentence in the adjudication): a code comment where the fact
    lives (most), the tool's reference doc, a brain page only if it passes the write test, or nowhere.
    Write a decision page on a non-trivial choice only when it passes the write test and the order does not already record the why,
-   **replace `<home>/RESUME.md` wholesale**, regenerate the brain index and run `brain_lint` + `canary.py`,
+   **update `<home>/RESUME.md` in place** (retire the order's `## Owed` record), regenerate the brain index and run `brain_lint` + `canary.py`,
    reflection-pass the forward-positive invariant.
    → *INDEX lifecycle · Brain stewardship.*
    *Gate:* the board is regenerated, `brain_lint` is clean, and **the canary is green** before you move
