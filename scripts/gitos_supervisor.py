@@ -1092,7 +1092,7 @@ def exit_signals(prog: str = "sprint"):
 MANAGED_DEFAULTS_FILE = "managed-defaults.json"      # the repo's per-role defaults, written by the board's Managed sessions section; read only when present
 MANAGED_ROLES = ("sprint", "orchestrator", "assessor")
 MANAGED_DEFAULT_KEYS = ("autocompact", "effort", "model")
-DELEGATE_KEY = "delegate"                              # the orchestrator row's opt-in beside the three settings: `sprint` sends builds to named sprints; not a board field
+DELEGATE_KEY = "delegate"                              # the orchestrator row's opt-in beside the three settings: `sprint` sends builds to named sprints; the board's Managed sessions section sets it
 PARALLELISM_KEY = "parallelism"                        # the orchestrator row's builder count (2..8): the Stop hook names ready slices while fewer builders run; not a board field
 ROLE_BUILTIN_MODEL = {"sprint": DEFAULT_MODEL, "orchestrator": DEFAULT_MODEL, "assessor": "fable"}   # gitos-assessor.py's DEFAULT_MODEL is the same value
 SETTING_SOURCE = "repo setting"                       # what a log line calls a value that came from the defaults file
@@ -1346,7 +1346,7 @@ def defaults_merge(home: Path, change: dict) -> "tuple[dict | None, dict]":
             refused[role] = [f"the {role} row is not an object"]
         else:
             for key, value in edit.items():
-                if key not in MANAGED_DEFAULT_KEYS:
+                if key not in (*MANAGED_DEFAULT_KEYS, DELEGATE_KEY):
                     refused[role] = [f"{plain_line(key)[:40]} is not a setting ({', '.join(MANAGED_DEFAULT_KEYS)})"]
                 elif value is None:
                     rows[role].pop(key, None)

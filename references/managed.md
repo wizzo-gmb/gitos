@@ -124,7 +124,7 @@ sprint self-accepts its verified landings. The driver gives the session `GITOS_D
 subagent still running in that window gets one ask to use a sprint instead. `sprint_log.py status` shows the sprints in a few lines.
 
 The owner board edits the file in **Settings -> Managed sessions**: one row per role, an empty field is the built-in, and
-a save is checked by the drivers' own preflight and refused with their sentence.
+a save is checked by the drivers' own preflight and refused with their sentence. The Orchestrator row there also has the "Delegate builds to sprints" checkbox (`delegate`), and a sprint the orchestrator launches takes the `sprint` row's model and effort unless the operator names a pair for that launch.
 
 ## Rotation
 

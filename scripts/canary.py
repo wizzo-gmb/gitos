@@ -4216,6 +4216,30 @@ def owner_action_items(home: Path, now: "datetime | None" = None) -> list[dict]:
                         f"`board.py action-done {a['id']}{' --tab ' + a['tab'] if a['tab'] else ''}`"}
             for a in open_owner_actions(home, now) if a["age"] > OWNER_ACTION_MINUTES]
 
+
+def answered_open_cards(home: Path, timeout: float = 20.0) -> list[str]:
+    """Ids of this home's cards that hold a valid answer and are not closed, oldest first (WO-241). Asks the board's own read-only
+    `summary` (its `acted` list; the board's answer-validity rule stays in the board, and `summary` never locks an answer, which
+    `list` and `answer-for` do), from the board `board-route.json` names with this home's tab, else `<home>/board/`. File reads
+    only, no HTTP. [] when there is no board, the route is unusable, or anything cannot be read: a check that cannot look says nothing."""
+    try:
+        route, why = board_route(home)
+        if why is not None:
+            return []
+        bdir = Path(route["board"]) if route else home / BOARD_DIRNAME
+        script = bdir / "board.py"
+        if not script.is_file():
+            return []
+        cmd = [sys.executable, str(script), "summary"] + (["--tab", route["tab"]] if route else [])
+        cp = subprocess.run(cmd, cwd=str(home), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
+        if cp.returncode != 0:
+            return []
+        acted = json.loads(cp.stdout).get("acted")
+        return [c["id"] for c in acted if isinstance(c, dict) and isinstance(c.get("id"), str)] if isinstance(acted, list) else []
+    except Exception:
+        return []
+
+
 def run(home: Path, skill_dir: Path | None, today: date, stale_days: int = 90,
         registry: "str | None" = None, now: "datetime | None" = None) -> dict:
     r: dict = {"home": str(home), "skill_dir": str(skill_dir) if skill_dir else None,

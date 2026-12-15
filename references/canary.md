@@ -102,8 +102,10 @@ compaction count (compaction only), this repo's federation heartbeat and one lin
 board (`owner board: N open owner action(s) ...`; on a `resume` that line is all it prints). The `board` category adds the
 advisory `owner-action-open` for an owner action left open more than 15 minutes (order, kind, age; fix: `board.py actions`,
 apply, `action-done`). A `Stop` entry of the same hook
-asks once when a work-order has landed unresolved, an implementer's notes wait for adjudication, or `RESUME.md` is behind the ledger, and only after an
-orchestrator-marked reply. Claude Code only, and hooks can be switched off (`disableAllHooks`), so it is
+asks once when a work-order has landed unresolved, an implementer's notes wait for adjudication, an answered board card is still
+open or an owner action is still open (the board's read-only `summary` and `open_owner_actions`, hub-routed homes by their tab; the same
+one line rides every `UserPromptSubmit` until the card is closed with `board.py close` and the action with `action-done`), or `RESUME.md`
+is behind the ledger, and only after an orchestrator-marked reply. Claude Code only, and hooks can be switched off (`disableAllHooks`), so it is
 a guardrail, not a proof. Every gitos hook runs the `py` launcher (`py -3 -I -c ...`) on Windows when it exists, else the
 absolute interpreter that wrote it, never a bare `python`, which a session whose `PATH` lost its Python entries cannot find;
 scaffold and `upgrade` rewrite an older bare-`python` entry in place, once.

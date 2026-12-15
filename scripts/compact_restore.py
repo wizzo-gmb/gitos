@@ -339,6 +339,40 @@ def owner_action_line(home):
             f"run board.py actions{tab}, apply, action-done")
 
 
+def board_wait(home):
+    """WO-241: the owner's answers this home has not yet acted on. -> (key, count text, how to clear) or None when there are none or the
+    board cannot be read (a check that cannot look says nothing). Cards: a valid answer, not closed (`canary.answered_open_cards`, the
+    board's own read-only `summary`, never a locking read). Actions: `canary.open_owner_actions`. The key carries the ids, so a newly
+    answered card is a new state."""
+    canary = _canary()
+    if canary is None or not hasattr(canary, "answered_open_cards"):
+        return None
+    try:
+        cards = canary.answered_open_cards(home)
+        acts = canary.open_owner_actions(home)
+        route, _why = canary.board_route(home)
+    except Exception:
+        return None
+    if not cards and not acts:
+        return None
+    tab = f" --tab {route['tab']}" if route else ""
+    how = []
+    if cards:
+        how.append(f"answered: {', '.join(cards[:OWNER_ACTION_CAP])}{f' +{len(cards) - OWNER_ACTION_CAP} more' if len(cards) > OWNER_ACTION_CAP else ''}"
+                   f" (act on each, then `board.py close ID OUTCOME{tab}`)")
+    if acts:
+        how.append(f"actions: {', '.join(a['id'] for a in acts[:OWNER_ACTION_CAP])}{f' +{len(acts) - OWNER_ACTION_CAP} more' if len(acts) > OWNER_ACTION_CAP else ''}"
+                   f" (`board.py actions{tab}`, apply, then `board.py action-done ID{tab}`)")
+    key = "board:" + ",".join(cards) + "|" + ",".join(a["id"] for a in acts)
+    return key, f"board: {len(cards)} answered card(s) still open, {len(acts)} open owner action(s)", "; ".join(how)
+
+
+def board_wait_line(home):
+    """The one line `UserPromptSubmit` carries while `board_wait` has anything, or None."""
+    w = board_wait(home)
+    return None if w is None else f"gitos compact_restore: {w[1]} - {w[2]}. If you are the orchestrator, act on it now. Any other role ignores this."
+
+
 def live_facts(root, home):
     """Current branch, worktrees and open work-orders, read now. -> a list of lines.
 
@@ -1725,6 +1759,9 @@ def stop_state(home, canary, sprint=False, sid="", orders=frozenset(), part="all
         items.append((False, keeper[0], keeper[1],
                       "list the memory keeper's findings with `python <skill>/scripts/upkeep.py check` (read only); its edit rows are applied by "
                       "`upkeep.py pass` once your checkpoint is committed"))
+    wait = board_wait(home)         # WO-241: an answered card or an owner action the owner left, not yet acted on and closed
+    if wait is not None:
+        items.append((True, wait[0], wait[1], "act on it now: " + wait[2]))
     if landed:
         if sprint:
             res = ("finish the resolution now: move the order to work-orders/resolved/, update its "
@@ -2022,6 +2059,13 @@ def prompt_output(payload):
     """The `UserPromptSubmit` JSON, or None for no output: the managed-window part (`managed_prompt_output`) plus, in any window, the
     advisory lines `Stop` queued since the last message (WO-236), as `additionalContext` (the model reads it; the chat does not show it)."""
     deferred = drain_deferred(payload)
+    try:
+        found = None if in_sprint() or not isinstance(payload, dict) else locate(payload)
+        line = board_wait_line(found[0]) if found is not None else None
+    except Exception:
+        line = None
+    if line:
+        deferred = f"{deferred}\n{line}" if deferred else line
     out = managed_prompt_output(payload)
     if deferred is None:
         return out

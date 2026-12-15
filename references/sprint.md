@@ -16,6 +16,7 @@ reports the line the driver printed. The orchestrator launches a sprint only whe
 repo opts in with `"delegate": "sprint"` in the `orchestrator` row of `managed-defaults.json` (`references/managed.md`): a managed
 orchestrator then launches a named sprint for each order you confirmed, without asking again. The sprint self-accepts its verified
 landings as it always does, so your acceptance is the order's confirmation before launch plus whatever the sprint stops on.
+A sprint the orchestrator launches passes no model or effort flag, so it runs on the `sprint` row's pair (else the built-in) unless you named a pair for that launch.
 
 The command is also the fallback, for example from your own terminal; the session then opens in that terminal, in the repo root:
 

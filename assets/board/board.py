@@ -143,7 +143,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import NamedTuple
 
-BOARD_VERSION = 40
+BOARD_VERSION = 41
 DEFAULT_HOST = "127.0.0.1"
 PORT_LO, PORT_HI = 8800, 8999
 BASE_TABS = ("decisions",)
@@ -2178,7 +2178,7 @@ HARNESS_NAMES = ("claude", "codex")
 SESSION_ROLES = ("sprint", "orchestrator", "assessor")
 WINDOW_ROLES = ("orchestrator", "assessor")                 # the managed windows (WO-173): a sprint is not a window
 WINDOW_ACTIONS = ("rotate", "quiet", "wake")
-SESSION_KEYS = ("autocompact", "effort", "model")
+SESSION_KEYS = ("autocompact", "effort", "model", "delegate")
 SESSION_VALUE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:\[\]/-]{0,79}")
 
 
@@ -2799,7 +2799,9 @@ def settings_save_sessions(body: dict, client: dict, rp: "Repo") -> dict:
             raise SettingsRefused(400, "a row is one of sprint, orchestrator, assessor, with the settings that changed")
         for key, value in edit.items():
             if key not in SESSION_KEYS or not (value is None or (isinstance(value, str) and SESSION_VALUE_RE.fullmatch(value.strip()))):
-                raise SettingsRefused(400, f"{clean(str(key))[:30]} must be autocompact, effort or model, set to text or null (built-in)")
+                raise SettingsRefused(400, f"{clean(str(key))[:30]} must be autocompact, effort, model or delegate, set to text or null (built-in)")
+            if key == "delegate" and (role != "orchestrator" or value not in (None, "sprint")):
+                raise SettingsRefused(400, "delegate is the orchestrator row's, and is sprint or null (off)")
             old = ((cur.get("rows") or {}).get(role) or {}).get(key)
             change.setdefault(role, {})[key] = value.strip() if isinstance(value, str) else None
             audit.append((f"sessions.{role}.{key}", old if old is not None else "built-in", value.strip() if isinstance(value, str) else "built-in"))

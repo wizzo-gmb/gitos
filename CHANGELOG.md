@@ -22,6 +22,14 @@ version exists in the range `(min_compatible_engine, target_version]`.
 
 ---
 
+## v97 — 2026-12-15
+breaking: no
+
+- Board: Settings -> Managed sessions has a "Delegate builds to sprints" checkbox on the Orchestrator row (`delegate: sprint` in `managed-defaults.json`); a sprint the orchestrator launches passes no model or effort flag, so it runs on the `sprint` row's pair (else the built-in) unless the operator names one for that launch; BOARD_VERSION 41 (WO-240)
+- Stop hook: a board card with an answer that is not closed, or an open owner action, blocks the end of a turn and is named at every prompt until it is acted on and closed; read through the board's read-only `summary`, never locking an answer; hub homes by their tab (WO-241, from a federated repo's proposal)
+
+---
+
 ## v96 — 2026-12-14
 breaking: no
 
