@@ -1477,8 +1477,8 @@ class ManagedWindow:
         managed_log(self.home, self.role, kind, msg, session)
 
     def keeper_at_rotation(self) -> str:
-        """The memory keeper at a rotation (WO-203): history, the counter and, on the Nth rotation or an over-budget or growth line, the full
-        pass. -> one line for the fresh window's prompt; "" when it could not run."""
+        """The memory keeper at a rotation (WO-203): history, the counter and the plan, nothing applied or posted (the orchestrator reviews the
+        suggestions and runs the pass). -> one line for the fresh window's prompt (the count and the procedure); "" when it could not run."""
         try:
             import upkeep
             return upkeep.at_rotation(self.home, self.role)

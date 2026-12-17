@@ -1757,8 +1757,9 @@ def stop_state(home, canary, sprint=False, sid="", orders=frozenset(), part="all
     keeper = upkeep_stop_item(home, sprint)
     if keeper is not None:
         items.append((False, keeper[0], keeper[1],
-                      "list the memory keeper's findings with `python <skill>/scripts/upkeep.py check` (read only); its edit rows are applied by "
-                      "`upkeep.py pass` once your checkpoint is committed"))
+                      "list the memory keeper's findings with `python <skill>/scripts/upkeep.py check` (read only), review its suggestions with "
+                      "`upkeep.py plan`, turn down what is wrong with `upkeep.py reject <row-id> --reason <why>`, then run `upkeep.py pass` once "
+                      "your checkpoint is committed (it applies and posts only what you did not reject)"))
     wait = board_wait(home)         # WO-241: an answered card or an owner action the owner left, not yet acted on and closed
     if wait is not None:
         items.append((True, wait[0], wait[1], "act on it now: " + wait[2]))

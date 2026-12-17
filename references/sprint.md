@@ -237,7 +237,7 @@ unchanged: it is written by the repo's tooling only, never for the session's own
 A sprint started inside another Claude session without `--window` ends with that session's close: the driver warns, and the documented
 launch is `--window`, whose starter exits and leaves the sprint running (shown with a real session). The driver then closes that session, confirms nothing it started is left running, deletes `ROTATE`
 and starts a fresh session, which reads `STATE.md` (and RESUME for the rest) and carries on. `STATE.md` stays through every
-rotation of one sprint. The sprint driver runs the memory keeper's check at a rotation but never its pass: the next window runs it after its checkpoint commit (`references/upkeep.md`, *When it runs*).
+rotation of one sprint. The sprint driver runs the memory keeper's check and reads its plan at a rotation but never its pass: the next window reviews the suggestions and runs the pass after its checkpoint commit (`references/upkeep.md`, *When it runs*).
 
 ## State
 

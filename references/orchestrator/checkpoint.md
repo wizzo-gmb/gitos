@@ -65,7 +65,11 @@ the stakes. A consolidated rule keeps a short *why* and its *origin* and carries
 never retires by date. **Revise**: when two entries conflict the more entrenched wins (cardinal, standing, directive), then the more
 specific, then the newer, and the loser is marked superseded, not deleted. **Compile**: a rule a gate, hook or check now enforces is
 replaced by a pointer to it, and the mechanism is then protected. **Forget**: an end, else a maximum age, sends an entry out or to review.
-The memory keeper (`scripts/upkeep.py`) finds what is expired, held twice, contradicted or unkeyed and proposes the edits: `references/upkeep.md`.
+The memory keeper (`scripts/upkeep.py`) finds what is expired, held twice, contradicted or unkeyed and *suggests* the edits: `references/upkeep.md`. You are its gate at
+both ends. **Before it acts**: read `upkeep.py plan` (a rotation's start line says how many suggestions wait) and `reject <row-id> --reason "<why>"` each one that is
+live work or a fresh decision, then run `upkeep.py pass` after your checkpoint commit; the rejections reach the owner on one summary card. **Before an owner's answer
+applies**: `upkeep.py decide` lists each answered card with its owed and fresh checks; `decide --confirm` the ones you have read, `--veto <card-id> --reason` the ones that
+would remove live work.
 A doubtful call that has consequences goes to the owner with the rest on one batched card, never dropped silently; a migration of a repo's
 existing RESUME or rules drops nothing without a line in a removal table.
 **Sweep background work** at each checkpoint and before any `/clear`: watchers and wait loops are

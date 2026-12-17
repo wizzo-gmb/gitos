@@ -1598,15 +1598,17 @@ def resume_rule_lines(text: str) -> list[tuple[int, str]]:
     rule) and so are headings and table separators; HTML comments are NOT skipped — an exempt
     comment would be a bypass straight through the middle of the check. The rows of the
     `## Background inventory` table are skipped: they are required state (a dispatched worker's model and
-    effort), not a rule.
+    effort), not a rule. So are the records of the `## Owed` section (`resume_owed_record_lines`): an owed record is state
+    (`if: ... do not ship ...` is its trigger), never a rule; a malformed line there is still judged.
     """
     out: list[tuple[int, str]] = []
     in_fence = in_inventory = False
+    owed = resume_owed_record_lines(text)
     for n, raw in enumerate(text.splitlines(), 1):
         if FENCE.match(raw):
             in_fence = not in_fence
             continue
-        if in_fence:
+        if in_fence or n in owed:
             continue
         line = raw.strip()
         if line.startswith("#"):
@@ -2330,6 +2332,11 @@ def _owed_record_problems(rid: str, body: str, line: str) -> list[str]:
     if len(ids) >= 2:
         problems.append("two order ids (" + ", ".join(sorted(ids)) + ")")
     return problems
+
+
+def resume_owed_record_lines(text: str) -> set[int]:
+    """The line numbers of the records of a RESUME's `## Owed` section, by the same reader the owed-shape check uses."""
+    return {n for n, line in (_owed_section(text) or []) if RESUME_OWED_RECORD_RE.match(line)}
 
 
 def resume_owed_items(text: str, label: str) -> list[dict]:

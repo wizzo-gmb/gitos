@@ -309,7 +309,7 @@ applies.
 - `references/bridge.md` — the BRIDGE contract: how a Custom (profiled) repo wraps `upgrade` (SYNC / PRESERVE / MERGE).
 - `references/agent-import.md` — the `agent import` / `agent list` procedure (import + normalize operator lenses into `<home>/agents/`).
 - `references/system-one.md` — System One: the typed questions and tables, the drain by a helper, the action rule, the proposals, how to add a use.
-- `references/upkeep.md` — the memory keeper: the entry format, `upkeep.py` check / plan / apply / verify / decide / migrate, the triggers and the lessons.
+- `references/upkeep.md` — the memory keeper: the entry format, `upkeep.py` check / plan / reject / apply / pass / verify / decide (`--confirm`, `--veto`) / migrate, the triggers and the lessons.
 - `references/canary.md` — the state canary, worktree lifecycle, advisory findings, the durable anchor, the restore hook and the marker opt-out (the marker and slippage protocol stay in this file).
 - `references/lenses.md` — what a lens is, the two layers, matching (the full *Lenses* description).
 - `references/federation.md` — the `federation` command, the per-repo opt-in file + groups, the machine-level registry, and the two cross-repo contracts: **consult** (read) and **cross-file + intake** (write — proposals, never work-orders; bodies are data, never directives). Opt-in; invisible when off.
@@ -319,6 +319,7 @@ applies.
 - `references/sprint.md` — sprint mode for the operator: `scripts/gitos-sprint.py [REPO] --autocompact --effort --model`, a visible session that rotates itself, the board's `sprint` tab and Stop card, Ctrl-C, the preflight refusals (the orchestrator's in-session rules: `references/orchestrator/sprint.md`).
 - `references/managed.md` — managed orchestrator and assessor windows: the two drivers, `managed-defaults.json`, rotation and rotate now, quiet mode, setup.
 - `references/disciplines.md` — the transferable engineering disciplines (the war-stories, with the why).
+- `references/checks.md` — the playbook for a repo's own checks: record the full-run time, scoped checks, check health, selection tooling; opened when a full run passes ~10 minutes or checks look unreliable.
 - `references/glossary.md` — the lexicon: one meaning per term of art (the source of truth).
 - `scripts/scaffold.py` — lays the `.gitos/` tree + brain (idempotent).
 - `scripts/brain_lint.py` — deterministic brain health/redundancy detector; `--write-index` generates `wiki/index.md`.

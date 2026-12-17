@@ -13,7 +13,8 @@ manifest and the RESUME checks it builds on are `canary.py`'s (`STARTUP_MANIFEST
     upkeep.py plan     [--home H] [--role R] [--json] [--card] [--today D]
     upkeep.py apply    [--home H] [--role R] [--dry-run] [--today D]
     upkeep.py verify   BEFORE AFTER [--removals FILE] [--home H]
-    upkeep.py decide   [--home H] [--today D]
+    upkeep.py reject   ROW-ID --reason WHY [--home H] [--role R] [--today D]
+    upkeep.py decide   [--confirm CARD-ID... | all] [--veto CARD-ID --reason WHY] [--home H] [--today D]
     upkeep.py pass     [--home H] [--role R] [--dry-run] [--today D]
     upkeep.py directives --role R [--home H] [--json]
     upkeep.py merge-check --base B [--head H] [--record] [--home H]
@@ -44,9 +45,14 @@ window), point (a duplicate in a semantic store becomes a pointer to the one hom
 only the owner decides: a protected entry, a review date passed, a true conflict, temporary wording, an unkeyed rule, an external
 finding). `apply` does the edit rows and nothing else, as ONE commit in the home's repo (a revert undoes it); it refuses on a dirty
 store. `plan --card` posts ONE DECISION CARD PER CARD ROW on the home's owner board, its buttons the row's own answers (keep, retire, make
-cardinal, supersede; a report-only row offers `seen`). `decide` takes each answered card with the board's `claim()` (approved and closed in
-one step), acts on an offered option only and never reads a note, and edits those entries (keep sets the next review date) in one commit;
-a card nobody answered stays open.
+cardinal, supersede; an unkeyed line offers key and retire; a report-only row offers `seen`).
+The tool only suggests: the orchestrator is the gate at both ends. Gate 1: `plan` shows every suggestion with a row id; `reject ROW-ID
+--reason` records a rejection in `<home>/upkeep/rejected.json` (the row is not raised again while its line is unchanged; the owner sees
+the rejections on ONE summary card they can overrule); `pass` and `apply` act on what was not rejected. Gate 2: `decide` alone applies
+nothing, it prints each answered card with its checks (owed, fresh); `decide --confirm` takes the named answers with the board's `claim()`
+(approved and closed in one step; `all` never covers a flagged one), acts on an offered option only, never reads a note, and edits those
+entries (keep sets the next review date) in one commit; `decide --veto CARD-ID --reason` applies nothing, closes the card with the reason
+and posts the row again. A card nobody answered stays open.
 `verify` refuses a free-text consolidation (a directory or file, before and after) that loses a key with no removal row and a reason, or
 loses a protected one at all.
 `compile`: a resolved order's optional `## Enforces` (`- <key> · area: <a> · tests: <paths> · by: <pointer>`) moves each listed entry that has tests
@@ -55,9 +61,10 @@ page `upkeep.json` `lessons` names for the area; no page is a card row, no mecha
 refuses a key the base does not hold that both sides minted with different text, and flags a lesson whose tests or files the diff touches
 (`--record`: `upkeep/lesson-flags.json`; the canary is red until `review KEY --by WHO`). `directives --role R` prints the live directives that
 apply to R, the one home each; `hand_on` is the same with the keeper's summary, in one line for a start prompt. `pass` is the full pass: the
-owner's answers (`decide`), `apply`, one card per owner row, the key register; it defers whole on a dirty store. `at_rotation` is what a
-managed driver calls at each rotation (history, the counter, the pass on the Nth or on an over-budget or growth line); `stop_item` is the
-Stop hook's read-only fast path.
+edit rows not rejected (`apply`), one card per owner row not rejected, the rejection summary card, the key register; it defers whole on a
+dirty store and never takes an owner's answer (it reports how many wait for `decide --confirm`). `at_rotation` is what a managed driver
+calls at each rotation (history, the counter, then a read-only `plan`: it writes no store and posts no card, its line says how many
+suggestions wait and how to review them); `stop_item` is the Stop hook's read-only fast path.
 `migrate` keys the rule lines of a rules page that have no key: the key is a slug of the line's bold lead (else the page heading and the first
 words), numbered on a clash; the line (its wrapped lines joined, wording untouched) becomes a standing entry (scope global, applies all, `set`
 the line's own date, `review` today + the review days; `--class KEY=ID` makes a protected-class member cardinal instead). Without `--apply` it
@@ -97,7 +104,7 @@ ENGINE_PROTECTED = {
 }
 DEFAULTS = {"resume_chars": 8000, "line_chars": 400, "page_chars": 10000, "role_chars": 40000, "ondemand_chars": 120000, "growth_pct": 25,
             "growth_rotations": 3, "directive_days": 14, "review_days": 60, "history_rotations": 20, "protected": [],
-            "pass_rotations": 5, "lessons": {}}
+            "pass_rotations": 5, "lessons": {}, "veto_days": 7}
 KEY_RE = re.compile(r"[a-z][a-z0-9]*(?:[-._][a-z0-9]+)*")
 ENTRY_RE = re.compile(r"^[-*]\s+\[([a-z][a-z0-9]*(?:[-._][a-z0-9]+)*)\](?!\()\s*(.*)$")
 FIELD_RE = re.compile(r"^(%s):\s*(.*)$" % "|".join(re.escape(f) for f in FIELD_ORDER))
@@ -112,7 +119,11 @@ FENCE = re.compile(r"^\s*```")
 RULE_BULLET_RE = re.compile(r"^[-*]\s+(?:\*\*|\S)")
 POINTER_RE = re.compile(r"^[-*]\s+\(kept once\)")               # what `apply` leaves where a duplicate stood: not a rule, not an entry
 REMOVAL_REASONS = ("duplicate-of", "expired", "moved", "history", "compiled")
-ANSWERS = ("keep", "retire", "cardinal", "supersede")
+ANSWERS = ("keep", "retire", "cardinal", "supersede", "key")
+KEYED_ANSWERS = ANSWERS[:4]                                         # a keyed entry: `key` makes no sense on a line that already has one
+KEY_ANSWERS = ("key", "retire")                                     # an unkeyed line (or a rule in a working store)
+REJECTIONS = "rejections"                                           # the kind of the one summary card of the rejections
+ACCEPT = "accept"
 NL = "\n"
 FOREIGN = ("engine:", "harness:", "global:")                       # store labels `apply` and `decide` never write
 
@@ -841,8 +852,21 @@ def lesson_line(line: str, row: dict, today: date) -> str:
     return render(e.key, e.text, f)
 
 
-def build_plan(home: Path, roles, claude_dir: Path, refs_dir: Path, today: date) -> dict:
-    """-> {home, date, rows (edits `apply` makes), card (rows only the owner decides), held (conflicts that need no edit), counts}."""
+def line_fp(raw: str) -> str:
+    """A line's fingerprint for a rejection: any change to the line (but its spacing) is a different line."""
+    return hashlib.sha1(" ".join(raw.split()).encode("utf-8")).hexdigest()[:12]
+
+
+def row_id(kind: str, store: str, fp: str) -> str:
+    """The short stable id of one suggestion: the first 8 hex of a hash over its kind, its store and its line's fingerprint."""
+    return hashlib.sha1(f"{kind}|{store}|{fp}".encode("utf-8")).hexdigest()[:8]
+
+
+def build_plan(home: Path, roles, claude_dir: Path, refs_dir: Path, today: date, raw: bool = False) -> dict:
+    """-> {home, date, rows (edits `apply` makes), card (rows only the owner decides), held (conflicts that need no edit), counts, rejected
+    (the rejections that hold a row back), known (the id of every suggestion before the rejections), problem}. Every row carries its `id`.
+    A row the orchestrator rejected (`reject`, `<home>/upkeep/rejected.json`) is left out while its line is unchanged; `raw` keeps it. A
+    rejection file that cannot be read leaves the plan EMPTY (nothing is suggested, so nothing is applied) and says why in `held`."""
     res = run_check(home, roles, claude_dir, refs_dir, today)
     stores = store_map(home, claude_dir)
     ents, lines = {}, {}
@@ -863,9 +887,16 @@ def build_plan(home: Path, roles, claude_dir: Path, refs_dir: Path, today: date)
             edits[(store, line)] = {"op": op, "store": store, "line": line, "key": key, "reason": reason, "detail": detail, "to": to, **extra}
 
     def ask(kind, store, line, key, detail, answers, by=None):
-        raw = lines[store][line - 1] if line and store in lines else ""
-        ref = key or (fingerprint(raw) if raw else "")
+        text = lines[store][line - 1] if line and store in lines and 0 < line <= len(lines[store]) else ""
+        ref = key or (fingerprint(text) if text else "")
         card.append({"kind": kind, "store": store, "line": line, "key": key, "ref": ref, "detail": detail, "answers": list(answers), "by": by})
+
+    def unkeyed_answers(store, line):
+        """`key` (the line becomes one keyed entry, as migrate does it) beside retire; a line migrate would skip offers `keep` instead."""
+        ls = lines.get(store) or []
+        i = line - 1
+        item = key_item(ls, i, store, today, today.isoformat(), set())[0] if 0 <= i < len(ls) and RULE_BULLET_RE.match(ls[i]) else None
+        return KEY_ANSWERS if item and reads_back(item) and editable(store) else ("keep", "retire")
 
     for f in res["findings"]:
         kind, store, line, key = f["kind"], f["store"], f["line"], f["key"]
@@ -874,7 +905,7 @@ def build_plan(home: Path, roles, claude_dir: Path, refs_dir: Path, today: date)
             if f["action"] == "mechanical":
                 edit("remove", store, line, key, "expired", f["detail"])
             else:
-                ask("expired", store, line, key, f["detail"], ANSWERS)
+                ask("expired", store, line, key, f["detail"], KEYED_ANSWERS)
         elif kind == "duplicate":
             home_where = f["home"]
             for where in f["copies"]:
@@ -885,7 +916,7 @@ def build_plan(home: Path, roles, claude_dir: Path, refs_dir: Path, today: date)
                 if c is None:
                     continue
                 if is_protected(c, prot):
-                    ask("duplicate", st, n, c.key, f"{f['detail']} (a protected entry: the owner decides)", ANSWERS)
+                    ask("duplicate", st, n, c.key, f"{f['detail']} (a protected entry: the owner decides)", KEYED_ANSWERS)
                     continue
                 to = (engine_label(refs_dir, c.text) if home_where == "engine" else split_where(home_where)[0])
                 if c.kind == "working":
@@ -899,7 +930,7 @@ def build_plan(home: Path, roles, claude_dir: Path, refs_dir: Path, today: date)
                     st, n = split_where(where)
                     if editable(st) and (st, n) in ents:
                         rivals = [ents[x].set_date.isoformat() for w in f["copies"] if w != where and (x := split_where(w)) in ents and ents[x].set_date]
-                        ask("conflict", st, n, key, f["detail"], ANSWERS, max(rivals, default=None))   # `supersede` names the newest rival's set date
+                        ask("conflict", st, n, key, f["detail"], KEYED_ANSWERS, max(rivals, default=None))   # `supersede` names the newest rival's set date
                 continue
             if r.get("overlay"):
                 held.append(f["detail"])
@@ -918,20 +949,21 @@ def build_plan(home: Path, roles, claude_dir: Path, refs_dir: Path, today: date)
             if reason == "log-carried":
                 edit("remove", store, line, None, "history", f["detail"])
             elif reason == "rule":
-                ask("unkeyed", store, line, None, f["detail"], ("retire",))
+                if e is None:                                  # a keyed entry is judged by its own tier finding (it moves to a semantic store)
+                    ask("unkeyed", store, line, None, f["detail"], unkeyed_answers(store, line))
             elif reason == "temporary" and e:
-                ask("temporary", store, line, key, f["detail"], ANSWERS)
+                ask("temporary", store, line, key, f["detail"], KEYED_ANSWERS)
             elif reason == "tier" and e:
                 if core_label and store != core_label:
                     edit("move", store, line, key, "moved", f["detail"], core_label)
                 else:
-                    ask("misplaced", store, line, key, f["detail"] + " (no rules page to move it to)", ANSWERS)
+                    ask("misplaced", store, line, key, f["detail"] + " (no rules page to move it to)", KEYED_ANSWERS)
         elif kind == "unkeyed":
-            ask("unkeyed", store, line, None, f["detail"], ("retire",))
+            ask("unkeyed", store, line, None, f["detail"], unkeyed_answers(store, line))
         elif kind == "external":
             ask("external", store, line, key, f["detail"], ())
         elif kind == "malformed" and f["action"] == "card" and e:
-            ask("malformed", store, line, key, f["detail"], ANSWERS)
+            ask("malformed", store, line, key, f["detail"], KEYED_ANSWERS)
     pages = {p.relative_to(home).as_posix() for p in lesson_pages(home, cfg)}
     for en in resolved_enforces(home):                    # a rule a resolved order enforces is compiled out of the working and semantic stores
         hits = sorted((e for e in ents.values() if e.key == en["key"] and e.kind in ("working", "semantic") and editable(e.store)), key=rank,
@@ -962,20 +994,45 @@ def build_plan(home: Path, roles, claude_dir: Path, refs_dir: Path, today: date)
         if (r["store"], r["line"], r["kind"]) not in seen:
             seen.add((r["store"], r["line"], r["kind"]))
             uniq.append(r)
+    for r in rows + uniq:                                # the id and the line of each suggestion (what `reject` names and records)
+        text = lines[r["store"]][r["line"] - 1] if r["line"] and r["store"] in lines and 0 < r["line"] <= len(lines[r["store"]]) else ""
+        r["kind_id"] = r.get("op") or r["kind"]
+        r["fp"] = line_fp(text or f"{r.get('ref')}|{r['detail']}")
+        r["id"] = row_id(r["kind_id"], r["store"], r["fp"])
+        r["text"] = " ".join(text.split())[:160]
+    known = sorted({r["id"] for r in rows + uniq})
+    rejected, problem = [], None
+    try:
+        saved = read_rejected(home)
+    except Refused as e:
+        saved, problem = [], str(e)
+    if problem:
+        held.append(f"{problem}: nothing is suggested until it is fixed")
+        rows, uniq = [], []
+    elif not raw:
+        hold = {(x["kind"], x["store"], x["fp"]): x for x in saved}
+        rejected = [hold[k] for k in {(r["kind_id"], r["store"], r["fp"]) for r in rows + uniq} if k in hold]
+        rows = [r for r in rows if (r["kind_id"], r["store"], r["fp"]) not in hold]
+        uniq = [r for r in uniq if (r["kind_id"], r["store"], r["fp"]) not in hold]
     for i, r in enumerate(uniq, 1):
         r["row"] = i
-    return {"home": str(home), "date": today.isoformat(), "rows": rows, "card": uniq, "held": held,
-            "counts": {k: sum(1 for r in rows if r["op"] == k) for k in rank_op if any(r["op"] == k for r in rows)}}
+    return {"home": str(home), "date": today.isoformat(), "rows": rows, "card": uniq, "held": held, "rejected": rejected, "known": known,
+            "problem": problem, "counts": {k: sum(1 for r in rows if r["op"] == k) for k in rank_op if any(r["op"] == k for r in rows)}}
 
 
 def render_plan(plan: dict) -> str:
+    """The suggestions, each with its row id (what `reject` takes) and the line it concerns."""
     out = [f"upkeep plan {plan['date']}: {len(plan['rows'])} edits for apply, {len(plan['card'])} rows for the owner's card"]
     for r in plan["rows"]:
-        out.append(f"  {r['op']:<9} {r['store']}:{r['line']}  [{r['key'] or '-'}]  {r['reason']}" + (f" -> {r['to']}" if r["to"] and r["op"] != "supersede" else ""))
+        out.append(f"  {r['id']}  {r['op']:<9} {r['store']}:{r['line']}  [{r['key'] or '-'}]  {r['reason']}" + (f" -> {r['to']}" if r["to"] and r["op"] != "supersede" else "")
+                   + (f"  line: {r['text'][:90]}" if r.get("text") else ""))
     for r in plan["card"]:
-        out.append(f"  card {r['row']:>2}  {r['kind']:<10} {r['store']}:{r['line']}  [{r['key'] or r['ref'] or '-'}]  {r['detail']}"
-                   + (f"  (answers: {', '.join(r['answers'])})" if r["answers"] else "  (report only)"))
+        out.append(f"  {r['id']}  card {r['row']:>2}  {r['kind']:<10} {r['store']}:{r['line']}  [{r['key'] or r['ref'] or '-'}]  {r['detail']}"
+                   + (f"  (answers: {', '.join(r['answers'])})" if r["answers"] else "  (report only)")
+                   + (f"  line: {r['text'][:90]}" if r.get("text") else ""))
     out += [f"  held: {h}" for h in plan["held"]]
+    if plan.get("rejected"):
+        out.append(f"  rejected (not raised again while the line is unchanged): " + ", ".join(x["id"] for x in plan["rejected"]))
     return "\n".join(out)
 
 
@@ -1153,8 +1210,10 @@ def cell(s) -> str:
 
 
 LABELS = {"keep": "Keep it (ask again at its review date)", "retire": "Retire it (remove the line)", "cardinal": "Make it cardinal",
-          "supersede": "Mark it superseded", "seen": "Seen (nothing changes)"}
+          "supersede": "Mark it superseded", "key": "Keep it as a named rule", "seen": "Seen (nothing changes)",
+          ACCEPT: "Accept the rejections (nothing changes)"}
 ROW_TAG = "upkeep-row"
+PLAN_ONLY = ("id", "kind_id", "fp", "text")                    # what a plan row carries for `reject` and `plan`, not what a card binds
 
 
 def row_identity(r: dict) -> str:
@@ -1164,28 +1223,39 @@ def row_identity(r: dict) -> str:
 ROW_PLAIN = {"expired": ("a note is past its date", "One note in the agents' memory is past its end or review date; you decide whether it stays."),
              "duplicate": ("the same note is held twice", "The same note is written in more than one place in the agents' memory; you decide what happens to this copy."),
              "conflict": ("two notes disagree", "Two notes in the agents' memory say different things; you decide which one stands."),
-             "unkeyed": ("a rule has no name", "One line in the agents' memory reads like a rule but has no name, so it cannot be tracked; you decide whether it goes."),
+             "unkeyed": ("a line reads as a rule with no name", "One line in the agents' memory reads like a rule but has no name, so it cannot be tracked; you decide whether to keep it as a named rule or remove it."),
              "temporary": ("a standing note reads as temporary", "A standing note in the agents' memory reads as if it were temporary; you decide whether it stays."),
              "misplaced": ("a note is in the wrong place", "A note sits in a place that should not hold it; you decide what happens to it."),
              "external": ("a note outside this repo needs a look", "A note in the agents' own settings needs a look; nothing here edits it, so you only acknowledge it."),
              "malformed": ("a note is written wrongly", "A note in the agents' memory is written in a way that cannot be tracked; you decide whether it stays."),
-             "migration": ("rules were given names", "Rules that had no name were given one; you only confirm you have seen them.")}
+             "migration": ("rules were given names", "Rules that had no name were given one; you only confirm you have seen them."),
+             REJECTIONS: ("suggestions were turned down", "The assistant that reviews the memory keeper turned down some of its suggestions; "
+                          "you can accept that, or ask for any of them to be raised again.")}
 
 
-def row_card(r: dict, cfg: dict) -> tuple:
+def row_card(r: dict, cfg: dict, note: "str | None" = None) -> tuple:
     """-> (title, body, options, tech) of the one decision card a card row becomes: its options are the row's own answers (a report-only
-    row offers `seen`); `tech` is the row itself as JSON, so the card's hash binds exactly what `decide` will act on. The title and body open
-    with one plain sentence of what the owner's choice does; the row's detail (file names, keys) follows it, never leads."""
+    row offers `seen`); `tech` is the row itself as JSON (without what only the plan uses), so the card's hash binds exactly what `decide`
+    will act on. The title and body open with one plain sentence of what the owner's choice does; the row's detail (file names, keys)
+    follows it, never leads. `note` (a veto's reason) comes first: why the card is back."""
     what = r["ref"] if r["ref"] and not r["ref"].startswith("~") else "an unkeyed line"
     short, plain = ROW_PLAIN.get(r["kind"], ("a note needs your decision", "The memory keeper needs your decision on one note."))
-    title = cell(f"Memory keeper: {short} ({what})")[:120]
-    body = cell(f"{plain} "
-                + ("Nothing was dropped or reworded and one git revert undoes it; `seen` only acknowledges it, and each rule comes back on its own "
-                   f"card at its review date ({cfg['review_days']} days)." if r["kind"] == "migration" else
-                   f"Nothing changes until you pick an answer, and then only this entry ({cfg['review_days']} days is the next review if you keep it).")
-                + f" Details: {r['detail']} Where: {r['store']} line {r['line']}.")
-    options = [f"{a}={LABELS[a]}" for a in (r["answers"] or ("seen",))]
-    return title, body, options, json.dumps({ROW_TAG: 1, "row": r}, sort_keys=True)
+    again = f"This card is back because the assistant that reviews your answers held the first one back: {note}. " if note else ""
+    if r["kind"] == REJECTIONS:
+        title = cell(f"Memory keeper: {short} ({len(r['rejected'])})")[:120]
+        body = cell(f"{again}{plain} Nothing changes if you accept; raising one again only lets the keeper suggest it afresh. Details: "
+                    + "; ".join(f"{x['id']}: {x['line']} (turned down because: {x['reason']})" for x in r["rejected"]) + ".")
+        labels = {f"again-{x['id']}": f"Raise it again: {x['id']} {x['line'][:60]}" for x in r["rejected"]}
+        options = [f"{a}={LABELS.get(a) or labels[a]}" for a in r["answers"]]
+    else:
+        title = cell(f"Memory keeper: {short} ({what})")[:120]
+        body = cell(f"{again}{plain} "
+                    + ("Nothing was dropped or reworded and one git revert undoes it; `seen` only acknowledges it, and each rule comes back on its own "
+                       f"card at its review date ({cfg['review_days']} days)." if r["kind"] == "migration" else
+                       f"Nothing changes until you pick an answer, and then only this entry ({cfg['review_days']} days is the next review if you keep it).")
+                    + f" Details: {r['detail']} Where: {r['store']} line {r['line']}.")
+        options = [f"{a}={LABELS[a]}" for a in (r["answers"] or ("seen",))]
+    return title, body, options, json.dumps({ROW_TAG: 1, "row": {k: v for k, v in r.items() if k not in PLAN_ONLY}}, sort_keys=True)
 
 
 def read_record(home: Path) -> dict:
@@ -1194,6 +1264,134 @@ def read_record(home: Path) -> dict:
     except (OSError, ValueError):
         return {}
     return rec if isinstance(rec, dict) and isinstance(rec.get("cards"), dict) else {}
+
+
+def write_record(home: Path, cards: dict, today: date, tab: list) -> None:
+    _atomic(home / "upkeep" / "card.json", json.dumps({"date": today.isoformat(), "tab": tab[1] if tab else None, "cards": cards}, indent=1,
+                                                      sort_keys=True) + "\n", UPKEEP_IGNORE)
+
+
+# ------------------------------------------------------------------ gate 1: what the orchestrator turned down
+REJECTED_REL = Path("upkeep") / "rejected.json"
+
+
+def read_rejected(home: Path) -> list:
+    """The rejections on file: [{id, kind, store, fp, line, reason, date, seen}]. No file is no rejection; a file that cannot be read is
+    REFUSED (the caller then suggests nothing: a rejection must never lapse because its file was damaged)."""
+    p = home / REJECTED_REL
+    if not p.is_file():
+        return []
+    try:
+        doc = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        raise Refused(f"{REJECTED_REL.as_posix()} is unreadable ({e})")
+    rows = doc.get("rejections") if isinstance(doc, dict) else None
+    if not isinstance(rows, list) or not all(isinstance(x, dict) and all(isinstance(x.get(k), str) and x[k] for k in ("id", "kind", "store", "fp"))
+                                             for x in rows):
+        raise Refused(f"{REJECTED_REL.as_posix()} is not a list of rejections")
+    return rows
+
+
+def write_rejected(home: Path, rows: list) -> None:
+    _atomic(home / REJECTED_REL, json.dumps({"rejections": rows}, indent=1, sort_keys=True) + "\n", UPKEEP_IGNORE)
+
+
+def cmd_reject(a, home: Path, today: date) -> int:
+    """`reject ROW-ID --reason WHY`: the orchestrator turns one suggestion of `plan` down. Recorded in `<home>/upkeep/rejected.json`; the row
+    is not raised again while its line is unchanged, and the owner sees it on the one summary card. A missing reason or an id the plan does not
+    hold is refused (nothing written)."""
+    reason = " ".join((a.reason or "").split())
+    if not reason:
+        print("REFUSED (nothing written): a rejection needs --reason, the owner reads it")
+        return 2
+    plan = build_plan(home, (a.role,) if a.role else ROLES, Path(a.claude_dir), Path(a.engine_refs), today, raw=True)
+    if plan["problem"]:
+        print(f"REFUSED (nothing written): {plan['problem']}")
+        return 2
+    row = next((r for r in plan["rows"] + plan["card"] if r["id"] == a.row_id), None)
+    if row is None:
+        print(f"REFUSED (nothing written): no suggestion has the row id {a.row_id!r} (run `plan`; an id changes when its line does)")
+        return 2
+    saved = read_rejected(home)
+    if any(x["id"] == row["id"] for x in saved):
+        print(f"reject: {row['id']} is already rejected; nothing written")
+        return 0
+    saved.append({"id": row["id"], "kind": row["kind_id"], "store": row["store"], "fp": row["fp"], "line": row["text"] or row["detail"][:160],
+                  "reason": reason, "date": today.isoformat(), "seen": False})
+    write_rejected(home, saved)
+    print(f"OK rejected {row['id']} ({row['kind_id']} {row['store']}:{row['line']}): it is not raised again while its line is unchanged; "
+          f"the owner sees it on the next summary card (`pass`)")
+    return 0
+
+
+def prune_rejected(home: Path, known: list) -> int:
+    """Drop the rejections whose suggestion is gone (its line changed or left). -> how many."""
+    saved = read_rejected(home)
+    kept = [x for x in saved if x["id"] in known]
+    if len(kept) != len(saved):
+        write_rejected(home, kept)
+    return len(saved) - len(kept)
+
+
+def rejection_row(unseen: list) -> dict:
+    """The one summary row: every rejection the owner has not seen, each with its reason; its answers accept them all or raise one again."""
+    return {"kind": REJECTIONS, "store": REJECTED_REL.as_posix(), "line": None, "key": None, "ref": REJECTIONS, "by": None,
+            "answers": [ACCEPT] + [f"again-{x['id']}" for x in unseen], "detail": "",
+            "rejected": [{"id": x["id"], "line": x.get("line", ""), "reason": x.get("reason", "")} for x in unseen]}
+
+
+def post_summary(home: Path, today: date) -> str:
+    """Post (or refresh, or close) the ONE summary card of the rejections the owner has not seen. An unchanged open card is kept; a changed one
+    is replaced (`--replaces`); an answered one is left for the orchestrator's `decide`. -> one line for the report, "" when there is nothing."""
+    cfg = load_config(home)[0]
+    unseen = [x for x in read_rejected(home) if not x.get("seen")]
+    rec = read_record(home)
+    cards = dict(rec.get("cards") or {})
+    prev = next((cid for cid, ident in cards.items() if ident.startswith(REJECTIONS + "|")), None)
+    if not unseen and not prev:
+        return ""
+    script, tab = board_cli(home)
+    shown = {c["id"]: c for c in load_board(script).state()["cards"]}
+    c = shown.get(prev) if prev else None
+    if c and c["status"] == "answered":
+        return "the rejection summary card has an answer waiting for your confirmation (`decide`)"
+    if not unseen:
+        if c and c["status"] == "needs":
+            run_board(script, "close", prev, "no rejection waits for the owner", *tab)
+        cards.pop(prev, None)
+        write_record(home, cards, today, tab)
+        return ""
+    row = rejection_row(unseen)
+    card = row_card(row, cfg)
+    if card_unchanged(c, card):
+        return f"the rejection summary card ({len(unseen)}) is on the board"
+    new = add_card(script, tab, card, f"upkeep pass {today}", prev if c and c["status"] == "needs" else None)
+    cards.pop(prev, None)
+    cards[new] = row_identity(row)
+    write_record(home, cards, today, tab)
+    return f"the rejection summary card ({len(unseen)}) is on the board"
+
+
+def card_unchanged(c: "dict | None", card: tuple) -> bool:
+    """The board's card `c` is still open and says exactly what `card` (title, body, options, tech) would say: it is kept, not asked again."""
+    title, body, options, tech = card
+    return bool(c and c["status"] == "needs" and (c["title"], c["body"]) == (title, body) and json.loads(c.get("tech") or "null") == json.loads(tech)
+                and [o["value"] for o in c["options"]] == [o.split("=", 1)[0] for o in options])
+
+
+def add_card(script: Path, tab: list, card: tuple, where: str, replaces: "str | None" = None) -> str:
+    """Post one decision card (title, body, options, tech) -> its id; `replaces` closes that open card as replaced."""
+    import tempfile
+    title, body, options, tech = card
+    with tempfile.TemporaryDirectory() as td:
+        f = Path(td) / "tech.json"
+        f.write_bytes(tech.encode("utf-8"))
+        p = run_board(script, "add-decision", title, body, *options, "--tech", str(f), "--group", "decision", "--where", where, *tab,
+                      *(["--replaces", replaces] if replaces else []))
+    m = re.search(r"^card (\S+) added", p.stdout, re.MULTILINE)
+    if p.returncode or not m:
+        raise Refused(f"no card posted: {(p.stderr or p.stdout).strip()}")
+    return m.group(1)
 
 
 def post_card(home: Path, plan: dict, today: date) -> int:
@@ -1225,8 +1423,11 @@ def _post_cards(home: Path, plan: dict, today: date) -> int:
                 args = ["add-decision", title, body, *options, "--tech", str(f), "--group", "decision", "--where", f"upkeep pass {today}", *tab]
                 prev = next((cid for cid, ident in old.items() if ident == row_identity(r)), None)
                 c = shown.get(prev) if prev else None
-                if (c and c["status"] == "needs" and (c["title"], c["body"]) == (title, body) and json.loads(c.get("tech") or "null") == json.loads(tech)
-                        and [o["value"] for o in c["options"]] == [o.split("=", 1)[0] for o in options]):
+                if c and c["status"] == "answered":              # an answer waits for the orchestrator's confirm or veto (`decide`): never replaced
+                    posted[prev] = row_identity(r)
+                    old.pop(prev)
+                    continue
+                if card_unchanged(c, (title, body, options, tech)):
                     posted[prev] = row_identity(r)
                     old.pop(prev)
                     continue
@@ -1239,7 +1440,9 @@ def _post_cards(home: Path, plan: dict, today: date) -> int:
                 posted[m.group(1)] = row_identity(r)
                 old.pop(prev, None)
         for cid, ident in old.items():                           # a card of a row that has left the plan
-            if ident.startswith("migration|"):                   # a migration review stays open until the owner answers it
+            if ident.startswith(("migration|", REJECTIONS + "|")):   # a migration review, or the rejection summary, stays open until the owner answers it
+                posted[cid] = ident
+            elif (shown.get(cid) or {}).get("status") == "answered":   # an answered card of a row that left the plan: its answer is still the orchestrator's to read
                 posted[cid] = ident
             else:
                 run_board(script, "close", cid, "no longer on the keeper's plan", *tab)
@@ -1247,7 +1450,7 @@ def _post_cards(home: Path, plan: dict, today: date) -> int:
         if posted:
             _atomic(home / "upkeep" / "card.json", json.dumps({"date": today.isoformat(), "tab": tab[1] if tab else None, "cards": posted},
                                                               indent=1, sort_keys=True) + "\n", UPKEEP_IGNORE)
-    print(f"OK {len(posted)} decision cards posted (one per row); the owner answers each on the board, then `upkeep.py decide`")
+    print(f"OK {len(posted)} decision cards posted (one per row); the owner answers each on the board, then you read them with `upkeep.py decide` and confirm")
     return 0
 
 
@@ -1283,7 +1486,10 @@ def locate(lines: list, label: str, kind: str, row: dict) -> "int | None":
 
 
 def answer_line(line: str, answer: str, arg: "str | None", today: date, cfg: dict, card_id: str, kind: str, c: Ctx) -> "str | None":
-    """The entry line after an owner's answer (None = the line goes)."""
+    """The entry line after an owner's answer (None = the line goes). `key` returns `arg`, the keyed line the caller built the way `migrate`
+    does; with none given the line is left as it is (it never falls through to a removal)."""
+    if answer == "key":
+        return arg or line
     if answer == "retire":
         return None
     e = parse_entry(line, "", 0, kind)
@@ -1303,10 +1509,84 @@ def answer_line(line: str, answer: str, arg: "str | None", today: date, cfg: dic
     return set_field(line, "superseded-by", arg or today.isoformat())
 
 
+# ------------------------------------------------------------------ gate 2: the orchestrator confirms or vetoes an answer before it is applied
+OWED_HEADING_RE = re.compile(r"^##\s+(?:Owed|In flight)\b", re.IGNORECASE)
+
+
+def line_changed(home: Path, path: Path, n: int) -> "date | None":
+    """The date of the last commit that changed line n of `path`, or None when git cannot say (no repo, an untracked file)."""
+    top = git(home, "rev-parse", "--show-toplevel", check=False)
+    if top.returncode:
+        return None
+    root = Path(top.stdout.strip())
+    p = git(root, "log", "-1", "--format=%cs", f"-L{n},{n}:{Path(os.path.relpath(path, root)).as_posix()}", check=False)
+    return next((_iso(x.strip()) for x in p.stdout.splitlines() if re.fullmatch(r"\d{4}-\d{2}-\d{2}", x.strip())), None) if not p.returncode else None
+
+
+def answer_flags(home: Path, s: Store, lines: list, i: int, cfg: dict, today: date) -> list:
+    """The tool's own checks on the line an answer would change -> ['owed'] when it is an owed record (the canary's reader) or sits under a
+    working store's `## Owed` or `## In flight`; ['fresh (...)'] when its `set:` (else the last commit that changed it) is within `veto_days`,
+    or cannot be told (a flag, never a pass)."""
+    out = []
+    if s.kind == "working":
+        under, fenced = None, False
+        for ln in lines[:i + 1]:
+            if FENCE.match(ln):
+                fenced = not fenced
+            elif not fenced and ln.startswith("#"):
+                under = bool(OWED_HEADING_RE.match(ln))
+        if under or (i + 1) in canary().resume_owed_record_lines(NL.join(lines)):
+            out.append("owed")
+    e = parse_entry(lines[i], s.label, i + 1, s.kind)
+    d, src = (e.set_date, "set") if e and e.set_date else (line_changed(home, s.path, i + 1), "last commit")
+    try:
+        days = int(cfg["veto_days"])
+    except (TypeError, ValueError):
+        days = DEFAULTS["veto_days"]
+    if d is None:
+        out.append("fresh (age unknown)")
+    elif (today - d).days <= days:
+        out.append(f"fresh ({src} {d.isoformat()})")
+    return out
+
+
+def waiting_answers(board, rec: dict, tabname: "str | None") -> list:
+    """-> [(card id, row, option)]: each card of the record holding an answer to act on (answered, one of the offered options, one of the row's
+    own answers), judged on the card's own bound row. A note is never read."""
+    by_id = {c["id"]: c for c in board.state()["cards"]}
+    out = []
+    for cid in sorted(rec["cards"]):
+        c = by_id.get(cid)
+        row = card_row(c) if c and c["status"] == "answered" and tabname in (None, c["tab"]) else None
+        offered = {o["value"] for o in (c or {}).get("options", ())}
+        opt = c["answer"]["option"] if row else None
+        if row and opt in offered and (opt in row["answers"] or (opt == "seen" and not row["answers"])) and (
+                opt in (*ANSWERS, "seen") or row["kind"] == REJECTIONS):
+            out.append((cid, row, opt))
+    return out
+
+
+def waiting_count(home: Path) -> int:
+    """How many answered cards wait for the orchestrator's confirm (0 when the board cannot be read: the pass says nothing it does not know)."""
+    try:
+        rec = read_record(home)
+        script, tab = board_cli(home)
+        return len(waiting_answers(load_board(script), rec, tab[1] if tab else None)) if rec else 0
+    except Refused:
+        return 0
+
+
 def cmd_decide(a, home: Path, today: date) -> int:
-    """Take each answered card with the board's `claim()` (approved and closed in one step) and act on a claimed, offered option only: a note
-    is never read. An unanswered card stays open; the answered ones are applied in one commit."""
-    claude_dir = Path(a.claude_dir)
+    """Gate 2. `decide` alone reads the answered cards and applies NOTHING: it prints each answer with its line and the tool's checks (owed,
+    fresh). `--confirm ID...|all` takes the named answers with the board's `claim()` (approved and closed in one step), acts on an offered option
+    only (a note is never read) and applies them in one commit; `all` never covers a flagged answer. `--veto ID --reason WHY` applies nothing:
+    it closes the card with the reason and posts the row again. Every refusal that needs no board comes before an answer is taken."""
+    confirm, veto = list(getattr(a, "confirm", None) or []), getattr(a, "veto", None)
+    reason = " ".join((getattr(a, "reason", None) or "").split())
+    if (confirm and veto) or (veto and not reason) or (reason and not veto):
+        print("REFUSED (nothing done): --confirm and --veto are separate calls; a veto needs --reason, and --reason belongs to --veto")
+        return 2
+    claude_dir, refs_dir = Path(a.claude_dir), Path(getattr(a, "engine_refs", None) or HERE.parent / "references")
     rec = read_record(home)
     if not rec:
         print("decide: no card is open (upkeep/card.json is missing); run `plan --card` first")
@@ -1317,21 +1597,79 @@ def cmd_decide(a, home: Path, today: date) -> int:
         board = load_board(script)
         by_id = {c["id"]: c for c in board.state()["cards"]}
         stores = store_map(home, claude_dir)
-        want = []                                                # (card id, row, the offered option the owner picked)
-        for cid in sorted(rec["cards"]):
-            c = by_id.get(cid)
-            row = card_row(c) if c and c["status"] == "answered" and tabname in (None, c["tab"]) else None
-            offered = {o["value"] for o in (c or {}).get("options", ())}
-            opt = c["answer"]["option"] if row else None
-            if row and opt in offered and opt in (*ANSWERS, "seen") and (opt in row["answers"] or (opt == "seen" and not row["answers"])):
-                want.append((cid, row, opt))
+        cfg = load_config(home)[0]
+        want = waiting_answers(board, rec, tabname)
         if not want:
             print("decide: no card holds an answer to act on yet (unanswered, changed since, or already closed): nothing done")
             return 1
-        edited = sorted({row["store"] for _, row, opt in want if opt != "seen"})
-        for label in edited:
-            if label not in stores or not editable(label):
-                raise Refused(f"{label} is not a store decide may write")
+        files, looks = {}, {}                                    # path -> (lines, nl); card id -> what the answer would change
+        for cid, row, opt in want:
+            look = looks[cid] = {"row": row, "opt": opt, "i": None, "s": None, "flags": [], "text": "", "problem": None}
+            if opt == "seen" or row["kind"] == REJECTIONS:
+                look["text"] = opt if row["kind"] != REJECTIONS else "the rejection summary: " + ("accepted" if opt == ACCEPT else "raise " + opt[6:] + " again")
+                continue
+            s = look["s"] = stores.get(row["store"])
+            if s is None or not editable(row["store"]):
+                look["problem"] = f"{row['store']} is not a store decide may write"
+                continue
+            if s.path not in files:
+                raw = s.path.read_bytes().decode("utf-8")
+                nl = "\r\n" if "\r\n" in raw else "\n"
+                files[s.path] = (raw.split(nl), nl)
+            look["i"] = locate(files[s.path][0], s.label, s.kind, row)
+            if look["i"] is not None:
+                look["text"] = " ".join(files[s.path][0][look["i"]].split())[:100]
+                look["flags"] = answer_flags(home, s, files[s.path][0], look["i"], cfg, today)
+        if veto:
+            if veto not in looks:
+                print(f"REFUSED (nothing done): no answered card {veto!r} waits (run `decide` to list them)")
+                return 2
+            row = looks[veto]["row"]
+            new = add_card(script, tab, row_card(row, cfg, reason), f"upkeep decide veto {today}")      # the same row, the same options
+            closed = run_board(script, "close", veto, f"vetoed by the orchestrator: {reason}", *tab)
+            cards = dict(rec["cards"])
+            cards[new] = cards.pop(veto, row_identity(row))
+            write_record(home, cards, today, tab)
+            print(f"OK vetoed {veto}: nothing applied; the row is asked again on card {new} with the reason"
+                  + ("" if not closed.returncode else f" (the old card was not closed: {(closed.stderr or closed.stdout).strip()})"))
+            return 0
+        if not confirm:
+            print(f"decide: {len(want)} answered cards wait for your confirmation; NOTHING is applied")
+            for cid, row, opt in want:
+                lk = looks[cid]
+                print(f"  card {cid}  {row['kind']} [{row['ref']}]  answered {opt}  {row['store']}:{row['line']}  \"{lk['text']}\""
+                      + (f"  FLAGGED: {', '.join(lk['flags'])}" if lk["flags"] else "") + (f"  PROBLEM: {lk['problem']}" if lk["problem"] else ""))
+            print("decide: read each line, then `decide --confirm <card-id>...` (`all` skips a flagged answer, which must be named one by one), "
+                  "or `decide --veto <card-id> --reason \"<why>\"` to ask the owner again")
+            return 0
+        named = [x for x in confirm if x != "all"]
+        unknown = [x for x in named if x not in looks]
+        if unknown:
+            print(f"REFUSED (nothing done): no answered card {', '.join(unknown)} waits (run `decide` to list them)")
+            return 2
+        chosen = list(dict.fromkeys(named + ([cid for cid, _, _ in want if not looks[cid]["flags"] and not looks[cid]["problem"]] if "all" in confirm else [])))
+        skipped = [cid for cid, _, _ in want if "all" in confirm and cid not in chosen]
+        want = [w for w in want if w[0] in chosen]
+        if not want:
+            print("decide: nothing to confirm" + (f"; flagged answers are skipped by `all` ({', '.join(skipped)}): name them one by one after reading them" if skipped else ""))
+            return 1
+        taken = {e.key for e in all_entries(home, claude_dir, refs_dir)} if any(opt == "key" for _, _, opt in want) else set()
+        review = date.fromordinal(today.toordinal() + cfg["review_days"]).isoformat()
+        for cid, row, opt in list(want):
+            lk = looks[cid]
+            if lk["problem"]:
+                raise Refused(lk["problem"])
+            if opt == "key" and lk["i"] is not None:            # an answer that cannot be applied is not taken: the card stays for a veto
+                item = key_item(files[lk["s"].path][0], lk["i"], lk["s"].label, today, review, taken)[0]
+                if item is None or not reads_back(item) or not RULE_BULLET_RE.match(files[lk["s"].path][0][lk["i"]]):
+                    print(f"card {cid}: `key` cannot be applied to {row['store']}:{row['line']} (not a plain rule bullet that reads back): not taken; veto it or ask again")
+                    want.remove((cid, row, opt))
+        saved = None
+        def kept_unkeyed(row, opt):                              # `keep` on a line with no entry changes nothing: it is remembered, not edited
+            return opt == "keep" and not row.get("key") and row["kind"] != REJECTIONS
+        if any(row["kind"] == REJECTIONS or kept_unkeyed(row, opt) for _, row, opt in want):
+            saved = read_rejected(home)                          # an unreadable file refuses before any answer is taken
+        edited = sorted({row["store"] for _, row, opt in want if opt != "seen" and row["kind"] != REJECTIONS and not kept_unkeyed(row, opt)})
         top = git(home, "rev-parse", "--show-toplevel", check=False)
         if edited:                                               # every refusal that needs no board comes BEFORE an answer is taken
             if top.returncode:
@@ -1339,9 +1677,8 @@ def cmd_decide(a, home: Path, today: date) -> int:
             rel = [Path(os.path.relpath(stores[x].path, top.stdout.strip())).as_posix() for x in edited]
             if git(Path(top.stdout.strip()), "status", "--porcelain", "--", *rel).stdout.strip():
                 raise Refused("a store decide would edit has uncommitted changes (commit or stash them first): the cards stay open")
-        cfg = load_config(home)[0]
         ctx = Ctx(home, today, cfg)
-        files, report, done, claimed = {}, [], {}, []
+        report, done, claimed, rej_after, kept = [], {}, [], [], []
         for cid, row, opt in want:
             got = board.claim("decision", "id", cid, opt, f"answered {opt}: applied by upkeep.py decide", tab=tabname)
             if got is None:
@@ -1349,14 +1686,14 @@ def cmd_decide(a, home: Path, today: date) -> int:
                 continue
             claimed.append(cid)
             row = card_row(got) or row                           # act on the claimed card's own bound row
+            if row["kind"] == REJECTIONS:
+                rej_after.append((opt, row))
+                report.append(f"rejection summary: {'accepted' if opt == ACCEPT else 'raise ' + opt[6:] + ' again'}")
+                continue
             if opt == "seen":
                 report.append(f"{row['kind']} [{row['ref']}]: seen")
                 continue
             s = stores[row["store"]]
-            if s.path not in files:
-                raw = s.path.read_bytes().decode("utf-8")
-                nl = "\r\n" if "\r\n" in raw else "\n"
-                files[s.path] = (raw.split(nl), nl)
             i = locate(files[s.path][0], s.label, s.kind, row)
             if i is None:
                 report.append(f"{row['kind']} [{row['ref']}]: the entry is no longer in {row['store']}")
@@ -1365,14 +1702,38 @@ def cmd_decide(a, home: Path, today: date) -> int:
         final = {}
         for (path, i), (row, opt, cid, s) in sorted(done.items(), key=lambda kv: (str(kv[0][0]), -kv[0][1])):
             lines = files[path][0]
-            new = answer_line(lines[i], opt, row.get("by"), today, cfg, cid, s.kind, ctx)
+            if kept_unkeyed(row, opt):                           # the owner looked and kept it: not raised again until the line changes
+                fp = line_fp(lines[i])
+                kept.append({"id": row_id(row["kind"], row["store"], fp), "kind": row["kind"], "store": row["store"], "fp": fp,
+                             "line": " ".join(lines[i].split())[:160], "reason": f"owner kept it (card {cid})", "date": today.isoformat(), "seen": True})
+                report.append(f"{row['kind']} [{row['ref']}]: keep (remembered; not raised again until the line changes)")
+                continue
+            keyed = None
+            if opt == "key":                                     # the rule's own lines (wrapped ones joined) become the one keyed line
+                keyed = key_item(lines, i, s.label, today, review, taken)[0]
+                keyed = keyed if keyed and reads_back(keyed) else None
+                if keyed:
+                    taken.add(keyed["key"])
+            new = answer_line(lines[i], opt, (keyed["new"] if keyed else None) if opt == "key" else row.get("by"), today, cfg, cid, s.kind, ctx)
             if new is None:
                 del lines[i]
+            elif keyed and new == keyed["new"]:
+                lines[i:keyed["last"]] = [new]
             else:
                 lines[i] = new
             final[path] = files[path][1].join(lines)
             report.append(f"{row['kind']} [{row['ref']}]: {opt}")
         sha = commit_texts(home, final, f"upkeep: owner answers on {len(done)} entries") if final else None
+        if rej_after or kept:
+            saved = read_rejected(home)
+            saved += [k for k in kept if not any(x["id"] == k["id"] for x in saved)]
+            for opt, row in rej_after:
+                ids = [x["id"] for x in row["rejected"]]
+                if opt == ACCEPT:
+                    saved = [dict(x, seen=True) if x["id"] in ids else x for x in saved]
+                else:
+                    saved = [x for x in saved if x["id"] != opt[6:]]
+            write_rejected(home, saved)
     except Refused as e:
         print(f"REFUSED (nothing written): {e}")
         return 2
@@ -1381,8 +1742,15 @@ def cmd_decide(a, home: Path, today: date) -> int:
         _atomic(home / "upkeep" / "card.json", json.dumps(dict(rec, cards=left), indent=1, sort_keys=True) + "\n", UPKEEP_IGNORE)
     else:
         (home / "upkeep" / "card.json").unlink(missing_ok=True)
-    print("\n".join(report + [f"OK {len(claimed)} answers taken" + (f", applied in one commit {sha}" if sha else ", no store changed")
-                             + f"; {len(left)} cards still open"]))
+    if rej_after:
+        try:
+            said = post_summary(home, today)
+            report += [said] if said else []
+        except Refused as e:
+            report.append(f"rejection summary not refreshed: {e}")
+    print("\n".join(report + ([f"skipped by `all` (flagged: read each, then name it): {', '.join(skipped)}"] if skipped else [])
+                    + [f"OK {len(claimed)} answers taken" + (f", applied in one commit {sha}" if sha else ", no store changed")
+                       + f"; {len(left)} cards still open"]))
     return 0
 
 
@@ -1549,20 +1917,20 @@ def stop_item(home: Path, role: str, claude_dir: "Path | None" = None, refs_dir:
 
 
 def run_pass(home: Path, roles, claude_dir: Path, refs_dir: Path, today: date, dry_run: bool = False) -> tuple:
-    """The full pass, in the order a checkpoint allows: take the owner's answers (`decide`), apply the edit rows as one commit, post one decision
-    card per owner row, refresh the key register. A store with uncommitted changes defers the whole pass (nothing is posted: the rows would
-    be judged on text the commit does not hold). -> (status `done` | `deferred` | `dry-run`, report lines)."""
+    """The pass the orchestrator runs AFTER it has reviewed `plan` and rejected what is wrong: apply the edit rows not rejected as one commit,
+    post one decision card per owner row not rejected, post (or refresh) the one summary card of the rejections the owner has not seen, refresh
+    the key register. It takes no owner's answer: how many answered cards wait is reported, and `decide --confirm` takes them. A store with
+    uncommitted changes defers the whole pass (nothing is posted: the rows would be judged on text the commit does not hold).
+    -> (status `done` | `deferred` | `dry-run`, report lines)."""
     lines = []
-    if read_record(home) and not dry_run:
-        import contextlib
-        import io
-        buf = io.StringIO()
-        with contextlib.redirect_stdout(buf):
-            cmd_decide(argparse.Namespace(claude_dir=str(claude_dir)), home, today)
-        lines += [ln for ln in buf.getvalue().splitlines() if ln.strip()][-1:]
+    waiting = waiting_count(home)
+    if waiting:
+        lines.append(f"{waiting} answered cards wait for your confirmation: `upkeep.py decide` lists them, `decide --confirm` applies, `decide --veto` asks again")
     plan = build_plan(home, roles, claude_dir, refs_dir, today)
     if dry_run:
         return "dry-run", [render_plan(plan)]
+    if plan["problem"]:
+        return "deferred", lines + [f"deferred (nothing written, no card posted): {plan['problem']}"]
     if plan["rows"]:
         try:
             texts = edit_stores(store_map(home, claude_dir), plan["rows"], canary().rules_pages(home)[0], home, today)
@@ -1572,12 +1940,19 @@ def run_pass(home: Path, roles, claude_dir: Path, refs_dir: Path, today: date, d
         except Refused as e:
             return "deferred", lines + [f"deferred (nothing written, no card posted): {e}"]
         plan = build_plan(home, roles, claude_dir, refs_dir, today)
-    if plan["card"]:
+    if plan["card"] or read_record(home):
         try:
             _post_cards(home, plan, today)
             lines.append(f"{len(plan['card'])} decision cards for the owner are on the board")
         except Refused as e:
             lines.append(f"cards not posted: {e}")
+    try:
+        if not plan["problem"] and prune_rejected(home, plan["known"]):
+            lines.append("rejections whose line changed or left were dropped")
+        said = post_summary(home, today)
+        lines += [said] if said else []
+    except Refused as e:
+        lines.append(f"rejection summary not posted: {e}")
     write_register(home, all_entries(home, claude_dir, refs_dir), today)
     return "done", lines or ["nothing to do"]
 
@@ -1585,9 +1960,10 @@ def run_pass(home: Path, roles, claude_dir: Path, refs_dir: Path, today: date, d
 def at_rotation(home: Path, role: str, run: bool = True, claude_dir: "Path | None" = None, refs_dir: "Path | None" = None,
                 today: "date | None" = None) -> str:
     """What a driver does at a managed rotation (all three drivers): one `check --rotation` (the totals join the history), a counter in
-    `<home>/managed/upkeep-<role>.json`, and, on the Nth rotation since the last pass or when any role total is over budget or grew past
-    the advisory, the full pass (`run`) or, where the driver must not commit (a sprint), the instruction to run it after the checkpoint
-    commit. -> one line for the fresh window's start prompt; "" when the keeper could not run (never raises)."""
+    `<home>/managed/upkeep-<role>.json`, and a read-only `plan`. It never applies, commits or posts (the memory keeper only suggests: the
+    orchestrator reviews first): when suggestions wait, the line says how many and gives the review procedure (`plan`, `reject`, then
+    `pass` after the checkpoint commit). `run` is kept for the drivers' call and changes nothing: no driver runs the pass.
+    -> one line for the fresh window's start prompt; "" when the keeper could not run (never raises)."""
     today, claude_dir, refs_dir = today or date.today(), claude_dir or Path.home() / ".claude", refs_dir or HERE.parent / "references"
     try:
         if not home.is_dir():
@@ -1602,17 +1978,16 @@ def at_rotation(home: Path, role: str, run: bool = True, claude_dir: "Path | Non
             n = 1
         trigger = [k for k in ("over-budget", "growth")
                    if any(f["kind"] == k and not str(f["store"]).endswith(":on-demand") for f in res["findings"])]
-        why = (f"rotation {n} since the last pass" if n >= cfg["pass_rotations"] else "") or (", ".join(trigger) + " reported" if trigger else "")
+        why = (f"rotation {n} since the last review" if n >= cfg["pass_rotations"] else "") or (", ".join(trigger) + " reported" if trigger else "")
         text = f"Memory keeper at this rotation: {summary(res)}."
-        if why:
+        plan = build_plan(home, roles, claude_dir, refs_dir, today)
+        waits = len(plan["rows"]) + len(plan["card"])
+        if waits:
             skill = HERE.parent.as_posix()
-            status, lines = run_pass(home, roles, claude_dir, refs_dir, today) if run else ("manual", [])
-            if status == "done":
-                n = 0
-                text += f" A full pass ran ({why}): " + "; ".join(lines) + "."
-            else:
-                text += (f" A full pass is due ({why}) and was not run" + (f": {lines[-1]}" if lines else "")
-                         + f". Commit your checkpoint, then run python {skill}/scripts/upkeep.py pass --role {role}.")
+            text += (f" {waits} suggestions wait for your review ({len(plan['rows'])} edits, {len(plan['card'])} questions for the owner"
+                     + (f"; {why}" if why else "") + f"): nothing was applied or posted. List them with python {skill}/scripts/upkeep.py plan --role {role},"
+                     f" reject what is wrong with `reject <row-id> --reason <why>`, then, after your checkpoint commit, run python {skill}/scripts/upkeep.py pass --role {role}.")
+            n = 0 if why else n
         _atomic(path, json.dumps({"since_pass": n, "at": today.isoformat()}) + "\n", "*" + NL)
         return one_line(text)
     except Exception:
@@ -1690,6 +2065,30 @@ def rule_block_end(lines: list, i: int) -> int:
     return j
 
 
+def key_item(lines: list, i: int, store: str, today: date, review: str, taken: set) -> tuple:
+    """-> (item, why-not): the rule at lines[i] (with its wrapped lines) as `migrate` keys it: one standing entry, its wording untouched, the
+    line's own date as `set`, the review date given. None and the reason when its text holds ` · ` (the field separator) or is empty. The
+    key is not added to `taken`: the caller does that."""
+    raw = lines[i:rule_block_end(lines, i)]
+    text = " ".join([re.sub(r"^[-*]\s+", "", raw[0].strip())] + [x.strip() for x in raw[1:]]).strip()
+    if " · " in text or not text:
+        return None, "its text holds ` · ` (the field separator): key it by hand"
+    heading = next((m.group(1) for ln in reversed(lines[:i]) if (m := HEADING_RE.match(ln))), "")
+    key = propose_key(heading, raw[0], taken)
+    dated = ISO_IN_RE.search(text)
+    fields = {"tier": "standing", "scope": "global", "applies": "all", "set": f"{dated.group(1) if dated else today.isoformat()}, migrate",
+              "review": review, "why": "in the text", "origin": f"{MIGRATE_ORIGIN}{Path(store).name} {today.isoformat()}"}
+    new = render(key, text, fields)
+    return {"store": store, "line": i + 1, "last": i + len(raw), "key": key, "tier": "standing", "class": None,
+            "new": new, "raw": raw, "text": text, "fields": fields, "chars": len(new)}, ""
+
+
+def reads_back(it: dict) -> bool:
+    """The keyed line parses back to the same key and the same wording (else nothing is written)."""
+    e = parse_entry(it["new"], it["store"], it["line"], "semantic")
+    return e is not None and e.key == it["key"] and norm(e.text) == norm(it["text"])
+
+
 def migrate_plan(home: Path, claude_dir: Path, refs_dir: Path, today: date, classes: "dict | None" = None) -> dict:
     """-> {items (one per unkeyed rule: store, line, last, key, tier, new, raw, chars), skipped, long, bad, review}. Reads only. The lines are the
     ones `check` calls `unkeyed`; an entry that would not parse back to the same wording is skipped, never written."""
@@ -1703,21 +2102,12 @@ def migrate_plan(home: Path, claude_dir: Path, refs_dir: Path, today: date, clas
     for f in sorted(found, key=lambda f: (f["store"], f["line"])):
         lines = read_store(stores[f["store"]]).text.splitlines()
         i = f["line"] - 1
-        raw = lines[i:rule_block_end(lines, i)]
-        text = " ".join([re.sub(r"^[-*]\s+", "", raw[0].strip())] + [x.strip() for x in raw[1:]]).strip()
-        where = f"{f['store']}:{f['line']}"
-        if " · " in text or not text:
-            skipped.append({"where": where, "reason": "its text holds ` · ` (the field separator): key it by hand"})
+        item, why = key_item(lines, i, f["store"], today, review, taken)
+        if item is None:
+            skipped.append({"where": f"{f['store']}:{f['line']}", "reason": why})
             continue
-        heading = next((m.group(1) for ln in reversed(lines[:i]) if (m := HEADING_RE.match(ln))), "")
-        key = propose_key(heading, raw[0], taken)
-        taken.add(key)
-        dated = ISO_IN_RE.search(text)
-        fields = {"tier": "standing", "scope": "global", "applies": "all", "set": f"{dated.group(1) if dated else today.isoformat()}, migrate",
-                  "review": review, "why": "in the text", "origin": f"{MIGRATE_ORIGIN}{Path(f['store']).name} {today.isoformat()}"}
-        new = render(key, text, fields)
-        items.append({"store": f["store"], "line": f["line"], "last": f["line"] + len(raw) - 1, "key": key, "tier": "standing", "class": None,
-                      "new": new, "raw": raw, "text": text, "fields": fields, "chars": len(new)})
+        taken.add(item["key"])
+        items.append(item)
     bad = [f"no proposed key {k!r} to make a member of the protected class" for k in classes if k not in {x["key"] for x in items}]
     bad += [f"class {v!r} is not in the protected class ({', '.join(sorted(prot))})" for v in classes.values() if v not in prot]
     for it in items:
@@ -1725,8 +2115,7 @@ def migrate_plan(home: Path, claude_dir: Path, refs_dir: Path, today: date, clas
             it["fields"] = dict({k: v for k, v in it["fields"].items() if k != "review"}, tier="cardinal", **{"class": classes[it["key"]]})
             it.update({"tier": "cardinal", "class": classes[it["key"]], "new": render(it["key"], it["text"], it["fields"])})
             it["chars"] = len(it["new"])
-        e = parse_entry(it["new"], it["store"], it["line"], "semantic")
-        if e is None or e.key != it["key"] or norm(e.text) != norm(it["text"]):
+        if not reads_back(it):
             bad.append(f"{it['store']}:{it['line']} would not read back as the same rule: nothing is written")
     return {"items": items, "skipped": skipped, "long": [(x["key"], x["chars"]) for x in items if x["chars"] > cfg["line_chars"]], "bad": bad,
             "review": review, "line_chars": cfg["line_chars"]}
@@ -1831,7 +2220,14 @@ def build_parser() -> argparse.ArgumentParser:
     v.add_argument("before")
     v.add_argument("after")
     v.add_argument("--removals", help="JSON: the plan's rows (or a list of {key, reason}) that explain every key the draft drops")
-    sub.add_parser("decide", parents=[common])
+    dc = sub.add_parser("decide", parents=[common])
+    dc.add_argument("--confirm", nargs="+", metavar="CARD-ID", help="apply the named answers (`all`: every one not flagged owed or fresh)")
+    dc.add_argument("--veto", metavar="CARD-ID", help="apply nothing for this card: close it with --reason and post the row again")
+    dc.add_argument("--reason", help="why a card is vetoed (the owner reads it)")
+    rj = sub.add_parser("reject", parents=[common])
+    rj.add_argument("row_id", metavar="ROW-ID", help="the row id `plan` prints")
+    rj.add_argument("--reason", help="why the suggestion is wrong (the owner reads it)")
+    rj.add_argument("--role", choices=ROLES)
     d = sub.add_parser("directives", parents=[common])
     d.add_argument("--role", choices=ROLES, required=True)
     d.add_argument("--json", action="store_true")
@@ -1890,6 +2286,8 @@ def main(argv=None) -> int:
         return cmd_apply(a, home, today)
     if a.cmd == "decide":
         return cmd_decide(a, home, today)
+    if a.cmd == "reject":
+        return cmd_reject(a, home, today)
     if a.cmd == "directives":
         dirs = live_directives(home, a.role, Path(a.claude_dir), today)
         if a.json:

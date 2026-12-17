@@ -3,7 +3,7 @@
 Every store a role reads at start (RESUME, a sprint's `STATE.md`, the assessor's resume file, the brain's rules pages, the handoff, the repo
 `CLAUDE.md`, and, read only, a harness's project memory and the global `CLAUDE.md`) only grows unless something retires what lands in it. The
 structural checks (links, index, restated orders) never ask whether an entry is still true, still needed, held twice or contradicted. The keeper
-does, **deterministically** (no model call, no network): the tool decides, the role applies, the owner sees only what is not mechanical, on cards.
+does, **deterministically** (no model call, no network): the tool *suggests*, the orchestrator reviews, the owner sees only what is not mechanical, on cards.
 The words (*memory kinds*, the five *operations*, *entrenchment tier*, *protected class*) are the glossary's; this page is the procedure, once.
 
 ## The entry
@@ -27,22 +27,43 @@ owner's answer.
 |---|---|
 | `check [--role R] [--json]` | Read only. Reports **expired**, **duplicate**, **conflict**, **misplaced** (a rule in a working store, a log carried past its window, a standing entry that reads temporary), **unkeyed**, **over-budget**, **growth**, **external** (a harness memory file or the global `CLAUDE.md`: report only) and **malformed**. Exit 1 when anything is found. |
 | `add` | Writes one entry: refuses a missing end on a directive, a cardinal with no `by:`/`class:`, a key that exists, and a near key unless `--new-key`; advises when the text reads temporary. |
-| `plan [--card]` | The exact edit set as a table (remove, point, supersede, move, compile) and the owner rows. `--card` posts one decision card per owner row. |
-| `apply` | Does the edit rows and nothing else, as one commit (one revert undoes it); refuses on a dirty store; never edits a card row or an external store. |
-| `decide` | Takes each answered card with the board's `claim()` (keep, retire, make cardinal, supersede, seen); a note is never read; one commit. |
+| `plan [--card]` | The exact edit set as a table (remove, point, supersede, move, compile) and the owner rows, each with its row id and its line. `--card` posts one decision card per owner row. |
+| `reject ROW-ID --reason WHY` | Gate 1 (below): turns one suggestion down; refused without a reason. |
+| `apply` | Does the edit rows not rejected and nothing else, as one commit (one revert undoes it); refuses on a dirty store; never edits a card row or an external store. |
+| `decide [--confirm ID...\|all] [--veto ID --reason WHY]` | Gate 2 (below). Alone it lists the answered cards and applies nothing. |
 | `verify BEFORE AFTER [--removals F]` | For a free-text consolidation (a light-tier worker may draft it): every key before is after, or has a removal row with its reason (`duplicate-of`, `expired`, `moved`, `history`, `compiled`); a protected key is never dropped. |
-| `pass` | The full pass: `decide`, `apply`, one card per owner row, the key register. Defers whole on a dirty store (exit 3). |
+| `pass` | The full pass for what was not rejected: `apply`, one card per owner row, the one rejection summary card, the key register. Takes no owner's answer (it counts those waiting). Defers whole on a dirty store (exit 3). |
 | `migrate [--apply] [--card] [--class KEY=ID]` | Keys the rule lines a home holds without a key (below). |
 | `directives --role R` | The live directives that apply to R, the one home each. |
 | `merge-check --base B [--record]`, `review KEY --by WHO` | The land and merge step (below). |
 
 Budgets and ages are `<home>/upkeep.json` (every value overridable; the file is optional): RESUME `resume_chars` 8000, a line `line_chars` 400, a
 semantic page `page_chars` 10000, a role's start-up total `role_chars` 40000, a role's on-demand total `ondemand_chars` 120000, growth `growth_pct` 25 over `growth_rotations` 3, `directive_days` 14,
-`review_days` 60, `history_rotations` 20, `pass_rotations` 5; `protected` (the home's own protected class, items `{id, text}`); `lessons` (area to
+`review_days` 60, `history_rotations` 20, `pass_rotations` 5; `veto_days` 7 (how recent a line must be to be flagged *fresh* by `decide`); `protected` (the home's own protected class, items `{id, text}`); `lessons` (area to
 page, below); `rotation.window_tokens` (the compaction window the rotation rule measures, `400000`, `400k` or `1m`; the driver's `--autocompact` and
 `CLAUDE_CODE_AUTO_COMPACT_WINDOW` outrank it, else 400000: `references/orchestrator/checkpoint.md`, trigger 5). The tool never opens a settings file and never writes an external store.
 
 **Two totals per role.** The start-up total counts the stores a session reads at start (the canary's start-up manifest: the core standing-rules page, RESUME and the like); it is checked against `role_chars` and is the baseline of `growth`. The harness memory index (`MEMORY.md`) is a start-up store; the other files of that memory folder are on-demand (the harness opens them only when relevant). The topic pages the core page links are **on-demand**: opened when the work needs them, so they are summed apart, checked against `ondemand_chars` as their own advisory (`role:<role>:on-demand`, which never triggers the rotation pass), and left out of the history. They keep every per-page check (keys, review dates, line and page budgets). `check --json` carries `roles` (start-up) and `ondemand`.
+
+## The two gates
+
+The tool never writes a store or posts a card on its own judgment: a matcher cannot tell live work or a fresh owner decision from stale text, so the
+orchestrator is the gate at both ends (the System One precedent: the tool proposes, the orchestrator confirms by reading the item).
+
+1. **Before anything is applied or carded.** Read `plan`; `reject <row-id> --reason "<why>"` what is wrong (live work, a fresh decision). A rejection is
+   kept in `<home>/upkeep/rejected.json` against the line's fingerprint: the row is not raised again while the line is unchanged, and a pass drops a
+   rejection whose line changed or left. The owner is not kept in the dark: `pass` posts ONE summary card of the rejections not yet seen (each with its
+   id, line and your reason). *Raise it again* on it removes that rejection (the next `plan` offers the row afresh); *accept the rejections* closes the
+   card and marks them seen. Then run `pass` (after the checkpoint commit): it acts on the rest. A rejection file that cannot be read suggests nothing.
+2. **Before an owner's answer is applied.** `decide` prints each answered card with its line and two checks: **owed** (an owed record, or a line
+   under `## Owed` or `## In flight`) and **fresh** (its `set:`, else the last commit that changed the line, is within `veto_days`, default 7; an
+   age git cannot tell is flagged too). `decide --confirm <card-id>...` applies the named answers (the board's `claim()`, one commit); `all` skips every
+   flagged answer, which is confirmed only by naming it after reading its line. `decide --veto <card-id> --reason "<why>"` applies nothing: it closes the
+   card with the reason and posts the row again (same options, the reason in its body); the owner's next answer comes back here.
+
+An unkeyed line (a rule with no key, or one in a working store) offers **key** beside retire: *key* turns the one line into a keyed entry exactly as
+`migrate` does for it (standing, a review date, nothing reworded; a rule in a working store is then moved to the rules page by the next `apply`); a line
+`migrate` would skip offers `keep` instead (a confirmed `keep` is recorded in `rejected.json` as kept by the owner: not raised again until the line changes, and never on the summary card). An owed record (`## Owed`) is state and is never a rule line, for the canary or the keeper.
 
 ## Migrating a home
 
@@ -69,12 +90,12 @@ At land, `merge-check` flags a landing whose diff touches a path a lesson names 
 
 ## When it runs
 
-- **Stop hook**: the read-only `check` for the session's role, once per distinct finding set; the clause points at `check` (read only) and `pass`
-  (after the checkpoint commit). The hook never commits and never posts.
+- **Stop hook**: the read-only `check` for the session's role, once per distinct finding set; the clause points at `check` (read only), the review
+  (`plan`, `reject`) and `pass` (after the checkpoint commit). The hook never commits and never posts.
 - **Each managed rotation** (orchestrator, assessor, sprint): `check --rotation` appends the role start-up totals (never the on-demand ones) to `upkeep/history.jsonl` (the baseline of
-  `growth`) and counts rotations in `managed/upkeep-<role>.json`; the **full pass** runs on every `pass_rotations`-th rotation and on any
-  over-budget or growth line. The orchestrator's and the assessor's drivers run it themselves. **The sprint driver never does** (it would commit
-  inside the sprint's stores while its stuck count watches commits): its next window is told to run `upkeep.py pass` after its checkpoint commit.
+  `growth`) and counts rotations in `managed/upkeep-<role>.json`, then reads `plan`. **No driver applies or posts anything** (the keeper only suggests, and the sprint
+  driver must not commit inside the sprint's stores while its stuck count watches commits): when suggestions wait, the next window's start line says how many and gives the
+  review (`plan`, `reject`, then `pass` after the checkpoint commit); it names the trigger on every `pass_rotations`-th rotation and on any over-budget or growth line.
 - **Sprint launch and side-assessor framing** carry `check --role` and `directives --role R` in the brief; dispatch briefs (implementer, local
   worker) carry `directives --role implementer`. No directive is copied by hand.
 - **Land and merge**: `merge-check --base <branch>` refuses a **key clash**: a key the base does not hold at all that both sides minted with

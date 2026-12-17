@@ -22,26 +22,42 @@ version exists in the range `(min_compatible_engine, target_version]`.
 
 ---
 
+## v98 — 2026-12-16
+breaking: no
+
+- Checks: record the full run's wall time in every order's Verification; past about 10 minutes, or with flaky or scattered checks, read the new `references/checks.md` and build only the tooling the repo needs (WO-242)
+- Memory keeper, gate 1: `upkeep.py plan` gives each suggestion a row id, `reject <id> --reason` turns one down, one summary card lets the owner overrule; a managed rotation runs check and plan only (WO-243, from a federated repo's proposal)
+- Memory keeper, gate 2: `decide` only reports; `--confirm` applies (owed or fresh lines named one by one, `veto_days` 7); `--veto` re-asks the owner with the reason (WO-243)
+- Memory keeper: owed records are not rule lines; an unkeyed card offers "Keep it as a named rule" beside retire; a kept line is not asked again until it changes (WO-243)
+
+---
+
 ## v97 — 2026-12-15
 breaking: no
 
-- Board: Settings -> Managed sessions has a "Delegate builds to sprints" checkbox on the Orchestrator row (`delegate: sprint` in `managed-defaults.json`); a sprint the orchestrator launches passes no model or effort flag, so it runs on the `sprint` row's pair (else the built-in) unless the operator names one for that launch; BOARD_VERSION 41 (WO-240)
-- Stop hook: a board card with an answer that is not closed, or an open owner action, blocks the end of a turn and is named at every prompt until it is acted on and closed; read through the board's read-only `summary`, never locking an answer; hub homes by their tab (WO-241, from a federated repo's proposal)
+- Board: Settings -> Managed sessions has a "Delegate builds to sprints" checkbox on the Orchestrator row (`delegate: sprint` in `managed-defaults.json`); BOARD_VERSION 41 (WO-240)
+- A sprint the orchestrator launches passes no model or effort flag, so it runs on the `sprint` row's pair (else the built-in) unless the operator names one for that launch (WO-240)
+- Stop hook: a board card with an answer that is not closed, or an open owner action, blocks the end of a turn and is named at every prompt until it is acted on and closed (WO-241, from a federated repo's proposal)
+- The hook reads the board's read-only `summary`, never locking an answer; hub homes by their tab (WO-241)
 
 ---
 
 ## v96 — 2026-12-14
 breaking: no
 
-- Canary: the landed-order check no longer counts a merge of an order into another order's branch (`Merge wo-N into wo-M`) as a landing; a merge `into` any other branch still counts. An open order that is parked or says `pending:` is not reported as landed-not-resolved (the `order-pending` advisory still lists it), and the finding names `pending:` for an order landed in part. The skip works in a repo's home copy of the canary, which reads the ledger tool from the installed skill (WO-239, from a federated repo's proposal)
+- Canary: the landed-order check no longer counts a merge of an order into another order's branch (`Merge wo-N into wo-M`) as a landing; a merge `into` any other branch still counts (WO-239, from a federated repo's proposal)
+- An open order that is parked or says `pending:` is not reported as landed-not-resolved (the `order-pending` advisory still lists it); the finding names `pending:` for an order landed in part (WO-239)
+- The skip works in a repo's home copy of the canary, which reads the ledger tool from the installed skill (WO-239)
 
 ---
 
 ## v95 — 2026-12-14
 breaking: no
 
-- Stop hook: advisory findings (stale RESUME, stamp skew, reapable worktree, memory keeper, seam, delegate, capacity) no longer re-open a finished turn; they reach the model at the operator's next message; a blocking ask re-opens at most once per message; a stale RESUME alone asks only for a refresh (WO-236)
-- RESUME: a counted `## Owed` list of single-item records opens the file, edited one record at a time instead of replaced wholesale, read back by a fresh window before new work; expired lines deleted; canary `resume-owed-shape` gates a buried or malformed record, `resume-owed-missing` advises a RESUME without the section; evidence in the order (WO-237)
+- Stop hook: advisory findings (stale RESUME, stamp skew, reapable worktree, memory keeper, seam, delegate, capacity) no longer re-open a finished turn; they reach the model at the operator's next message (WO-236)
+- A blocking ask re-opens at most once per message; a stale RESUME alone asks only for a refresh (WO-236)
+- RESUME: a counted `## Owed` list of single-item records opens the file, edited one record at a time instead of replaced wholesale, read back by a fresh window before new work; expired lines deleted (WO-237)
+- Canary `resume-owed-shape` gates a buried or malformed record; `resume-owed-missing` advises a RESUME without the section (WO-237)
 - Canary: the landed-order check reads every merge message form orchestrators write (`Merge WO-NNN`, `Merge wo-NNN: ...`, `WO-NNN: merge wo-NNN`), slices and merges into a branch excluded (WO-238)
 
 ---
@@ -281,21 +297,14 @@ breaking: no
 ## v67 — 2026-11-21
 breaking: no
 
-- Sprint mode: `scripts/gitos-sprint.py` runs open orders unattended in a visible session that rotates after two compactions; `--autocompact` (500k), `--effort`, `--model`; a sprint log and Stop card on the board's `sprint` tab (WO-137, WO-139)
-- `references/orchestrator/sprint.md`: in a sprint the orchestrator accepts its own verified landing (two pinned safety rules), commits only, never pushes, stops on any outward action (WO-138)
-- Board rule: a single question while the operator is in the window is asked in chat; plans, sends, `claim()` approvals and anything asked while away stay cards (WO-140)
-- `dispatch_guard.same_model` treats a context suffix (`opus[1m]`) as the same model (WO-139); CHANGELOG line length, sprint log command named in `sprint.md` (WO-141)
+- Sprint mode, the sprint's own acceptance rules, single questions in chat (WO-137, WO-138, WO-139, WO-140, WO-141)
 
 ---
 
 ## v66 — 2026-11-20
 breaking: no
 
-- `scripts/cost_report.py`: on request, a repo's session spend split into orchestrator and workers by model, the costliest workers and the dispatch pairs; dollars approximate, shares exact (WO-134)
-- ccusage offered once per machine in the offer round (install, no: gitos's own report, later); never installed unasked (WO-134)
-- Worker turn cap: one cap-only `gitos-implementer` agent definition (`maxTurns` 150, hand back by about 120), laid by scaffold / upgrade step 4w and usable from the next window;
-  model and effort come from the dispatch; canary advisory `agent-no-turn-cap` (WO-135)
-- Per-slice worktrees `wo-NNN-sN`; `select` matches a full model id to its alias (it refused every routed dispatch); system_one scope finds slice branches; unpriced workers listed first in cost_report (WO-136)
+- Cost report, worker turn cap, per-slice worktrees (WO-134, WO-135, WO-136)
 
 ---
 

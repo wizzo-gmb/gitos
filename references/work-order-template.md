@@ -171,7 +171,10 @@ next log, confirm <X>".
 
 On an order that touches a gate, check or filter, add a **negative control** (plant the defect it exists
 to catch and show it go red, (h)) and a **prove the change bit** check (the changed step observably did
-something, (b)). Disciplines: `references/disciplines.md`.]
+something, (b)). Disciplines: `references/disciplines.md`.
+
+Record the full-run time every time the full run is made (wall time, clock named (l), counts); read `references/checks.md`
+when it passes about 10 minutes or the checks look unreliable.]
 
 ## Risk notes
 
@@ -500,6 +503,9 @@ verbatim. Example:
 
 An order that creates or changes a repo's test runner carries the output rule of (p) in its Acceptance: failures only, one
 closing line, the exit code as the verdict.
+
+An Acceptance that runs the full checks records the full-run time every time (wall time, clock named (l), counts); read
+`references/checks.md` when it passes about 10 minutes or the checks look unreliable.
 
 ---
 

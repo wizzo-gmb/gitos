@@ -182,7 +182,7 @@ A rotation never cuts off a live subagent, and it hands the background work over
   survives, which is how `gitos-sprint.py --window` (a new console) and `local_dispatch.py run --detach` start theirs; the same
   sprint started in the session's own shell dies with it, and the sprint driver says so when it finds the session's marker.
 
-At each rotation the driver also runs the memory keeper's check, and its full pass on every fifth (`references/upkeep.md`, *When it runs*).
+At each rotation the driver also runs the memory keeper's check and reads its plan (read only: it applies and posts nothing); the next window's start line says how many suggestions wait and how to review them (`references/upkeep.md`, *When it runs*).
 
 The driver clears both ROTATE files before every launch. After a compaction, the restore hook prints the role's own
 resume file into the window, with the family line (and, in the side assessor, its open asks).

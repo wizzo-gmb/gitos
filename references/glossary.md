@@ -94,6 +94,10 @@ hold the full story.
 The date (`review: YYYY-MM-DD`) a standing rule is looked at again: kept with a new date, retired or made cardinal by the owner. The
 canary advises when it has passed (`rule-review-due`); a rule with no date is never flagged.
 
+**Rejection summary**
+The one card a keeper pass posts listing the suggestions the orchestrator rejected, each with its reason. The owner accepts the
+rejections or raises any row again (`references/upkeep.md`).
+
 **Start-up manifest** / **start-up budget**
 The files a role reads at every start (the orchestrator's RESUME, core rules page and brain index; the side assessor's
 resume file), each with a budget in characters, kept in one table in `canary.py`. A file over its budget is an advisory
@@ -418,6 +422,34 @@ Plant a known effect and confirm the instrument sees it; only then does a null r
 
 **Known-answer test**
 A test that pins a check's arithmetic to a hand-computed verdict, one passing and one blocking case ((a)).
+
+**Full run**
+Every check a repo owns (tests, lint, type checks, build), run once start to finish. Its wall time is recorded in the
+order's Verification every time it is made (`references/checks.md`).
+
+**Scoped checks**
+Only the checks a change can affect, chosen by a rule, with what ran and what was left out recorded. An uncovered path
+runs everything (`references/checks.md`).
+
+**Check map**
+A path-to-checks map in a repo's own tooling, with a coverage check so no tracked path is unmapped; other teams call it a
+gate map. The engine ships none (`references/checks.md`).
+
+**Check baseline**
+A committed list of known failures, each owned by an order; a run is judged "no new failures against it", taken from the
+main branch. It only shrinks (`references/checks.md`). One of the qualified *baselines* below.
+
+**Cadence run**
+A full run on a schedule outside any order, the safety net under scoped checks. A failure it finds is traced to the order
+that left that check out (`references/checks.md`).
+
+**Flaky check**
+A check that gives different results on an unchanged tree. Found by rerunning a failure, never retried until green
+(`references/checks.md`).
+
+**Quarantine**
+A flaky or broken check moved out of the gate: it still runs on the cadence and has an order to fix or delete it
+(`references/checks.md`).
 
 **Acceptance criteria**
 The project's promotion gates, with six properties: precommitted, measurable, evaluated on a hold-out, compared to
