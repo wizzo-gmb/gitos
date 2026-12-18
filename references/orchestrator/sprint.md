@@ -61,7 +61,8 @@ own terminal, on disjoint orders. Differences from the above:
 - **Only your orders.** Each `--orders` entry is claimed by this sprint (`<home>/sprint/claims/WO-NNN.json`) while the driver runs.
   Take no other order.
 - **Landing is a tool.** After you resolve an order on your branch, run `python <skill>/scripts/worktree.py land --wait 600` from
-  the sprint worktree. It first refuses if the main checkout is dirty or off the main branch, then reaps your own merged, clean
+  the sprint worktree; when your start prompt names a land command (the home's `land_via`), run that instead and never `worktree.py land`
+  yourself (its refusal is a Stop card the same way). It first refuses if the main checkout is dirty or off the main branch, then reaps your own merged, clean
   workers, then takes the per-home merge lock (`--wait` waits for another sprint's land), merges the main branch into
   yours, regenerates the indexes, runs the gate (the canary, then the repo's `<home>/sprint-gate.json` command if it has one)
   and fast-forwards the main branch. **A refusal is a Stop card and a stop** (a conflict outside the generated files, a failed

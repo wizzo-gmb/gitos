@@ -470,6 +470,17 @@ def worktree_problems(root: Path, home: Path, sid: str) -> list:
     return [why] if state == "refused" else []
 
 
+def land_via(root: Path, home: Path) -> tuple:
+    """The command this home declares its sprints land with (`<home>/sprint-gate.json` `land_via`, read from the main branch only,
+    WO-244): (argv or None, problem). None and "" when the home declares none; a declaration that is malformed or unreadable is a problem,
+    never a fall back to `worktree.py land`."""
+    import worktree
+    base = main_branch(root)
+    if not base:
+        return None, ""            # no main branch: `worktree_problems` refuses the sprint for it
+    return worktree.read_land_via(root, base, worktree._under(home, root) or ".")
+
+
 def add_worktree(root: Path, path: Path, branch: str, base: str) -> None:
     """Create the worktree: `git worktree add -b <branch> <path> <base>`. Another sprint's `worktree add` or `remove` at the same moment can
     make git refuse (a lock file, a worktree not yet whole): it is tried again (`run_git`), after `clear_partial` has taken away
@@ -844,6 +855,9 @@ def preflight(args, env, root: "Path | None", home: "Path | None", platform: str
     out.extend(sprint_conflicts(home, sid, tuple(args.orders)))
     if sid and root is not None:
         out.extend(worktree_problems(root, home, sid))
+        via_problem = land_via(root, home)[1]
+        if via_problem:
+            out.append(via_problem)
     if sid and not args.orders:
         out.append("--id and --resume need --orders: a named sprint works only the orders it lists")
     marks = slog.open_order_marks(home)
@@ -934,7 +948,7 @@ def resume_prompt(sid: str, home: str, where: str, state: str, stop: str) -> str
 
 
 def start_prompt(skill_dir: Path = SKILL_DIR, orders: tuple = (), sid: str = "", worktree: "Path | None" = None,
-                 home: "Path | None" = None, name: str = "") -> str:
+                 home: "Path | None" = None, name: str = "", land_via: "list | None" = None) -> str:
     """One line, no quote marks: the router, the words `sprint mode`, the rules file, the log command and, once the candidate
     orders are resolved, that list."""
     s = Path(skill_dir).as_posix()
@@ -947,10 +961,18 @@ def start_prompt(skill_dir: Path = SKILL_DIR, orders: tuple = (), sid: str = "",
                   f"so sprint_log.py logs to your own log. The sprint's owner board is $GITOS_SPRINT_HOME/board/board.py: run "
                   f"python $GITOS_SPRINT_HOME/board/board.py for every card and never the board.py of your worktree.")
         if worktree is not None:
-            allow += (f" You work in your own git worktree {Path(worktree).as_posix()} on branch {sprint_branch(sid)}: resolve each order "
-                      f"there and commit it there; an order reaches the main branch only through python {s}/scripts/worktree.py land, "
-                      "never by merging, committing or editing in the main checkout. "
-                      "Land with worktree.py land --wait <seconds>; a land refusal is a Stop card, never a retry loop.")
+            if land_via:
+                cmd = " ".join(" ".join(land_via).replace('"', "").replace("'", "").replace("`", "").split())   # the prompt is one plain line
+                allow += (f" You work in your own git worktree {Path(worktree).as_posix()} on branch {sprint_branch(sid)}: resolve each order "
+                          f"there and commit it there; an order reaches the main branch only through this home's land command, "
+                          "never by merging, committing or editing in the main checkout. "
+                          f"Land with {cmd} from your worktree, and never run worktree.py land yourself; "
+                          "a land refusal is a Stop card, never a retry loop.")
+            else:
+                allow += (f" You work in your own git worktree {Path(worktree).as_posix()} on branch {sprint_branch(sid)}: resolve each order "
+                          f"there and commit it there; an order reaches the main branch only through python {s}/scripts/worktree.py land, "
+                          "never by merging, committing or editing in the main checkout. "
+                          "Land with worktree.py land --wait <seconds>; a land refusal is a Stop card, never a retry loop.")
     if name and home is not None:
         allow += asks_text(name, compact_restore.sprint_dir(home, sid))
     if home is not None and (keeper := keeper_hand_on(home)):
@@ -964,13 +986,13 @@ def start_prompt(skill_dir: Path = SKILL_DIR, orders: tuple = (), sid: str = "",
 
 
 def build_command(claude: str, args, session_id: str, prompt: "str | None" = None, worktree: "Path | None" = None,
-                  home: "Path | None" = None, name: str = "", extra: str = "") -> list:
+                  home: "Path | None" = None, name: str = "", extra: str = "", land_via: "list | None" = None) -> list:
     """The argument list (no shell): the core's, with the sprint's start prompt unless one is given (and `extra` after it: what a fresh
     session after a rotation reads first about the work its predecessor left running), and the session's name and inbox setting
     (`sup.session_flags`) when it has a name."""
     return sup.build_command(claude, args, session_id,
                              prompt or (start_prompt(orders=args.orders, sid=getattr(args, "id", "") or "", worktree=worktree, home=home,
-                                                     name=name) + extra), name=name or None)
+                                                     name=name, land_via=land_via) + extra), name=name or None)
 
 
 # ------------------------------------------------------------------------------------------------ the loop's seams
@@ -1521,6 +1543,9 @@ class Sprint:
 
     # -- one session
     def launch(self):
+        via, via_problem = land_via(self.root, self.home) if self.worktree is not None else (None, "")
+        if via_problem:                          # declared and now unreadable or malformed: the sprint never falls back to `worktree.py land`
+            raise RuntimeError(via_problem)
         sid = str(uuid.uuid4())
         self.sessions.append(sid)
         self.name = self.name or sup.session_name(self.home, session_label(self.sid))
@@ -1536,7 +1561,7 @@ class Sprint:
         extra = compact_restore.resume_inventory_text(self.home, self.gate.state, self.root) if self.rotations else ""
         extra += (" " + self.keeper_note) if self.rotations and self.keeper_note else ""
         extra += (" " + self.resume_note) if not self.rotations and self.resume_note else ""
-        cmd = build_command(self.claude, self.args, sid, worktree=self.worktree, extra=extra, home=self.home, name=self.name)
+        cmd = build_command(self.claude, self.args, sid, worktree=self.worktree, extra=extra, home=self.home, name=self.name, land_via=via)
         proc = self.ops.launch(cmd, self.session_env())
         self.live = proc
         return proc, sid

@@ -99,7 +99,7 @@ terminal posts none.
   refused when another live sprint holds one of its orders, or when its own `STATE.md` is unfolded. Another sprint's unfolded
   state does not block it. A claim whose process is gone (or whose pid now belongs to another process) is stale: a new sprint
   takes it over and says so in its `STATE.md`, and the canary reports it (`sprint-claim-stale`).
-- **Landing.** The session lands each resolved order with `worktree.py land --wait S`. First `land` checks that the main checkout
+- **Landing.** The session lands each resolved order with `worktree.py land --wait S` (or, when the home declares `"land_via": ["argv", ...]` in `<home>/sprint-gate.json`, read from the main branch only, with that command, which must end in `worktree.py land`; the start prompt names it and a malformed declaration refuses the sprint). First `land` checks that the main checkout
   is on the main branch and has no changed tracked file the fast-forward would change (a changed file the landing leaves alone does not
   refuse; git that cannot say refuses), and refuses at once if not (before the lock and the gate). It then reaps the sprint's own
   merged, clean workers, so the canary does not meet them. Under the per-home merge lock

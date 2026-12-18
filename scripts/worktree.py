@@ -1662,30 +1662,60 @@ def _tail(text, n=25):
     return "\n".join("    " + ln for ln in lines[-n:])
 
 
-def read_gate(main_root, mbranch, home_rel):
-    """The declared gate command `<home>/sprint-gate.json` `{"command": [...], "timeout_s": N}` as the main branch has it (`git show`:
-    never the sprint's own copy, which the sprint could have rewritten to pass). -> (command or None, timeout, problem). No file on the
-    main branch is no gate; a file that is not that shape, or one git cannot read, is a problem, never a skipped gate."""
+def _read_gate_file(main_root, mbranch, home_rel):
+    """`<home>/sprint-gate.json` as the main branch has it (`git show`: never the sprint's own copy, which the sprint could have rewritten).
+    -> (parsed JSON or None, label, problem). No file on the main branch is (None, label, ""); one git cannot read, or that is not JSON, is a
+    problem."""
     rel = GATE_FILE if home_rel in ("", ".") else f"{home_rel}/{GATE_FILE}"
     label = f"{mbranch}:{rel}"
     rc, listed, err = git(main_root, "ls-tree", "--name-only", mbranch, "--", rel)
     if rc != 0:
-        return None, 0, f"{label} could not be looked up ({(err or 'git gave no reason').strip().splitlines()[0]})"
+        return None, label, f"{label} could not be looked up ({(err or 'git gave no reason').strip().splitlines()[0]})"
     if not listed.strip():
-        return None, 0, ""
+        return None, label, ""
     rc, text, err = git(main_root, "show", label)
     if rc != 0:
-        return None, 0, f"{label} could not be read ({(err or 'git gave no reason').strip().splitlines()[0]})"
+        return None, label, f"{label} could not be read ({(err or 'git gave no reason').strip().splitlines()[0]})"
     try:
-        data = json.loads(text.lstrip(chr(0xFEFF)))
+        return json.loads(text.lstrip(chr(0xFEFF))), label, ""
     except ValueError as e:
-        return None, 0, f"{label} is not valid JSON ({str(e).splitlines()[0] if str(e) else 'unreadable'})"
+        return None, label, f"{label} is not valid JSON ({str(e).splitlines()[0] if str(e) else 'unreadable'})"
+
+
+def read_gate(main_root, mbranch, home_rel):
+    """The declared gate command `<home>/sprint-gate.json` `{"command": [...], "timeout_s": N}` as the main branch has it (`git show`:
+    never the sprint's own copy, which the sprint could have rewritten to pass). -> (command or None, timeout, problem). No file on the
+    main branch is no gate; a file that is not that shape, or one git cannot read, is a problem, never a skipped gate. A file that declares
+    `land_via` and no `command` is no gate either (WO-244: a home may have a queue and no extra gate)."""
+    data, label, problem = _read_gate_file(main_root, mbranch, home_rel)
+    if problem:
+        return None, 0, problem
+    if data is None:
+        return None, 0, ""
+    if isinstance(data, dict) and "land_via" in data and "command" not in data:
+        return None, 0, ""
     cmd, t = (data.get("command"), data.get("timeout_s", GATE_DEFAULT_S)) if isinstance(data, dict) else (None, None)
     if not (isinstance(cmd, list) and cmd and all(isinstance(c, str) and c for c in cmd)):
         return None, 0, f'{label} needs "command": a non-empty list of strings'
     if isinstance(t, bool) or not isinstance(t, (int, float)) or t <= 0:
         return None, 0, f'{label}: "timeout_s" must be a positive number'
     return cmd, float(t), ""
+
+
+def read_land_via(main_root, mbranch, home_rel):
+    """The command a home declares its sprints land with, `<home>/sprint-gate.json` `{"land_via": ["argv", ...]}`, as the main branch has it
+    (WO-244; main branch only, like the gate). -> (argv or None, problem). No file, or no `land_via` in it, is (None, ""): the sprint lands
+    with `worktree.py land`. A `land_via` that is not a non-empty list of non-empty strings, or a file that cannot be read, is a problem,
+    never a fallback to `land`. The engine does not inspect the command."""
+    data, label, problem = _read_gate_file(main_root, mbranch, home_rel)
+    if problem:
+        return None, problem
+    if not isinstance(data, dict) or "land_via" not in data:
+        return None, ""
+    via = data["land_via"]
+    if not (isinstance(via, list) and via and all(isinstance(c, str) and c.strip() for c in via)):
+        return None, f'{label} "land_via" must be a non-empty list of non-empty strings'
+    return via, ""
 
 
 def _paths_between(root, *revs):

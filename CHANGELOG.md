@@ -22,6 +22,14 @@ version exists in the range `(min_compatible_engine, target_version]`.
 
 ---
 
+## v99 — 2026-12-17
+breaking: no
+
+- Sprints: a home may declare `"land_via": [argv]` in `sprint-gate.json`, read from the main branch only; a named sprint's start prompt names it (WO-244, from a federated repo's proposal)
+- A sprint with `land_via` never runs `worktree.py land` itself; a malformed one refuses the sprint (WO-244)
+
+---
+
 ## v98 — 2026-12-16
 breaking: no
 
@@ -287,10 +295,7 @@ breaking: no
 ## v68 — 2026-11-21
 breaking: no
 
-- Board: `BOARD_VERSION` 5 so every home's `board.py` refreshes on upgrade; a gate pins the board's content to its version (WO-142)
-- Sprint order eligibility: `--orders` allowlist; without it only orders marked `sprint: ready`; six repo-agnostic criteria, an ineligible order is skipped; a repo's declared `worktrees.json` branches count as progress (WO-143)
-- `references/orchestrator/sprint-prep.md`: "prepare for sprint" in a normal window settles in-flight work, records the repo's operator-only rules, marks orders ready and hands over the command (WO-143)
-- Sprint driver refuses a malformed input it reads and reports it back (RESUME "Sprint refused" note; canary `sprint-mark-unknown`, `worktree-layout-unparseable`); the order template's role line no longer carries heading text (WO-144)
+- Board version pin, sprint order eligibility, sprint-prep, sprint driver refusals (WO-142, WO-143, WO-144)
 
 ---
 

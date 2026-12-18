@@ -202,7 +202,7 @@ def sprint_refused(path: str, sprint) -> bool:
 def sprint_refusal(path: str, sid: str) -> dict:
     reason = (f"gitos slice_guard: sprint {sid} edits only inside its own worktree, its workers' area and its sprint/{sid}/ folder "
               f"when the file is in this repository, and {path} is in the main checkout, another worktree or the main home. Edit the "
-              f"same file in your sprint worktree ($GITOS_SPRINT_WORKTREE); the main branch gets it through `worktree.py land`, never "
+              f"same file in your sprint worktree ($GITOS_SPRINT_WORKTREE); the main branch gets it through the sprint's land (`worktree.py land`, or the land command your start prompt names), never "
               f"by an edit in the main checkout.")
     return {"hookSpecificOutput": {"hookEventName": EVENT, "permissionDecision": "deny",
                                    "permissionDecisionReason": reason}}
