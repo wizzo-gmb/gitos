@@ -638,7 +638,7 @@ def migrate_board(home: Path, write: bool, out=print, report: "dict | None" = No
                         n_res += 1
                         f = wod / "resolved" / cn._wo_files(wod / "resolved")[0][rid][0]
                         cells = [c.strip() for c in ln.strip().strip("|").split("|")] if ln.strip().startswith("|") else []
-                        vers = [int(v) for v in cn.VERSION_IN_CELL_RE.findall(cells[2])] if len(cells) > 2 else []
+                        vers = cn.cell_versions(cells[2]) if len(cells) > 2 else []
                         meta = cn.parse_frontmatter(_read(f) or "") or {}
                         if vers and max(vers) >= cn.LOOSE_ENDS_FROM_VERSION and not (meta.get("released") or _landed_version(meta)):
                             stamps.append((f, max(vers)))

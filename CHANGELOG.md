@@ -1,7 +1,7 @@
 # GitOS engine — CHANGELOG
 
-One entry per `VERSION` bump (the integer in `VERSION` at the repo root is the engine
-version; each bump adds exactly one entry here, newest first). An entry is its header, its `breaking:` line, an `audit:` line for each audit the version adds and one
+One entry per `VERSION` bump (the number in `VERSION` at the repo root is the engine
+version, written `v1.00` from release 100 (WO-246); each bump adds exactly one entry here, newest first). An entry is its header, its `breaking:` line, an `audit:` line for each audit the version adds and one
 line per change naming its order (`- Owner board in every home (WO-122)`); the detail is in the order file and the release commit.
 
 **Bump rule.** `VERSION` increments by +1 on any change to engine *directives* (the
@@ -19,6 +19,15 @@ profile-facing interface, so an un-migrated repo would behave incorrectly. `brea
 additive (new directives/capabilities that don't invalidate existing ones). The `upgrade`
 flow reads these flags: an upgrade crosses a breaking boundary iff some `breaking: yes`
 version exists in the range `(min_compatible_engine, target_version]`.
+
+---
+
+## v1.00 — 2026-12-18
+breaking: no
+
+- Version format: release 100 is written `v1.00` (major*100 + two-digit minor); every reader parses both forms to the same integer, stamps stay integers (WO-246)
+- Managed orchestrator starts each session with Remote Control on; `--no-remote-control` or the board's Orchestrator-row checkbox (`remote_control: false`) turns it off; board 42 (WO-245, from a federated repo's proposal)
+- The release sync's version banner and the CHANGELOG-shape gate read `v1.00` (WO-247)
 
 ---
 

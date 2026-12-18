@@ -824,7 +824,7 @@ def check_brainmeta(home: Path, installed: int | None) -> tuple[list[dict], list
                                        "stamp the installed version"})
     elif ev > installed:
         stamp_items.append({"kind": "stamp-ahead", "stamp": ev, "installed": installed,
-                            "finding": f"engine_version={ev} ahead of installed skill VERSION={installed} "
+                            "finding": f"engine_version={ev} ahead of installed skill VERSION={format_version(installed)} "
                                        f"-> impossible state; re-stamp {installed} or update the skill install"})
     # ev <= installed -> OK (behind just means an upgrade is pending)
     return counts_items, stamp_items, None
@@ -1023,10 +1023,33 @@ def check_anchor(claude_path: Path) -> list[dict]:
     return items
 
 
+# A release number is an integer inside (`1.00` = 100, `1.07` = 107, `2.00` = 200: major * 100 + a two-digit minor) and
+# is written either as that plain integer (`99`, the form before release 100) or dotted (`1.00`). Every `VERSION` reader
+# parses both to the same integer, so a stamp and a comparison never see the written form. A leading `v` is tolerated.
+VERSION_TEXT_RE = re.compile(r"[vV]?(\d+)(?:\.(\d{2}))?")
+
+
+def parse_version(text: object) -> "int | None":
+    """`99`, `1.00`, `v1.00`, `1.07` -> 99, 100, 100, 107; anything else (`1.0`, `1.2.3`, prose, empty) -> None."""
+    m = VERSION_TEXT_RE.fullmatch(text.strip()) if isinstance(text, str) else None
+    if m is None:
+        return None
+    return int(m.group(1)) if m.group(2) is None else int(m.group(1)) * 100 + int(m.group(2))
+
+
+def format_version(n: int, prefix: str = "") -> str:
+    """How a person reads a release number: 100 and up as `v1.00`, below 100 as today (`99`, or `<prefix>99`)."""
+    return f"v{n // 100}.{n % 100:02d}" if n >= 100 else f"{prefix}{n}"
+
+
+def cell_versions(text: str) -> "list[int]":
+    """The release numbers a table cell or front-matter value names (`v99`, `v1.00`), as integers."""
+    return [parse_version(v) for v in VERSION_IN_CELL_RE.findall(text)]
+
+
 def _int_file(path: Path) -> "int | None":
-    """The integer in a one-line file (`VERSION`), or None."""
-    raw = (_read(path) or "").strip()
-    return int(raw) if raw.isdigit() else None
+    """The release number in a one-line file (`VERSION`), or None."""
+    return parse_version(_read(path) or "")
 
 
 def _home_stamp(home: Path) -> "int | None":
@@ -1106,7 +1129,7 @@ def check_tools(home: Path, skill_dir: Path | None) -> tuple[list[dict], str | N
         if not same_tool(home_bytes, skill_bytes) and forked:
             items.append({"kind": "tool-locally-edited", "advisory": True, "tool": name,
                           "finding": f"<home>/{TOOL_HOME_DIR}/{name} differs from the installed skill's copy "
-                                     f"({TOOL_SRC_DIR}/{name}) and the home is stamped at engine v{stamp}, so it is a "
+                                     f"({TOOL_SRC_DIR}/{name}) and the home is stamped at engine {format_version(stamp, 'v')}, so it is a "
                                      f"local edit, not an older copy -> `/gitos upgrade` replaces it with the engine's "
                                      f"(the prior bytes stay in git): re-apply the edit after an upgrade, or move it "
                                      f"out of the engine's tool"})
@@ -3219,7 +3242,7 @@ PLACEHOLDER_TRIGGER_RE = re.compile(
 PROMOTION_RE = re.compile(r"(?:→|->)\s*WO-(\d{3})(?!\d)")
 ADJ_WO_RE = re.compile(r"(?:→|->)\s*WO-(\d{3})(?!\d)")
 ADJ_P_RE = re.compile(r"(?:→|->)\s*(P\d+)\b")
-VERSION_IN_CELL_RE = re.compile(r"\bv(\d+)\b", re.IGNORECASE)
+VERSION_IN_CELL_RE = re.compile(r"\bv(\d+(?:\.\d{2})?)\b", re.IGNORECASE)   # `v99`, `v1.00`; `cell_versions` makes the integers
 
 
 # The loose-ends LIST (WO-093): `<home>/loose-ends.md`, one table `| ID | Added | Source | Item | State |`
@@ -3827,13 +3850,13 @@ def check_loose_ends(home: Path, today: "date | None" = None) -> tuple[list[dict
     for row in (_table_rows(res_block) or []) if res_block is not None else []:
         nnn = clean_cell(row[0]) if row else ""
         if NNN_RE.fullmatch(nnn) and len(row) >= 3:
-            res_ver[nnn] = [int(v) for v in VERSION_IN_CELL_RE.findall(row[2])]
+            res_ver[nnn] = cell_versions(row[2])
     res_files, _bad = _wo_files(home / "work-orders" / "resolved")
     for nnn, names in res_files.items():
         meta = parse_frontmatter(_read(home / "work-orders" / "resolved" / names[0]) or "") or {}
         stamp = meta.get("released") or meta.get("landed") or ""
         if isinstance(stamp, str) and VERSION_IN_CELL_RE.search(stamp):
-            res_ver[nnn] = [int(v) for v in VERSION_IN_CELL_RE.findall(stamp)]
+            res_ver[nnn] = cell_versions(stamp)
     for nnn in sorted(res_ver):
         vers = res_ver[nnn]
         if not vers or max(vers) < LOOSE_ENDS_FROM_VERSION:
@@ -4265,13 +4288,12 @@ def run(home: Path, skill_dir: Path | None, today: date, stale_days: int = 90,
         skip("stamp", "no skill install found")
         skip("lenses:global", "no skill install found")
     else:
-        raw = _read(skill_dir / "VERSION")
-        v = raw.strip() if raw else ""
-        if v.isdigit():
-            r["installed_version"] = int(v)
+        v = _int_file(skill_dir / "VERSION")
+        if v is not None:
+            r["installed_version"] = v
         else:
             r["stamp"].append({"kind": "skill-version-unparseable",
-                               "finding": f"no readable integer VERSION under {skill_dir} -> "
+                               "finding": f"no readable VERSION (`99` or `1.00`) under {skill_dir} -> "
                                           "point --skill-dir at a skill install"})
 
     # ledger + dead links
@@ -4607,7 +4629,7 @@ def print_report(r: dict) -> None:
     # remembered to call a renderer.
     r = _emit_federation(r, machine=False)
     v = r["installed_version"]
-    suffix = f"(installed VERSION {v})" if v is not None else "(no skill install found)"
+    suffix = f"(installed VERSION {format_version(v)})" if v is not None else "(no skill install found)"
     if "family" in r:
         print(family_line(r["family"]))
     print(f"canary - {r['home']}  {suffix}\n")

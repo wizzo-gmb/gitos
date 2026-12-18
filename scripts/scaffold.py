@@ -50,11 +50,22 @@ ASSETS = SKILL_DIR / "assets"
 ROLES = ("inception", "orchestrator", "diagnostic", "assessor")
 
 
+VERSION_TEXT_RE = re.compile(r"[vV]?(\d+)(?:\.(\d{2}))?")
+
+
+def parse_version(text: str) -> "int | None":
+    """A release number as the integer it is stamped as: `99`, `1.00` (= 100), `v1.07` (= 107); else None."""
+    m = VERSION_TEXT_RE.fullmatch(text.strip())
+    if m is None:
+        return None
+    return int(m.group(1)) if m.group(2) is None else int(m.group(1)) * 100 + int(m.group(2))
+
+
 def engine_version() -> "int | None":
-    """The engine's ENGINE_VERSION from the skill's VERSION file (None if unreadable)."""
+    """The engine's ENGINE_VERSION from the skill's VERSION file, as an integer (None if unreadable)."""
     try:
-        return int((SKILL_DIR / "VERSION").read_text(encoding="utf-8").strip())
-    except (OSError, ValueError):
+        return parse_version((SKILL_DIR / "VERSION").read_text(encoding="utf-8"))
+    except OSError:
         return None
 
 

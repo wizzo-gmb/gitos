@@ -698,14 +698,17 @@ def session_flags(name: "str | None") -> list:
     return ["--name", name, "--settings", INBOUND_SETTINGS] if name else []
 
 
-def build_command(claude: str, args, session_id: str, prompt: str, name: "str | None" = None) -> list:
+def build_command(claude: str, args, session_id: str, prompt: str, name: "str | None" = None, remote_control: bool = False) -> list:
     """The argument list (no shell). The prompt comes first so that the variadic --add-dir cannot swallow it. No permission mode
-    is ever passed (the operator's own applies). With a `name`: the session name and the inbox setting (`session_flags`)."""
+    is ever passed (the operator's own applies). With a `name`: the session name and the inbox setting (`session_flags`). With
+    `remote_control`: bare `--remote-control`, last, so its optional name argument can never swallow a following value."""
     cmd = [claude, prompt,
            "--model", args.model, "--effort", args.effort,
            "--autocompact", str(args.autocompact), "--session-id", session_id, *session_flags(name)]
     for d in args.add_dir:
         cmd += ["--add-dir", str(d)]
+    if remote_control:
+        cmd.append("--remote-control")
     return cmd
 
 
@@ -1093,6 +1096,7 @@ MANAGED_DEFAULTS_FILE = "managed-defaults.json"      # the repo's per-role defau
 MANAGED_ROLES = ("sprint", "orchestrator", "assessor")
 MANAGED_DEFAULT_KEYS = ("autocompact", "effort", "model")
 DELEGATE_KEY = "delegate"                              # the orchestrator row's opt-in beside the three settings: `sprint` sends builds to named sprints; the board's Managed sessions section sets it
+REMOTE_CONTROL_KEY = "remote_control"                 # the orchestrator row's opt-out: the one stored value is false (no `--remote-control`); absent means the built-in, on
 PARALLELISM_KEY = "parallelism"                        # the orchestrator row's builder count (2..8): the Stop hook names ready slices while fewer builders run; not a board field
 ROLE_BUILTIN_MODEL = {"sprint": DEFAULT_MODEL, "orchestrator": DEFAULT_MODEL, "assessor": "fable"}   # gitos-assessor.py's DEFAULT_MODEL is the same value
 SETTING_SOURCE = "repo setting"                       # what a log line calls a value that came from the defaults file
@@ -1201,20 +1205,24 @@ def read_defaults_doc(home: Path) -> "tuple[dict | None, str]":
 
 def row_values(row, name: str, role: str) -> "tuple[dict, str]":
     """One row of the defaults file -> ({autocompact (tokens), effort, model} of those it sets, "") or ({}, why it is unusable). The
-    orchestrator row may also hold `delegate: "sprint"` and `parallelism` (an integer 2..8), returned as is; any other value, or either
-    key on another role, is refused."""
+    orchestrator row may also hold `delegate: "sprint"`, `remote_control: false` and `parallelism` (an integer 2..8), returned as is; any
+    other value, or any of the keys on another role, is refused."""
     if not isinstance(row, dict):
         return {}, f"{name}: the {role} row is not an object"
     for key in row:
-        if key in (DELEGATE_KEY, PARALLELISM_KEY) and role != "orchestrator":
+        if key in (DELEGATE_KEY, REMOTE_CONTROL_KEY, PARALLELISM_KEY) and role != "orchestrator":
             return {}, f"{name}: the {role} row has {key}, which only the orchestrator row takes"
-        if key not in MANAGED_DEFAULT_KEYS and key not in (DELEGATE_KEY, PARALLELISM_KEY):
+        if key not in MANAGED_DEFAULT_KEYS and key not in (DELEGATE_KEY, REMOTE_CONTROL_KEY, PARALLELISM_KEY):
             return {}, f"{name}: the {role} row has {plain_line(key)[:40]}, which is not a setting ({', '.join(MANAGED_DEFAULT_KEYS)})"
     out: dict = {}
     if DELEGATE_KEY in row:
         if row[DELEGATE_KEY] != "sprint":
             return {}, f"{name}: the {role} row has a bad {DELEGATE_KEY} ({plain_line(row[DELEGATE_KEY])[:40]}): the only value is sprint"
         out[DELEGATE_KEY] = "sprint"
+    if REMOTE_CONTROL_KEY in row:
+        if row[REMOTE_CONTROL_KEY] is not False:
+            return {}, f"{name}: the {role} row has a bad {REMOTE_CONTROL_KEY} ({plain_line(row[REMOTE_CONTROL_KEY])[:40]}): the only value is false"
+        out[REMOTE_CONTROL_KEY] = False
     if PARALLELISM_KEY in row:
         n = row[PARALLELISM_KEY]
         if isinstance(n, bool) or not isinstance(n, int) or not 2 <= n <= 8:
@@ -1292,7 +1300,7 @@ def defaults_check(home: Path, role: str, row: "dict | None" = None) -> list:
 
 def defaults_text(row: dict) -> dict:
     """A row as the file holds it: autocompact as token text (`500k`), effort and model as given."""
-    return {k: (tokens_text(row[k]) if k == "autocompact" else row[k]) for k in (*MANAGED_DEFAULT_KEYS, DELEGATE_KEY, PARALLELISM_KEY) if k in row}
+    return {k: (tokens_text(row[k]) if k == "autocompact" else row[k]) for k in (*MANAGED_DEFAULT_KEYS, DELEGATE_KEY, REMOTE_CONTROL_KEY, PARALLELISM_KEY) if k in row}
 
 
 def defaults_status(home: Path) -> dict:
@@ -1346,7 +1354,7 @@ def defaults_merge(home: Path, change: dict) -> "tuple[dict | None, dict]":
             refused[role] = [f"the {role} row is not an object"]
         else:
             for key, value in edit.items():
-                if key not in (*MANAGED_DEFAULT_KEYS, DELEGATE_KEY):
+                if key not in (*MANAGED_DEFAULT_KEYS, DELEGATE_KEY, REMOTE_CONTROL_KEY):
                     refused[role] = [f"{plain_line(key)[:40]} is not a setting ({', '.join(MANAGED_DEFAULT_KEYS)})"]
                 elif value is None:
                     rows[role].pop(key, None)
@@ -1459,11 +1467,12 @@ class ManagedWindow:
 
     def __init__(self, args, root: Path, home: Path, env, ops: Ops, claude: str, *, role: str, prompt, sources: "dict | None" = None,
                  extra_env: "dict | None" = None, rotation_problems=None, prog: "str | None" = None, name: "str | None" = None,
-                 lock_info: "dict | None" = None):
+                 lock_info: "dict | None" = None, remote_control: "bool | None" = None):
         self.args, self.root, self.home, self.env, self.ops, self.claude = args, root, home, env, ops, claude
         self.role, self.prompt, self.sources = role, prompt, sources or {}
         self.extra_env, self.rotation_problems = extra_env or {}, rotation_problems
         self.name, self.lock_info = name, lock_info
+        self.remote_control = remote_control              # None: this role has no such setting (not passed, not logged); else whether `--remote-control` is passed
         self.prog = prog or f"gitos-{role}"
         self.rotate_file = compact_restore.managed_file(home, "ROTATE", role)
         self.pending_file = compact_restore.managed_file(home, "ROTATE-PENDING", role)
@@ -1497,7 +1506,8 @@ class ManagedWindow:
         return project_log_dir(self.root, self.env) / f"{sid}.jsonl"
 
     def start_text(self, sid: str) -> str:
-        return (f"start role={self.role} {effective_text(self.args, self.sources)} session={sid}"
+        rc = "" if self.remote_control is None else f" remote-control={'on' if self.remote_control else 'off'} ({self.sources.get(REMOTE_CONTROL_KEY, 'built-in')})"
+        return (f"start role={self.role} {effective_text(self.args, self.sources)}{rc} session={sid}"
                 + "".join(f" {k}={v}" for k, v in (self.lock_info or {}).items()))
 
     def launch(self):
@@ -1512,7 +1522,7 @@ class ManagedWindow:
         if self.rotations:                        # a fresh window reads the checkpoint's background inventory first
             text += compact_restore.resume_inventory_text(self.home, self.gate.state, self.root)
             text += (" " + self.keeper_note) if self.keeper_note else ""
-        proc = self.ops.launch(build_command(self.claude, self.args, sid, text, self.name), self.session_env())
+        proc = self.ops.launch(build_command(self.claude, self.args, sid, text, self.name, bool(self.remote_control)), self.session_env())
         self.live = proc
         return proc, sid
 

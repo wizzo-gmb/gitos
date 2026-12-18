@@ -189,13 +189,20 @@ def _short(text: str, n: int = EVIDENCE_MAX) -> str:
     return cut + "..."
 
 
+def _format_version(v: object) -> str:
+    """A stamp as a person reads it: an integer from 100 up as `v1.00` (major * 100 + a two-digit minor), else `vN`."""
+    if isinstance(v, int) and not isinstance(v, bool) and v >= 100:
+        return f"v{v // 100}.{v % 100:02d}"
+    return f"v{v}"
+
+
 def _engine_version(home: Path) -> str:
-    """The brain's engine-version stamp as `vN`; "" when the home has none."""
+    """The brain's engine-version stamp as `vN` (`v1.00` from release 100); "" when the home has none."""
     try:
         v = json.loads((home / "brain" / ".brainmeta.json").read_text(encoding="utf-8")).get("engine_version")
     except (OSError, ValueError, AttributeError):
         return ""
-    return f"v{v}" if isinstance(v, (int, str)) and str(v).strip() else ""
+    return _format_version(v) if isinstance(v, (int, str)) and str(v).strip() else ""
 
 
 def board_name(raw: str, home: Path) -> str:

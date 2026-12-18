@@ -353,12 +353,12 @@ function modelPick(draft, builtin, label, changed) {
 class Sessions extends Section {
   constructor() {
     super("sessions", "managed-defaults.json · gitos_supervisor.py defaults", { title: "Managed sessions", hint: "Defaults when you launch with no flags. A command-line flag always wins. A run reads these once at launch and keeps them through every rotation, so an edit applies to the next run. An empty field is the built-in.", note: "A save is checked by the drivers' own preflight and refused with their sentence." });
-    this.reset = h("button", { class: "btn", type: "button", onclick: () => { for (const [r] of ROLE_ROWS) for (const k of ROLE_KEYS) this.draft[r][k] = ""; this.draft.orchestrator.delegate = false; this.draw(); } }, "Reset to built-in");
+    this.reset = h("button", { class: "btn", type: "button", onclick: () => { for (const [r] of ROLE_ROWS) for (const k of ROLE_KEYS) this.draft[r][k] = ""; this.draft.orchestrator.delegate = false; this.draft.orchestrator.remote_control = true; this.draw(); } }, "Reset to built-in");
     this.el.querySelector(".st-actions").insertBefore(this.reset, this.revert);
   }
   fresh() {
     const rows = {};
-    for (const [r] of ROLE_ROWS) { const s = (this.data.rows || {})[r] || {}; rows[r] = { autocompact: s.autocompact || "", model: s.model || "", effort: s.effort || "", delegate: r === "orchestrator" && s.delegate === "sprint" }; }
+    for (const [r] of ROLE_ROWS) { const s = (this.data.rows || {})[r] || {}; rows[r] = { autocompact: s.autocompact || "", model: s.model || "", effort: s.effort || "", delegate: r === "orchestrator" && s.delegate === "sprint", remote_control: r !== "orchestrator" || s.remote_control !== false }; }
     return rows;
   }
   diff() {
@@ -367,6 +367,7 @@ class Sessions extends Section {
       const ch = {};
       for (const k of ROLE_KEYS) { const v = (this.draft[r][k] || "").trim(); if (v !== base[r][k]) ch[k] = v || null; }
       if (r === "orchestrator" && !!this.draft[r].delegate !== base[r].delegate) ch.delegate = this.draft[r].delegate ? "sprint" : null;
+      if (r === "orchestrator" && !!this.draft[r].remote_control !== base[r].remote_control) ch.remote_control = this.draft[r].remote_control ? null : false;
       if (Object.keys(ch).length) out[r] = ch;
     }
     return Object.keys(out).length ? { rows: out } : null;
@@ -385,7 +386,10 @@ class Sessions extends Section {
         : h("div", { class: "st-check" }, h("span", { class: "st-tag", style: { color: "var(--c-held)" } }, "refused"), h("small", { class: "muted" }, c.problems.join(" ")));
       const dg = r !== "orchestrator" ? null : h("div", null, h("label", { class: "small" }, h("input", { type: "checkbox", "aria-label": "Delegate builds to sprints", checked: !!draft.delegate,
         onchange: (e) => { draft.delegate = e.target.checked; this.refresh(); } }), " Delegate builds to sprints"),
-        h("small", { class: "muted" }, "Off unless ticked. A sprint self-accepts its verified landings."));
+        h("small", { class: "muted" }, "Off unless ticked. A sprint self-accepts its verified landings."),
+        h("label", { class: "small" }, h("input", { type: "checkbox", "aria-label": "Start with Remote Control", checked: !!draft.remote_control,
+          onchange: (e) => { draft.remote_control = e.target.checked; this.refresh(); } }), " Start with Remote Control"),
+        h("small", { class: "muted" }, "Lets other machines and orchestrators reach this window."));
       return h("tr", null, h("td", null, h("b", null, label), h("br"), h("small", { class: "muted" }, script), dg), h("td", null, ac), h("td", null, md), h("td", null, ef), h("td", null, check));
     });
     return h("div", null, h("div", { class: "st-scroll" }, h("table", { class: "st-table" }, h("thead", null, h("tr", null, ["Session", "Autocompact", "Model", "Effort", "Saved values pass?"].map((t) => h("th", null, t)))), h("tbody", null, rows))),

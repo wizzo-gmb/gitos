@@ -2,7 +2,7 @@
 """gitos-orchestrator.py - run the repo's orchestrator in a visible Claude window that rotates itself. Standard library only.
 
     python gitos-orchestrator.py [REPO] [--autocompact TOKENS] [--effort LEVEL] [--model MODEL] [--add-dir DIR ...]
-                                 [--max-rotations N] [--window]
+                                 [--max-rotations N] [--no-remote-control] [--window]
 
 Run it in a Windows terminal, or add --window to get it in a new visible PowerShell window. It launches an interactive Claude session
 in the repo root, the same orchestrator the operator would open by hand, and the operator works in it. The driver only keeps its
@@ -20,6 +20,7 @@ discovery, the preflight, the launch, the close, the lock) are in `gitos_supervi
 
 Defaults: --autocompact 500k, --effort medium, --model opus, --max-rotations 20; a row `orchestrator` of `<home>/managed-defaults.json`
 (when that file exists) replaces the first three, and a flag beats both; the row's `delegate: sprint` is given to the session as GITOS_DELEGATE. They are read once per run and kept through every rotation.
+Every session starts with Remote Control on (bare `--remote-control`, last on the command line); `--no-remote-control` or the row's `remote_control: false` turns it off.
 Permission mode is never passed (the operator's own setting applies) and no permission-bypass flag is ever passed.
 Exit status: 0 the operator ended the session, 1 an error, an interruption or the rotation cap, 2 nothing was launched.
 """
@@ -46,6 +47,8 @@ def parse_args(argv=None) -> argparse.Namespace:
     ap = argparse.ArgumentParser(prog="gitos-orchestrator.py", description=__doc__.split("\n")[0])
     ap.add_argument("repo", nargs="?", default=None, help="the repo root (default: the current directory)")
     sup.add_session_options(ap, unit="window")
+    ap.add_argument("--no-remote-control", action="store_true",
+                    help="do not start the session with Remote Control (default: on, so other machines and orchestrators can reach the window)")
     sup.add_window_option(ap, unit="window")
     a = ap.parse_args(argv)
     a.argv = list(sys.argv[1:] if argv is None else argv)
@@ -107,6 +110,15 @@ def launch_window(args, root: Path, env) -> int:
                              options=LONG_OPTIONS, drop_env=(*sup.SPRINT_MARKERS, *sup.MANAGED_MARKERS), prog=PROG)
 
 
+def remote_control_choice(args, row: dict) -> "tuple[bool, str]":
+    """Whether the session starts with Remote Control, and where that came from: the flag, then the row's `remote_control: false`, then the built-in (on)."""
+    if args.no_remote_control:
+        return False, "flag"
+    if sup.REMOTE_CONTROL_KEY in row:
+        return False, sup.SETTING_SOURCE
+    return True, "built-in"
+
+
 def main(argv=None, env=None, ops_factory=None) -> int:
     args = parse_args(argv)
     env = dict(os.environ if env is None else env)
@@ -115,6 +127,7 @@ def main(argv=None, env=None, ops_factory=None) -> int:
     env = sup.claude_on_path(env, claude)
     row, defaults_problem = sup.managed_defaults(home, ROLE) if home is not None else ({}, "")
     sources = sup.apply_defaults(args, row, LONG_OPTIONS)
+    remote_control, sources[sup.REMOTE_CONTROL_KEY] = remote_control_choice(args, row)
     advisory = sup.path_advisory_line()
     if advisory:
         print(f"{PROG}: {advisory}", file=sys.stderr)
@@ -129,7 +142,7 @@ def main(argv=None, env=None, ops_factory=None) -> int:
     ops = (ops_factory or sup.Ops)(root, home, env, claude)
     name = sup.session_name(home, ROLE)
     return sup.ManagedWindow(args, root, home, env, ops, claude, role=ROLE, prompt=prompt_for, sources=sources, prog=PROG, name=name,
-                             lock_info={"name": name},
+                             lock_info={"name": name}, remote_control=remote_control,
                              extra_env={compact_restore.DELEGATE_ENV: row[sup.DELEGATE_KEY]} if sup.DELEGATE_KEY in row else None).run()
 
 

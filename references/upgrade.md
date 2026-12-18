@@ -536,6 +536,8 @@ with 4p. Report the pages kept, cut, deleted and unsure (the unsure ones by name
 Write the skill's `ENGINE_VERSION` back as the repo's `engine_version`:
 `<home>/brain/.brainmeta.json` (`engine_version` field) for a repo with a brain, else
 `<home>/HANDOFF.md`. Then run `python <SKILL_DIR>/scripts/ledger_index.py <home>` (the board header names the stamp).
+The `VERSION` file may read `99` or, from release 100, `1.00` (`1.07` is 107, `2.00` is 200); the stamp is always the
+integer (`100`), so stamps from before and after the change compare directly.
 
 **6. Record a decision only if there is a why.**
 The from→to versions, the adopted directives and the re-pointed pointers are in the stamp and in git, so they are not

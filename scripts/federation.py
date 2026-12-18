@@ -1619,7 +1619,7 @@ def _fleet_member(entry: dict, wanted: "set[str] | None", own_id: "str | None",
         id=mark_id(rec.get("id", entry.get("id"))),
         name=rec.get("name"),
         home_path=rec.get("home_path"),
-        engine_version=rec.get("engine_version"),
+        engine_version=display_engine_version(rec.get("engine_version")),
         groups=marked_group_labels(rec.get("groups")),
         flags=_marked_flags(rec.get("flags")),
         last_seen=rec.get("last_seen"),
@@ -3241,12 +3241,42 @@ def resolve_skill_dir(arg: "str | None" = None) -> "Path | None":
     return None
 
 
+# A release number is an integer inside (`1.00` = 100, `1.07` = 107: major * 100 + a two-digit minor) and is written as that
+# integer (`99`) or dotted (`1.00`); the registry's `engine_version` stays the integer, so old and new records compare.
+_VERSION_TEXT_RE = re.compile(r"[vV]?(\d+)(?:\.(\d{2}))?")
+
+
+def parse_version(text: str) -> "int | None":
+    """`99`, `1.00`, `v1.00`, `1.07` -> 99, 100, 100, 107; anything else -> None."""
+    m = _VERSION_TEXT_RE.fullmatch(text.strip())
+    if m is None:
+        return None
+    return int(m.group(1)) if m.group(2) is None else int(m.group(1)) * 100 + int(m.group(2))
+
+
+def format_version(n: int) -> str:
+    """How a person reads a release number: 100 and up as `v1.00`, below 100 as the bare integer."""
+    return f"v{n // 100}.{n % 100:02d}" if n >= 100 else str(n)
+
+
+def display_engine_version(value: object) -> object:
+    """A sibling's stamp for the human surface: digits of 100 or more read `v1.00`; anything else passes untouched.
+
+    The value stays `Foreign` (still delimited, still withheld from `--json`); only the digits' spelling changes, from a
+    number of this engine's own scheme to the way a person reads that release. A foreign string of digits reads the same."""
+    if isinstance(value, Foreign):
+        text = emission_text(value)
+        if text.isascii() and text.isdigit() and len(text) <= FOREIGN_INT_DIGITS and int(text) >= 100:
+            return Foreign(format_version(int(text)))
+    return value
+
+
 def engine_version(skill_dir: "Path | None") -> "int | None":
     if skill_dir is None:
         return None
     try:
-        return int((skill_dir / "VERSION").read_text(encoding="utf-8").strip())
-    except (OSError, ValueError):
+        return parse_version((skill_dir / "VERSION").read_text(encoding="utf-8"))
+    except OSError:
         return None
 
 
@@ -3721,7 +3751,7 @@ def cmd_status(root: Path, home: Path, args: argparse.Namespace) -> "tuple[int, 
                      record_path=marked_registry_path(tenant_path(cfg["id"], args.registry),
                                                       args.registry),
                      last_seen=Foreign((own or {}).get("last_seen")),
-                     engine_version=Foreign((own or {}).get("engine_version")))
+                     engine_version=display_engine_version(Foreign((own or {}).get("engine_version"))))
     report = payload(federated=True, home=Engine(str(home)),
                      federation_path=Engine(str(home / FEDERATION_FILENAME)),
                      config=_own_config(cfg), tenant=tenant, fleet=view, outbound=outbox,

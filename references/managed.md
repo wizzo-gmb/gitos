@@ -123,8 +123,14 @@ the managed orchestrator then sends the build of each confirmed open order to a 
 sprint self-accepts its verified landings. The driver gives the session `GITOS_DELEGATE=sprint`; a turn that ends with a builder
 subagent still running in that window gets one ask to use a sprint instead. `sprint_log.py status` shows the sprints in a few lines.
 
+The managed orchestrator starts every session (the first and each rotation) with Remote Control on: the driver passes bare
+`--remote-control`, last on the command line, so other machines and orchestrators can reach the window. `--no-remote-control` turns it
+off for one run, and so does the `orchestrator` row's `"remote_control": false` (the one stored value; absent is the built-in, on; the
+key on another row is refused). The sprint and assessor command lines never carry it, and the start line names the effective value and its
+source (`remote-control=on (built-in)`).
+
 The owner board edits the file in **Settings -> Managed sessions**: one row per role, an empty field is the built-in, and
-a save is checked by the drivers' own preflight and refused with their sentence. The Orchestrator row there also has the "Delegate builds to sprints" checkbox (`delegate`), and a sprint the orchestrator launches takes the `sprint` row's model and effort unless the operator names a pair for that launch.
+a save is checked by the drivers' own preflight and refused with their sentence. The Orchestrator row there also has the "Delegate builds to sprints" checkbox (`delegate`) and the "Start with Remote Control" checkbox (`remote_control`; ticked when the key is absent, unticking stores `false`), and a sprint the orchestrator launches takes the `sprint` row's model and effort unless the operator names a pair for that launch.
 
 ## Rotation
 
