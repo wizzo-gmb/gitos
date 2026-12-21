@@ -143,7 +143,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import NamedTuple
 
-BOARD_VERSION = 42
+BOARD_VERSION = 43
 DEFAULT_HOST = "127.0.0.1"
 PORT_LO, PORT_HI = 8800, 8999
 BASE_TABS = ("decisions",)
@@ -2572,12 +2572,28 @@ LOCAL_LOG_CHUNK = 128 * 1024     # bytes of a run log one read returns
 LOCAL_RUNS_SHOWN = 50
 LOCAL_LIVE = ("starting", "running", "lost")      # a run `stop` still acts on
 LOCAL_UNSETTABLE = ("max_turns", "timeout_s", "context_window", "compact_at", "close_when_done")     # null in a save removes these from the machine file, so the built-in applies again (L40)
+LOCAL_ENDPOINT_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")   # the script's endpoint-name rule, checked here too so a bad name is refused before the CLI is called (WO-255)
+LOCAL_ENDPOINT_KEYS = ("base_url", "model", "api_key", "thinking", "max_tier", "slots", "context_window", "compact_at")   # the keys one listed endpoint may carry (the script's ENDPOINT_KEYS)
 
 
 def local_key_free(text, key: str) -> str:
     """`text` as one printable line with a key this request carried taken out (a script's or a server's message may repeat what it was sent)."""
     s = clean(text)
     return s.replace(key, "***") if key and len(key) >= 3 else s
+
+
+def local_endpoint_row(r) -> "dict | None":
+    """One endpoint row of `settings --json`, reduced to the fields the card shows (WO-255): the name, the values the card shows, `api_key`
+    only as `set`/`unset`, and `sources` saying which values are the endpoint's own and which the top level's or the built-in. A row that is
+    not shaped like one is dropped; the script's judgement stands — this only strips what the card does not show, and the key with it."""
+    if not isinstance(r, dict) or not isinstance(r.get("name"), str) or not LOCAL_ENDPOINT_RE.fullmatch(r["name"]):
+        return None
+    row = {"name": r["name"]}
+    for k in LOCAL_ENDPOINT_KEYS:
+        row[k] = ("unset" if r.get(k) in (None, "", "unset") else "set") if k == "api_key" else r.get(k)
+    src = r.get("sources") if isinstance(r.get("sources"), dict) else {}
+    row["sources"] = {k: v for k, v in src.items() if k in LOCAL_ENDPOINT_KEYS and v in ("own", "top", "default")}
+    return row
 
 
 def settings_raw_local(rp: "Repo") -> tuple:
@@ -2592,7 +2608,9 @@ def settings_raw_local(rp: "Repo") -> tuple:
     data = {"configured": bool(out.get("configured")), "machine": machine, "repo": {"mode": repo.get("mode") if repo.get("mode") in LOCAL_MODES else "inherit"},
             "local_here": {"enabled": bool(here.get("enabled")), "automatic": bool(here.get("automatic")), "max_tier": here.get("max_tier")}}
     data["default"] = [k for k in LOCAL_MACHINE if k in (out.get("default") if isinstance(out.get("default"), list) else [])]   # keys at their built-in value (machine shows it)
-    for k in ("problem", "repo_problem"):
+    eps = out.get("endpoints") if isinstance(out.get("endpoints"), list) else []
+    data["endpoints"] = [row for row in (local_endpoint_row(e) for e in eps) if row]   # the pool (WO-255): the implicit `default` row first, then the listed ones, each reduced like the machine
+    for k in ("problem", "repo_problem", "endpoint_problem"):
         if isinstance(out.get(k), str) and out[k]:
             data[k] = clean(out[k])[:200]
     return data, _digest(data)
@@ -2627,6 +2645,8 @@ def settings_save_local(body: dict, client: dict, rp: "Repo") -> dict:
     cur, version = settings_raw("local", rp)
     if body.get("expect") != version:
         raise SettingsRefused(409, "the local model settings changed since you opened them; nothing was saved", current=settings_read("local", rp))
+    if "endpoint" in body or "endpoint_remove" in body:
+        return settings_save_endpoint(body, client, rp, cur)   # WO-255: one endpoint of the pool, added, edited or removed
     extra = set(body) - set(LOCAL_MACHINE) - {"expect", "mode", "clear_key"}
     if extra:
         raise SettingsRefused(400, "not a local model setting: " + ", ".join(sorted(clean(k)[:40] for k in extra)))
@@ -2684,18 +2704,109 @@ def settings_save_local(body: dict, client: dict, rp: "Repo") -> dict:
     return new
 
 
+def settings_save_endpoint(body: dict, client: dict, rp: "Repo", cur: dict) -> dict:
+    """One endpoint of the pool (WO-255): add or edit it (`endpoint`: {name, set: {key: value}, api_key, clear_key}) or remove it
+    (`endpoint_remove`: name). Everything goes through `local_dispatch.py set --endpoint NAME KEY=VALUE ...`; the board never opens the
+    machine file. The key is write-only: it reaches the script on stdin and is never in an argument list, a reply, a page state, an audit
+    line or a message. `default` is the top-level pair the fields above the list edit: refused on both routes."""
+    rows = {e["name"]: e for e in cur.get("endpoints", []) if isinstance(e, dict) and e.get("name") != "default"}
+    if "endpoint_remove" in body:
+        if set(body) - {"expect", "endpoint_remove"}:
+            raise SettingsRefused(400, "a remove names only the endpoint to remove")
+        name = body["endpoint_remove"]
+        if not isinstance(name, str) or not LOCAL_ENDPOINT_RE.fullmatch(name):
+            raise SettingsRefused(400, "an endpoint name is 1-32 of [a-z0-9_-], starting with a letter or digit")
+        if name == "default":
+            raise SettingsRefused(400, "`default` is the top-level pair above the list: the fields edit it, there is nothing to remove")
+        if name not in rows:
+            raise SettingsRefused(404, f"there is no endpoint named {name}")
+        owner_run(rp, "local_dispatch.py", ["set", "--remove-endpoint", name])
+        new = settings_read("local", rp)
+        settings_audit(f"local.endpoint.{name}.listed", "listed", "removed", client)
+        return new
+    spec = body.get("endpoint")
+    if not isinstance(spec, dict) or set(spec) - {"name", "set", "api_key", "clear_key"}:
+        raise SettingsRefused(400, "an endpoint carries its name, the keys to set, and at most one of api_key or clear_key")
+    name = spec.get("name")
+    if not isinstance(name, str) or not LOCAL_ENDPOINT_RE.fullmatch(name):
+        raise SettingsRefused(400, "an endpoint name is 1-32 of [a-z0-9_-], starting with a letter or digit")
+    if name == "default":
+        raise SettingsRefused(400, "`default` is the top-level pair above the list: the fields edit it, the pool lists the rest")
+    want = spec.get("set", {})
+    if not isinstance(want, dict) or set(want) - (set(LOCAL_ENDPOINT_KEYS) - {"api_key"}):
+        raise SettingsRefused(400, "set carries endpoint keys, the key itself excepted: " + ", ".join(k for k in LOCAL_ENDPOINT_KEYS if k != "api_key"))
+    key = spec.get("api_key")
+    if key is not None and (not isinstance(key, str) or not key.strip()):
+        raise SettingsRefused(400, "api_key is a non-empty token; to run keyless use clear_key")
+    key = key.strip() if key else None
+    clear = spec.get("clear_key")
+    if clear is not None and clear is not True:
+        raise SettingsRefused(400, "clear_key is true or absent")
+    if clear and key:
+        raise SettingsRefused(400, "give a new api_key or clear_key, not both")
+    row = rows.get(name)
+    pairs, audit = [], []
+    for k, v in want.items():
+        text = local_setting(k, v)                    # the kind check; the script judges the value
+        now = row.get(k) if row else None
+        if now is not None and text == local_setting(k, now):
+            continue                                  # the value it already resolves to: nothing to write (as the flat card)
+        pairs.append(f"{k}={text}")
+        audit.append((f"local.endpoint.{name}.{k}", k))
+    if key or clear:
+        audit.append((f"local.endpoint.{name}.api_key", "api_key"))
+    if not pairs and not (key or clear):
+        return settings_read("local", rp)
+    args = ["set", "--endpoint", name, *pairs] + (["--key-stdin"] if (key or clear) else [])
+    try:
+        owner_run(rp, "local_dispatch.py", args, stdin_text=(key or "") if (key or clear) else None)
+    except SettingsRefused as e:
+        raise SettingsRefused(e.code, local_key_free(e.msg, key or ""))
+    new = settings_read("local", rp)                  # after: what the script reports, not what was typed
+    after = next((e for e in new["data"]["endpoints"] if isinstance(e, dict) and e.get("name") == name), {})
+    for a, k in audit:
+        if k == "api_key":
+            old_k = row["api_key"] if row else None
+            settings_audit(a, old_k, "replaced" if key and old_k == after.get("api_key") == "set" else after.get("api_key"), client)   # presence only, never the key
+        else:
+            settings_audit(a, row.get(k) if row else None, after.get(k), client)
+    return new
+
+
+def local_test_view(res: dict, key: str) -> dict:
+    """One result line of `test --json`, reduced (WO-255): every string the key this request carried is taken out of, the window the server
+    reports kept as a number or None, and the endpoint's name when the line carries one (the CLI names it when one endpoint was pinned or
+    every endpoint was walked)."""
+    models = [local_key_free(x, key)[:200] for x in (res.get("models") or []) if isinstance(x, str)][:50]
+    lat, cw = res.get("latency_ms"), res.get("context_window")
+    view = {"ok": res.get("ok") is True, "models": models, "model": local_key_free(res.get("model") or "", key)[:200],
+            "latency_ms": lat if isinstance(lat, int) and not isinstance(lat, bool) else None,
+            "thinking": local_key_free(res.get("thinking", ""), key)[:20], "cap": local_key_free(res.get("cap") or "", key)[:20],
+            "context_window": cw if isinstance(cw, int) and not isinstance(cw, bool) and cw > 0 else None,
+            "context_source": local_key_free(res.get("context_source") or "", key)[:20],
+            "message": local_key_free(res.get("message") or "", key)[:400]}
+    if isinstance(res.get("endpoint"), str) and res["endpoint"]:
+        view["endpoint"] = local_key_free(res["endpoint"], key)[:40]
+    return view
+
+
 def local_test(body: dict, rp: "Repo") -> dict:
-    """The Test button: `local_dispatch.py test --json` on the form's values (saved ones for what is left out). A key typed in the form goes on stdin;
-    without one the script uses the saved key, which this board never sees. Nothing is saved and no audit line is written."""
-    if set(body) - {"action", "base_url", "model", "thinking", "api_key"}:
-        raise SettingsRefused(400, "a test takes base_url, model, thinking and api_key")
-    args, key = ["test", "--json"], body.get("api_key")
-    for flag, name in (("--url", "base_url"), ("--model", "model"), ("--thinking", "thinking")):
-        v = body.get(name)
+    """The Test button: `local_dispatch.py test --json` on the form's values (saved ones for what is left out), for one endpoint (`endpoint`)
+    or every endpoint the machine resolves when no endpoint is named. A key typed in the form goes on stdin; without one the script uses the
+    saved key, which this board never sees. Nothing is saved and no audit line is written. One result line is `{"test": ...}`, several are
+    `{"tests": [...]}` — one per endpoint, each naming it."""
+    if set(body) - {"action", "base_url", "model", "thinking", "api_key", "endpoint"}:
+        raise SettingsRefused(400, "a test takes base_url, model, thinking, api_key and endpoint")
+    name = body.get("endpoint")
+    if name is not None and (not isinstance(name, str) or not LOCAL_ENDPOINT_RE.fullmatch(name)):
+        raise SettingsRefused(400, "endpoint is one endpoint's name")
+    args, key = ["test", "--json"] + (["--endpoint", name] if name is not None else []), body.get("api_key")
+    for flag, field in (("--url", "base_url"), ("--model", "model"), ("--thinking", "thinking")):
+        v = body.get(field)
         if v in (None, ""):
             continue
-        v = local_setting(name, v)
-        if name == "base_url" and not LOCAL_URL_RE.fullmatch(v):
+        v = local_setting(field, v)
+        if field == "base_url" and not LOCAL_URL_RE.fullmatch(v):
             raise SettingsRefused(400, "base_url must be an http:// or https:// address")
         args += [flag, v]
     if key is not None and (not isinstance(key, str) or not key.strip()):
@@ -2703,20 +2814,23 @@ def local_test(body: dict, rp: "Repo") -> dict:
     key = key.strip() if key else ""
     if key:
         args.append("--key-stdin")
-    out = owner_run(rp, "local_dispatch.py", args, allow=(0, 1), limit=LOCAL_TEST_LIMIT, stdin_text=key if key else None)
-    try:
-        res = json.loads(out)
-    except ValueError:
-        res = None
-    if not isinstance(res, dict):
+    out = owner_run(rp, "local_dispatch.py", args, allow=(0, 1), limit=LOCAL_TEST_LIMIT if name is not None else LOCAL_TEST_LIMIT * 4,
+                    stdin_text=key if key else None)      # a walk tests every endpoint; each waits up to 180 s on its own Messages request
+    objs = []
+    for ln in out.splitlines():                           # one JSON line per endpoint tested (WO-255); a line that is not an object is not an answer
+        if not ln.strip():
+            continue
+        try:
+            o = json.loads(ln)
+        except ValueError:
+            continue
+        if isinstance(o, dict):
+            objs.append(o)
+    if not objs:
         raise SettingsRefused(422, "the test gave no answer: check the server address")
-    models = [local_key_free(x, key)[:200] for x in (res.get("models") or []) if isinstance(x, str)][:50]
-    lat, cw = res.get("latency_ms"), res.get("context_window")      # the window the server reports: a suggestion the form may offer, never saved here
-    return {"test": {"ok": res.get("ok") is True, "models": models, "model": local_key_free(res.get("model") or "", key)[:200],
-                     "latency_ms": lat if isinstance(lat, int) and not isinstance(lat, bool) else None,
-                     "thinking": local_key_free(res.get("thinking", ""), key)[:20], "cap": local_key_free(res.get("cap") or "", key)[:20],
-                     "context_window": cw if isinstance(cw, int) and not isinstance(cw, bool) and cw > 0 else None, "context_source": local_key_free(res.get("context_source") or "", key)[:20],
-                     "message": local_key_free(res.get("message") or "", key)[:400]}}
+    if len(objs) == 1:
+        return {"test": local_test_view(objs[0], key)}
+    return {"tests": [local_test_view(o, key) for o in objs]}
 
 
 def local_runs(rp: "Repo") -> list:

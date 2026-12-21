@@ -268,6 +268,39 @@ def mask(cfg: dict) -> dict:
     return out
 
 
+def endpoint_sources(machine: dict, own: "dict | None") -> dict:
+    """Which of an endpoint's values are its own and which it inherits (WO-255), one entry per `ENDPOINT_KEYS` key: `own` — the
+    endpoint's own object carries it; `top` — the machine's top-level setting; `default` — the built-in; `None` — no source (the
+    window pair, unset, is read from the endpoint's own server at dispatch; an unset api_key is empty). `own` is None for the
+    implicit `default`, which is the top-level pair itself, so its values are the top level's or the built-in."""
+    out = {}
+    for key in ENDPOINT_KEYS:
+        if own is not None and own.get(key) is not None:
+            out[key] = "own"
+        elif key in ENDPOINT_SELF_ONLY:
+            out[key] = None
+        elif key == "api_key":
+            out[key] = "top" if machine.get(key) is not None else None
+        elif machine.get(key) is not None:
+            out[key] = "top"
+        else:
+            out[key] = "default"
+    return out
+
+
+def view_endpoints(machine: dict) -> list:
+    """The `endpoints` rows of `settings --json` (WO-255): one object per resolved endpoint — the masked config plus `sources`,
+    saying which of its values are its own and which the top level's or the built-in. An api_key is only ever `set` or `unset`."""
+    listed = machine.get("endpoints")
+    raw = {ep["name"]: ep for ep in listed if isinstance(ep, dict) and isinstance(ep.get("name"), str)} if isinstance(listed, list) else {}
+    rows = []
+    for ep in endpoints(machine):
+        row = mask(ep)
+        row["sources"] = endpoint_sources(machine, raw.get(ep["name"]))
+        rows.append(row)
+    return rows
+
+
 def scrub(text: str, key: str) -> str:
     return text.replace(key, "***") if key and len(key) >= 3 else text
 
@@ -400,11 +433,10 @@ def view(home=None) -> dict:
     if problem:
         out["machine"]["enabled"] = False
         out["problem"] = problem
-    if "endpoints" in machine:
-        try:
-            out["endpoints"] = [mask(ep) for ep in endpoints(machine)]
-        except Refused as exc:
-            out["endpoint_problem"] = str(exc)
+    try:
+        out["endpoints"] = view_endpoints(machine)          # WO-255: always reported; a file with no `endpoints` key holds only `default`
+    except Refused as exc:
+        out["endpoint_problem"] = str(exc)
     if home is not None:
         mode, rproblem = load_repo_mode(home)
         out["repo"] = {"mode": mode}
@@ -430,7 +462,10 @@ def cmd_settings(args) -> int:
         point = compact_point(m)
         say("context: window " + (f"{m['context_window']} (set), compact at {point}" if point else
                                   "not set: read from the server at dispatch (Claude Code's own guess if it reports none)"))
+    pool = "endpoints" in load_machine()[0]                 # WO-255: the text form is as it was — the implicit `default` row only when the file lists endpoints
     for ep in v.get("endpoints", []):
+        if ep["name"] == "default" and not pool:
+            continue
         say(f"endpoint {ep['name']}: model {ep['model'] or '(none)'}; server {ep['base_url'] or '(none)'}; thinking {ep['thinking']}; "
             f"max tier {ep['max_tier']}; slots {ep['slots']}; api_key {ep['api_key']}")
     if "endpoint_problem" in v:

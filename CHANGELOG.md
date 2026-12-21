@@ -22,6 +22,14 @@ version exists in the range `(min_compatible_engine, target_version]`.
 
 ---
 
+## v1.02 — 2026-12-21
+breaking: no
+
+- Owner board, Local model card: an Endpoints list to add, edit, test and remove local model servers; each key write-only, every write through `local_dispatch.py` (WO-255)
+- `local_dispatch.py settings --json` reports the endpoint pool with where each value comes from (WO-255)
+
+---
+
 ## v1.01 — 2026-12-21
 breaking: no
 
@@ -296,21 +304,21 @@ breaking: no
 ## v71 — 2026-11-22
 breaking: no
 
-- New role, the assessor: operator-started, read-only, judges whether the work serves the goal; asks the orchestrator by direct message; durable reports in `<home>/assessments/`, one board card (WO-147)
+- New role, the assessor: read-only, reports in `<home>/assessments/` (WO-147)
 
 ---
 
 ## v70 — 2026-11-22
 breaking: no
 
-- Sprint state in `sprint/STATE.md`, never RESUME (folded by the next normal window); sprint-aware Stop hook; optional repo guard command, `guard-failed` (WO-146)
+- Sprint state in `sprint/STATE.md`; sprint-aware Stop hook; repo guard command (WO-146)
 
 ---
 
 ## v69 — 2026-11-21
 breaking: no
 
-- Sprint session is silent: every reply is the role marker line alone, the last before a stop or rotation adds the one-line reason; the start prompt asks for it and a rule tag pins it (WO-145)
+- Sprint session is silent: replies are the marker line alone (WO-145)
 
 ---
 

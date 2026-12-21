@@ -187,7 +187,12 @@ width, and everything is reachable from the keyboard.
   Three rules: each section **reads its state from the owning script when opened** and the board keeps no copy; a save
   **re-reads first** (a value changed underneath answers 409 and is shown, never overwritten) and **re-reads after**
   (the panel shows what the script reports); a **failed read is shown** with save disabled. Every saved change appends a line
-  (setting, old, new, time, source `board`) to `data/settings-audit.jsonl`.
+  (setting, old, new, time, source `board`) to `data/settings-audit.jsonl`. The **Local model** card (Models page, under the
+  optimization table) also manages the local endpoint pool (`references/local-model.md`): every endpoint — the implicit `default`
+  first — with its server, model, slots, highest tier and last test result, plus Add / Edit / Test / Remove per row (Remove asks
+  once, in the page). Every endpoint edit goes through `local_dispatch.py`; the board never opens the machine file, and an
+  endpoint's API key is write-only like the top-level one: its key field is never filled, and the key appears in no reply, page
+  state or command line.
 - **Context cleanup** (inside Settings; the board form of `references/orchestrator/harness-removals.md`): the listing size
   (`harness.py offer --measure --json`: characters against a budget of 1% of the window, an estimate), skills and plugins
   ranked by budget reclaimed
