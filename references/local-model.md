@@ -15,11 +15,45 @@ Two plain JSON files, set from the board's Models page or `python <SKILL_DIR>/sc
 
 `local_dispatch.py set --unset KEY` (repeatable) removes a machine setting so its built-in default applies again (e.g. `max_turns` 150, `timeout_s` 3600). An unknown key is refused. `settings --json` lists the keys at their default in a top-level `default` list.
 
+### Several endpoints
+
+The machine config can list more than one server with the optional `endpoints` key — a JSON list, each entry
+`{name, base_url, model, api_key?, thinking?, max_tier?, slots?, context_window?, compact_at?}`. `name` is required (1–32 of
+`[a-z0-9_-]`, starting with a letter or digit, unique, and `default` is not a listed name); `base_url` and `model` are required per
+endpoint. Each optional key falls back to the top-level value, then to the built-in default — **except `context_window` and
+`compact_at`**: those describe the model on that endpoint's own server, so they come only from the endpoint's own object. Unset
+there, the window is read from that endpoint's server at dispatch (the same probes as for an unset top level), and the floor and
+pair checks apply to the endpoint's own values. The top-level pair is never inherited — a second server of another window would
+then be refused at dispatch. `enabled`, `max_turns`, `timeout_s` and `close_when_done` stay top-level only — an endpoint object
+carrying one is refused by name. The implicit `default` endpoint keeps the top-level window pair.
+
+The top-level `base_url`+`model`, when both are set, is an endpoint named **`default`**, first in the list ahead of any listed
+endpoint. A config with no `endpoints` key has only this endpoint and behaves exactly as before; a config may also leave the
+top-level pair empty and use only `endpoints`.
+
+`slots` is **per endpoint** (the registry stays one folder and one lock; each slot file records its `endpoint`, and a file with no
+`endpoint` — an older version — counts against `default`). `dispatch` walks the endpoints in listed order and takes the first that
+allows the order's tier, has a free slot, answers and does not refuse its window, printing one line that names the endpoint taken
+and those skipped (`local: endpoint gpu2 (qwen-x at http://...); skipped gpu1 (full), gpu3 (down)`). A window refusal on the walk
+(the endpoint's own `context_window` its server does not back, or a reported window below the floor) skips that endpoint with
+reason `window`, named in the same line; `--endpoint NAME` pins one, where the same refusal refuses the dispatch. When none is
+left: every endpoint skipped for tier refuses naming the highest `max_tier`; every endpoint skipped for its window refuses naming
+each problem; any skipped as down and none for another reason exits 3 with the server line; otherwise the no-free-slot refusal
+lists each endpoint's use. The "already has a local run in progress" check stays across all endpoints.
+
+`set --endpoint NAME KEY=VALUE ...` sets keys on a listed endpoint, creating it when new (a new endpoint needs `base_url` and
+`model` in the same call; `context_window`/`compact_at` are checked against the endpoint's own values only); `--unset KEY` with
+`--endpoint` removes that endpoint's key so the top-level value applies again — for `context_window`/`compact_at` there is no
+top-level fallback: unset, that endpoint's server reports the window; `set --remove-endpoint NAME` deletes it. `--endpoint default` (or no `--endpoint`) addresses the top-level pair. `test` tests every
+endpoint in order, one block each, exiting 0 only if all pass (`--endpoint NAME` tests one); `status` names each run's endpoint and
+summarises slots per endpoint (`gpu1 1/1, gpu2 0/2`).
+
 ## When an order routes local
 
 Local is enabled for the repo AND (the operator says "local" for that order OR the repo mode is `default-local`) AND the tier
-the orchestrator picked is at or below `max_tier`. Nothing else routes an order local. A deeper order never goes local, even
-when asked: the orchestrator says so in one line and dispatches normally.
+the orchestrator picked is at or below `max_tier` — per endpoint when the config lists `endpoints` (each endpoint's own `max_tier`,
+falling back to the top-level value), so a deeper order can still route local to an endpoint that allows it. Nothing else routes an
+order local. A deeper order never goes local, even when asked: the orchestrator says so in one line and dispatches normally.
 
 The dispatch marker carries the tier plus `local`, e.g. `[gitos · orchestrator · WO-007 dispatch · light: local]`. Local is where
 the work runs, not a fourth tier, and a local worker's effort is its `thinking` setting. A local model sits outside the frontier

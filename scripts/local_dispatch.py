@@ -4,20 +4,31 @@
 Opt-in and invisible while off: with no `~/.claude/gitos-local.json` nothing here changes anything, and every command says "off".
 
     python local_dispatch.py settings [--repo HOME] [--json]
-    python local_dispatch.py set [--repo HOME] [--key-stdin] KEY=VALUE ...
-    python local_dispatch.py test [--url URL] [--model M] [--thinking T] [--key-stdin] [--json]
-    python local_dispatch.py dispatch WO-NNN[/SN] HOME --tier light|standard|deep [--headless [--detach]]
+    python local_dispatch.py set [--repo HOME] [--key-stdin] [--endpoint NAME] [--remove-endpoint NAME] KEY=VALUE ...
+    python local_dispatch.py test [--url URL] [--model M] [--thinking T] [--key-stdin] [--endpoint NAME] [--json]
+    python local_dispatch.py dispatch WO-NNN[/SN] HOME --tier light|standard|deep [--endpoint NAME] [--headless [--detach]]
     python local_dispatch.py status [HOME] [--json]
     python local_dispatch.py stop WO-NNN[/SN] HOME
 
 Two layers of configuration, both plain JSON:
   machine  `~/.claude/gitos-local.json`  {enabled, base_url, model, api_key?, thinking, max_tier, slots, max_turns?, timeout_s?,
-                                         context_window?, compact_at?}
+                                         context_window?, compact_at?, endpoints?}
            `thinking` is off | low | medium | high | <token count>; `max_tier` is light | standard (default light); `slots`
            defaults to 1. `context_window` is the model's real window and `compact_at` where Claude Code compacts, both whole
            token counts the user sets for their own model (see "Context and compaction" in references/local-model.md); an unset
            `context_window` is read from the server at dispatch (WO-199/R5). The API key is write-only: no command prints, logs or returns it (`settings` shows set / unset).
   repo     `<home>/local.json`            {mode: inherit | off | default-local}; a missing file is `inherit`.
+
+Several endpoints (WO-248): the optional `endpoints` key lists more servers, each `{name, base_url, model, api_key?, thinking?,
+max_tier?, slots?, context_window?, compact_at?}`; an endpoint's optional keys fall back to the top-level value and then to the
+defaults — except `context_window` and `compact_at`, which describe the model on that endpoint's own server and come only from the
+endpoint's own object (unset there, the window is read from that endpoint's server at dispatch) — while `enabled`, `max_turns`,
+`timeout_s` and `close_when_done` stay top-level. The top-level `base_url`+`model`, when both are set, is an endpoint named
+`default`, first in the list, and keeps the top-level window pair. `dispatch` walks the endpoints in order and takes the first that
+allows the order's tier, has a free slot (a `slots` limit per endpoint over the one shared registry), answers and does not refuse its
+window — a window refusal on the walk skips the endpoint with reason `window`; `--endpoint NAME` pins one, where a refusal refuses.
+`set --endpoint NAME KEY=VALUE` edits one (a new endpoint needs `base_url` and `model` in the same call; the window pair is checked
+against the endpoint's own values), `set --remove-endpoint NAME` deletes it, and `test` tests them all in order.
 
 `dispatch` refuses unless the machine switch is on, the repo mode is not `off` and the tier the order was dispatched at is at or
 below `max_tier`; then (in this order) it checks the server answers, takes a slot, makes the order's worktree with `worktree.py new`,
@@ -96,7 +107,11 @@ MIN_BUDGET, MAX_BUDGET = 1024, 31999        # the Messages API floor; Claude Cod
 DEFAULTS = {"enabled": False, "base_url": "", "model": "", "thinking": "low", "max_tier": "light", "slots": 1,
             "max_turns": 150, "timeout_s": 3600, "context_window": None, "compact_at": None, "close_when_done": 10}
 MACHINE_KEYS = ("enabled", "base_url", "model", "api_key", "thinking", "max_tier", "slots", "max_turns", "timeout_s",
-                "context_window", "compact_at", "close_when_done")
+                "context_window", "compact_at", "close_when_done", "endpoints")
+ENDPOINT_KEYS = ("base_url", "model", "api_key", "thinking", "max_tier", "slots", "context_window", "compact_at")
+ENDPOINT_TOP_ONLY = ("enabled", "max_turns", "timeout_s", "close_when_done")   # machine settings that stay top-level, refused on an endpoint by name
+ENDPOINT_SELF_ONLY = ("context_window", "compact_at")   # describe the model on one server: an endpoint's own keys only, never the top level's (WO-248 R1)
+ENDPOINT_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 COMPACT_RATIO = 0.75                         # the one derived default: compact_at when only context_window is set (a ratio, not a size)
 COMPACT_FLOOR = 66000                        # probe, Claude Code 2.1.335: a compaction point below this still fires at 65000-67000 tokens
 PLACEHOLDER_TOKEN = "local"                  # Claude Code needs some credential, or it keeps a saved claude.ai login for the requests
@@ -176,6 +191,64 @@ def effective(machine: dict) -> dict:
             out[key] = machine[key]
     out["api_key"] = machine.get("api_key") if isinstance(machine.get("api_key"), str) else ""
     return out
+
+
+def endpoints(machine: dict) -> list:
+    """The ordered, fully-resolved endpoint configs (WO-248): the implicit `default` — the top-level `base_url`+`model`, when both are set —
+    first, then each listed endpoint in order. Each is a complete cfg dict as `effective()` returns it, plus `name`; an endpoint's optional
+    keys fall back to the top-level value and then to `DEFAULTS`, except `context_window` and `compact_at` (WO-248 R1): those describe the
+    model on the endpoint's own server and come only from its own object — unset there, the window is read from that endpoint's server at
+    dispatch, as for an unset top level. The implicit `default` keeps the top-level pair. Raises Refused naming the problem with a listed
+    endpoint."""
+    out = []
+    base = effective(machine)
+    if machine.get("base_url") and machine.get("model"):
+        out.append({**base, "name": "default"})
+    listed = machine.get("endpoints")
+    if listed is None:
+        return out
+    if not isinstance(listed, list):
+        raise Refused("endpoints is a JSON list of endpoint objects")
+    seen = set()
+    for i, ep in enumerate(listed):
+        if not isinstance(ep, dict):
+            raise Refused(f"endpoint {i} is not a JSON object")
+        name = ep.get("name")
+        if not isinstance(name, str) or not ENDPOINT_NAME_RE.match(name):
+            raise Refused(f"endpoint {i}: name is 1-32 of [a-z0-9_-], starting with a letter or digit")
+        if name == "default":
+            raise Refused("`default` names the top-level base_url/model pair; it is not a listed endpoint name")
+        if name in seen:
+            raise Refused(f"endpoint {name!r} is listed twice")
+        seen.add(name)
+        for key in ep:
+            if key == "name":
+                continue                                        # the endpoint's own identifier, checked above
+            if key in ENDPOINT_TOP_ONLY:
+                raise Refused(f"endpoint {name!r}: {key} stays a top-level setting, not an endpoint key")
+            if key not in ENDPOINT_KEYS:
+                raise Refused(f"endpoint {name!r}: unknown setting {key!r} (endpoint keys: {', '.join(ENDPOINT_KEYS)})")
+        missing = [k for k in ("base_url", "model") if not ep.get(k)]
+        if missing:
+            raise Refused(f"endpoint {name!r} needs {' and '.join(missing)} in the same object")
+        cfg = {k: v for k, v in base.items() if k not in ENDPOINT_SELF_ONLY}   # the window pair is the endpoint's own (WO-248 R1)
+        for key in ENDPOINT_SELF_ONLY:
+            cfg[key] = None
+        for key in ENDPOINT_KEYS:
+            if ep.get(key) is not None:
+                cfg[key] = validate(key, ep[key])
+        check_context_pair(cfg["context_window"], cfg["compact_at"])
+        out.append({**cfg, "name": name})
+    return out
+
+
+def endpoint_cfg(machine: dict, name: str) -> dict:
+    """The resolved cfg of the endpoint `name` (WO-248) — what a run's window driver and detached supervisor run on: the machine config's
+    endpoint of that name, else the top-level pair as `effective()` returns it (an old record, or an endpoint since removed)."""
+    for ep in endpoints(machine):
+        if ep["name"] == name:
+            return ep
+    return effective(machine)
 
 
 def load_repo_mode(home) -> "tuple[str, str]":
@@ -288,6 +361,8 @@ def validate(key: str, value):
         return n
     if key == "compact_at":
         return parse_int(key, value)
+    if key == "endpoints":
+        raise Refused("endpoints is a JSON list: edit the machine file, or use set --endpoint NAME KEY=VALUE")
     raise Refused(f"unknown setting {key!r} (settings: {', '.join(MACHINE_KEYS)}; with --repo also mode)")
 
 
@@ -325,6 +400,11 @@ def view(home=None) -> dict:
     if problem:
         out["machine"]["enabled"] = False
         out["problem"] = problem
+    if "endpoints" in machine:
+        try:
+            out["endpoints"] = [mask(ep) for ep in endpoints(machine)]
+        except Refused as exc:
+            out["endpoint_problem"] = str(exc)
     if home is not None:
         mode, rproblem = load_repo_mode(home)
         out["repo"] = {"mode": mode}
@@ -350,6 +430,11 @@ def cmd_settings(args) -> int:
         point = compact_point(m)
         say("context: window " + (f"{m['context_window']} (set), compact at {point}" if point else
                                   "not set: read from the server at dispatch (Claude Code's own guess if it reports none)"))
+    for ep in v.get("endpoints", []):
+        say(f"endpoint {ep['name']}: model {ep['model'] or '(none)'}; server {ep['base_url'] or '(none)'}; thinking {ep['thinking']}; "
+            f"max tier {ep['max_tier']}; slots {ep['slots']}; api_key {ep['api_key']}")
+    if "endpoint_problem" in v:
+        say(f"problem: {v['endpoint_problem']}")
     if "problem" in v:
         say(f"problem: {v['problem']}")
     if "repo" in v:
@@ -361,7 +446,69 @@ def read_key_stdin() -> str:
     return sys.stdin.read().strip()
 
 
+def set_endpoint(name: str, pairs: dict, unset: list, remove: bool) -> int:
+    """`set --endpoint NAME KEY=VALUE ...` / `set --remove-endpoint NAME` (WO-248): keys on one listed endpoint, creating it when new (a new
+    endpoint needs `base_url` and `model` in the same call); `--unset KEY` drops the endpoint's key so the top-level value applies again
+    (`context_window`/`compact_at` have no top-level fallback — unset, that endpoint's server reports the window); the window pair is
+    checked against the endpoint's own values only (WO-248 R1); `--remove-endpoint` deletes it. All-or-nothing: a refused call changes nothing."""
+    if not ENDPOINT_NAME_RE.match(name):
+        raise Refused(f"{name!r} is not an endpoint name: 1-32 of [a-z0-9_-], starting with a letter or digit")
+    if name == "default":
+        raise Refused("`default` is the top-level base_url/model pair: set it without --endpoint, and there is nothing to remove")
+    for key in list(pairs) + list(unset):
+        if key in ENDPOINT_TOP_ONLY:
+            raise Refused(f"{key} stays a top-level setting: it is not an endpoint key")
+        if key not in ENDPOINT_KEYS:
+            raise Refused(f"unknown setting {key!r} (endpoint keys: {', '.join(ENDPOINT_KEYS)})")
+    machine, problem = load_machine()
+    if problem:
+        raise Refused(f"{problem}; fix or delete it before setting values")
+    listed = machine.get("endpoints")
+    if listed is not None and not isinstance(listed, list):
+        raise Refused("endpoints is a JSON list of endpoint objects")
+    listed = list(listed) if isinstance(listed, list) else []
+    found = next((ep for ep in listed if isinstance(ep, dict) and ep.get("name") == name), None)
+    if remove:
+        if found is None:
+            raise Refused(f"there is no endpoint named {name!r}")
+        listed = [ep for ep in listed if ep is not found]
+        if listed:
+            machine["endpoints"] = listed
+        else:
+            machine.pop("endpoints", None)                 # an empty list is no list: the config is back to the top-level pair
+        write_json(machine_path(), machine, private=True)
+        say(f"ok: endpoint {name} removed")
+        return 0
+    if found is None:
+        missing = [k for k in ("base_url", "model") if k not in pairs]
+        if missing:
+            raise Refused(f"a new endpoint needs {' and '.join(missing)} in the same call")
+        found = {"name": name}
+        listed.append(found)
+    for key, value in pairs.items():
+        if key in ("base_url", "model") and not str(value).strip():
+            raise Refused(f"{key} must be set on endpoint {name!r}")
+        found[key] = "" if (key == "api_key" and value == "") else validate(key, value)   # an endpoint's empty key is explicit: it runs keyless
+    for key in unset:
+        found.pop(key, None)
+    if "context_window" in pairs or "compact_at" in pairs:
+        check_context_pair(found.get("context_window"), found.get("compact_at"))     # the endpoint's own values only (WO-248 R1)
+    machine["endpoints"] = listed
+    write_json(machine_path(), machine, private=True)
+    for key in pairs:
+        shown = ("set" if found.get(key) else "unset") if key == "api_key" else found.get(key)
+        say(f"ok: endpoint {name} {key} = {shown}")
+    for key in unset:
+        say(f"ok: endpoint {name} {key} unset ({'its server reports it' if key in ENDPOINT_SELF_ONLY else 'the top-level value applies'})")
+    return 0
+
+
 def cmd_set(args) -> int:
+    name = (args.endpoint or "").strip()
+    if name == "default":
+        name = ""                                          # `--endpoint default` addresses the top-level pair, as no --endpoint does
+    if name and args.remove_endpoint:
+        raise Refused("--endpoint and --remove-endpoint do not go together")
     pairs = {}
     for item in args.pairs:
         key, eq, value = item.partition("=")
@@ -379,8 +526,14 @@ def cmd_set(args) -> int:
             raise Refused(f"{key} is both set and unset")
         if key not in unset:
             unset.append(key)
+    if args.remove_endpoint:
+        if pairs or unset:
+            raise Refused("--remove-endpoint only removes the endpoint: give it no KEY=VALUE")
+        return set_endpoint(args.remove_endpoint.strip(), {}, [], True)
     if not pairs and not unset:
         raise Refused("nothing to set: give KEY=VALUE ... or --unset KEY")
+    if name:
+        return set_endpoint(name, pairs, unset, False)
     repo = {}
     machine_new = {}
     for key, value in pairs.items():
@@ -416,7 +569,7 @@ def cmd_set(args) -> int:
         shown = ("set" if machine_new.get(key) else "unset") if key == "api_key" else (machine_new.get(key, repo.get(key)))
         say(f"ok: {key} = {shown}")
     for key in unset:
-        say(f"ok: {key} unset (default {'none' if key == 'api_key' or DEFAULTS[key] is None else DEFAULTS[key]!r})")
+        say(f"ok: {key} unset (default {'none' if key in ('api_key', 'endpoints') or DEFAULTS[key] is None else DEFAULTS[key]!r})")
     return 0
 
 
@@ -676,14 +829,36 @@ def run_test(base: str, model: str, thinking, key: str) -> dict:
 def cmd_test(args) -> int:
     machine, problem = load_machine()
     cfg = effective(machine)
-    key = read_key_stdin() if args.key_stdin else cfg["api_key"]
-    thinking = parse_thinking(args.thinking) if args.thinking else cfg["thinking"]
-    res = run_test(parse_url(args.url) if args.url else cfg["base_url"], args.model or cfg["model"], thinking, key)
-    if args.json:
-        say(json.dumps(res))
+    if args.endpoint:
+        eps = endpoints(machine)
+        ep = next((e for e in eps if e["name"] == args.endpoint), None)
+        if ep is None:
+            raise Refused(f"there is no endpoint named {args.endpoint!r} (endpoints: {', '.join(e['name'] for e in eps) or '(none)'})")
+        targets = [ep]
+    elif "endpoints" in machine:
+        targets = endpoints(machine)
     else:
+        targets = [{**cfg, "name": "default"}]
+    stdin_key = read_key_stdin() if args.key_stdin else ""
+    thinking = parse_thinking(args.thinking) if args.thinking else None
+    results, all_ok = [], True
+    for ep in targets:
+        res = run_test(parse_url(args.url) if args.url else ep["base_url"], args.model or ep["model"],
+                       thinking or ep["thinking"], stdin_key if args.key_stdin else ep.get("api_key", ""))
+        if args.endpoint or len(targets) > 1:
+            res["endpoint"] = ep["name"]
+        results.append(res)
+        all_ok = all_ok and res["ok"]
+    if args.json:
+        for res in results:
+            say(json.dumps(res))
+    elif len(results) == 1:
+        res = results[0]
         say(res["message"] if res["ok"] else f"FAIL: {res['message']}")
-    return 0 if res["ok"] else 1
+    else:
+        for res in results:
+            say(f"endpoint {res['endpoint']}: " + (res["message"] if res["ok"] else f"FAIL: {res['message']}"))
+    return 0 if all_ok else 1
 
 
 # ------------------------------------------------------------------------------------------------ the child process
@@ -990,18 +1165,19 @@ def live_slots() -> list:
     return out
 
 
-def reserve_slot(limit: int, order: str, home) -> Path:
+def reserve_slot(limit: int, order: str, home, endpoint: str = "default") -> Path:
     with slot_lock():
         live = live_slots()
         same = [r for r in live if r.get("order") == order and r.get("home") == str(Path(home).resolve())]
         if same:
             raise Refused(f"{order} already has a local run in progress")
-        if len(live) >= limit:
-            names = ", ".join(r.get("order", "?") for r in live)
-            raise Refused(f"no free local slot ({len(live)} of {limit} in use: {names}); wait for one to finish or stop it")
+        mine = [r for r in live if (r.get("endpoint") or "default") == endpoint]   # a slot file with no endpoint (older version) counts against `default`
+        if len(mine) >= limit:
+            names = ", ".join(r.get("order", "?") for r in mine)
+            raise Refused(f"no free local slot ({len(mine)} of {limit} in use: {names}); wait for one to finish or stop it")
         path = slots_dir() / f"{order}-{home_digest(home)}.json"
         write_json(path, {"order": order, "home": str(Path(home).resolve()), "pid": os.getpid(), "start": process_start(os.getpid()),
-                          "since": time.time()})
+                          "since": time.time(), "endpoint": endpoint})
         return path
 
 
@@ -1495,7 +1671,8 @@ def execute_visible(home: Path, stem: str, cfg: dict, slot_path) -> int:
                session=sid, transcript=str(transcript), started=time.time())
     save_run(home, stem, rec)
     with slot_lock():                                   # the slot now follows this driver: it counts until the end is recorded
-        write_json(slot_path, {"order": stem, "home": str(home), "pid": me, "start": process_start(me), "since": time.time()})
+        write_json(slot_path, {"order": stem, "home": str(home), "pid": me, "start": process_start(me), "since": time.time(),
+                               "endpoint": rec.get("endpoint") or "default"})
     note(f"session {sid} started on {cfg['model']}; record {transcript}")
     note(f"window {cfg['context_window']} (from {rec.get('window_source')})" if cfg.get("context_window") else "window unset: compaction uses Claude Code's guess")
     say(f"local: {rec['order']} running on {cfg['model']}; session {sid}")
@@ -1536,7 +1713,9 @@ def execute_visible(home: Path, stem: str, cfg: dict, slot_path) -> int:
 
 def cmd_window(args) -> int:
     machine, _ = load_machine()
-    return execute_visible(Path(args.home).resolve(), args.stem, effective(machine), Path(args.slot))
+    home = Path(args.home).resolve()
+    rec = load_run(home, args.stem) or {}
+    return execute_visible(home, args.stem, endpoint_cfg(machine, rec.get("endpoint") or "default"), Path(args.slot))
 
 
 def cmd_dispatch(args) -> int:
@@ -1551,25 +1730,80 @@ def cmd_dispatch(args) -> int:
     mode, rproblem = load_repo_mode(home)
     if mode == "off":
         raise Refused("local model is off for this repo" + (f" ({rproblem})" if rproblem else ""))
-    if TIERS.index(args.tier) > TIERS.index(cfg["max_tier"]):
-        raise Refused(f"{label} is tier {args.tier}, above what the local model handles ({cfg['max_tier']}): dispatch it normally")
-    if not cfg["base_url"] or not cfg["model"]:
+    eps = endpoints(machine)
+    if not eps:
+        if TIERS.index(args.tier) > TIERS.index(cfg["max_tier"]):          # today's order: the tier ceiling is named before a missing server
+            raise Refused(f"{label} is tier {args.tier}, above what the local model handles ({cfg['max_tier']}): dispatch it normally")
         raise Refused("the local model has no server URL or model set")
     if sl is None and is_folder_order(home, nnn):
         raise Refused(f"WO-{nnn} is a folder order: name the slice (WO-{nnn}/SN)")
     if not args.headless and PLATFORM != "win32":
         raise Refused("a visible run opens a PowerShell window, which needs Windows: add --headless")
+    # the top-level window first, so a stored sub-floor value refuses before any server probe; the chosen endpoint's own
+    # window is checked again after selection (WO-248 R1)
     check_window_floor(cfg["context_window"])
-    down = server_answers(cfg["base_url"], cfg["api_key"])
-    if down:
-        say(f"local: the server did not answer ({down}); offer a normal dispatch", sys.stderr)
-        return 3
-    window, window_source = resolve_window(cfg, cfg["base_url"], cfg["api_key"], cfg["model"])
+    window = window_source = None
+    if args.endpoint:
+        ep = next((e for e in eps if e["name"] == args.endpoint), None)
+        if ep is None:
+            raise Refused(f"there is no endpoint named {args.endpoint!r} (endpoints: {', '.join(e['name'] for e in eps)})")
+        if TIERS.index(args.tier) > TIERS.index(ep["max_tier"]):
+            raise Refused(f"{label} is tier {args.tier}, above what the local model handles ({ep['max_tier']}): dispatch it normally")
+        down = server_answers(ep["base_url"], ep["api_key"])
+        if down:
+            say(f"local: the server did not answer ({down}); offer a normal dispatch", sys.stderr)
+            return 3
+        cfg, skips, resolved = ep, [], False
+    else:
+        live = live_slots()                        # a best effort without the lock; reserve_slot counts again under the lock
+        cfg, skips, resolved = None, [], False
+        for ep in eps:
+            if TIERS.index(args.tier) > TIERS.index(ep["max_tier"]):
+                skips.append((ep["name"], "tier", ""))
+            elif len(eps) > 1 and sum(1 for r in live if (r.get("endpoint") or "default") == ep["name"]) >= int(ep["slots"]):
+                skips.append((ep["name"], "full", ""))     # a single endpoint's fullness is left to reserve_slot, so its refusal is today's
+            elif (down := server_answers(ep["base_url"], ep["api_key"])):
+                skips.append((ep["name"], "down", down))
+            else:
+                try:                                # a pooled walk skips an endpoint whose window is refused (WO-248 R1); a lone one refuses as before
+                    window, window_source = resolve_window(ep, ep["base_url"], ep["api_key"], ep["model"])
+                except Refused as exc:
+                    if len(eps) == 1:
+                        raise
+                    skips.append((ep["name"], "window", str(exc)))
+                    continue
+                cfg, resolved = ep, True
+                break
+        if cfg is None:
+            reasons = {why for _, why, _ in skips}
+            if reasons == {"tier"}:
+                highest = max(TIERS.index(e["max_tier"]) for e in eps)
+                raise Refused(f"{label} is tier {args.tier}, above what the local model handles ({TIERS[highest]}): dispatch it normally")
+            if reasons == {"down"}:
+                if len(eps) == 1:
+                    say(f"local: the server did not answer ({skips[0][2]}); offer a normal dispatch", sys.stderr)
+                else:
+                    for down_name, _, down_err in skips:
+                        say(f"local: the server {down_name} did not answer ({down_err}); offer a normal dispatch", sys.stderr)
+                return 3
+            if reasons == {"window"}:
+                raise Refused("; ".join(f"endpoint {w}: {why}" for w, _, why in skips))
+            same = [r for r in live if r.get("order") == stem and r.get("home") == str(home)]
+            if same:
+                raise Refused(f"{stem} already has a local run in progress")
+            usage = ", ".join(f"{e['name']} {sum(1 for r in live if (r.get('endpoint') or 'default') == e['name'])}/{e['slots']}" for e in eps)
+            raise Refused(f"no free local slot ({usage}); wait for one to finish or stop it")
+    check_window_floor(cfg["context_window"])       # the chosen endpoint's own window, not only the top-level one (WO-248 R1)
+    if args.endpoint or len(eps) > 1:
+        say(f"local: endpoint {cfg['name']} ({cfg['model']} at {cfg['base_url']})"
+            + ("; skipped " + ", ".join(f"{n} ({w})" for n, w, _ in skips) if skips else ""))
+    if not resolved:
+        window, window_source = resolve_window(cfg, cfg["base_url"], cfg["api_key"], cfg["model"])
     if window:
         say(f"local: window {window} (from {window_source})")
     else:
         say("local: context_window unset: compaction will use Claude Code's guess")
-    slot = reserve_slot(int(cfg["slots"]), stem, home)
+    slot = reserve_slot(int(cfg["slots"]), stem, home, cfg["name"])
     handed_off = False
     try:
         worktree = make_worktree(home, nnn, sl)
@@ -1581,7 +1815,7 @@ def cmd_dispatch(args) -> int:
         rdir = runs_dir(home)
         rdir.mkdir(parents=True, exist_ok=True)
         (rdir / f"{stem}.prompt.txt").write_text(prompt, encoding="utf-8", newline="\n")
-        rec = {"order": label, "stem": stem, "tier": args.tier, "model": cfg["model"], "thinking": cfg["thinking"],
+        rec = {"order": label, "stem": stem, "tier": args.tier, "model": cfg["model"], "endpoint": cfg["name"], "thinking": cfg["thinking"],
                "worktree": str(worktree), "log": str(rdir / f"{stem}.log"), "state": "starting", "since": time.time(),
                "mode": "headless" if args.headless else "visible", "window": window, "window_source": window_source,
                "pid": os.getpid(), "pid_start": process_start(os.getpid())}
@@ -1598,7 +1832,8 @@ def cmd_dispatch(args) -> int:
             rec.update(pid=sup.pid, pid_start=process_start(sup.pid))
             save_run(home, stem, rec)
             with slot_lock():
-                write_json(slot, {"order": stem, "home": str(home), "pid": sup.pid, "start": process_start(sup.pid), "since": time.time()})
+                write_json(slot, {"order": stem, "home": str(home), "pid": sup.pid, "start": process_start(sup.pid), "since": time.time(),
+                                  "endpoint": cfg["name"]})
             handed_off = True
             say(f"local: {label} started detached on {cfg['model']}; log {rec['log']}; `status` and `stop` follow it")
             return 0
@@ -1612,7 +1847,8 @@ def cmd_dispatch(args) -> int:
 
 def cmd_supervise(args) -> int:
     machine, _ = load_machine()
-    return execute(Path(args.home), args.stem, effective(machine), Path(args.slot))
+    rec = load_run(Path(args.home), args.stem) or {}
+    return execute(Path(args.home), args.stem, endpoint_cfg(machine, rec.get("endpoint") or "default"), Path(args.slot))
 
 
 # ------------------------------------------------------------------------------------------------ status / stop
@@ -1634,7 +1870,8 @@ def list_runs(home) -> list:
         began = rec.get("started") or rec.get("since") or time.time()
         end = rec.get("ended") if st in FINAL else time.time()
         out.append({"order": rec["order"], "state": st, "elapsed_s": int((end or time.time()) - began), "model": rec.get("model", ""),
-                    "mode": rec.get("mode", ""), "thinking": rec.get("thinking", ""), "tier": rec.get("tier", ""), "exit_code": rec.get("exit_code"),
+                    "endpoint": rec.get("endpoint", ""), "mode": rec.get("mode", ""), "thinking": rec.get("thinking", ""),
+                    "tier": rec.get("tier", ""), "exit_code": rec.get("exit_code"),
                     "log": rec.get("log", ""), "worktree": rec.get("worktree", "")})
     return out
 
@@ -1647,9 +1884,21 @@ def cmd_status(args) -> int:
         return 0
     if not runs:
         say("local: no runs")
+    machine, _ = load_machine()
+    try:
+        eps = endpoints(machine)
+    except Refused:
+        eps = []
+    pool = len(eps) > 1
     for r in runs:
-        say(f"{r['order']}  {r['state']}  {fmt_elapsed(r['elapsed_s'])}  {r['model']}  log {r['log']}"
+        say(f"{r['order']}  {r['state']}  {fmt_elapsed(r['elapsed_s'])}  {r['model']}"
+            + (f"  endpoint {r['endpoint']}" if pool and r.get("endpoint") else "")
+            + f"  log {r['log']}"
             + (f"  exit {r['exit_code']}" if r["exit_code"] is not None else ""))
+    if pool:
+        live = live_slots()
+        say("local: slots " + ", ".join(
+            f"{e['name']} {sum(1 for r in live if (r.get('endpoint') or 'default') == e['name'])}/{e['slots']}" for e in eps))
     return 0
 
 
@@ -1691,16 +1940,20 @@ def build_parser():
     p.add_argument("--repo", default=None, metavar="HOME")
     p.add_argument("--unset", action="append", default=[], metavar="KEY", help="remove a machine setting so its built-in default applies (repeatable)")
     p.add_argument("--key-stdin", action="store_true", help="read the API key from stdin (it stays off the command line)")
+    p.add_argument("--endpoint", default=None, metavar="NAME", help="set the keys on one listed endpoint (default: the top-level pair)")
+    p.add_argument("--remove-endpoint", default=None, metavar="NAME", help="delete a listed endpoint")
     p = sub.add_parser("test")
     p.add_argument("--url")
     p.add_argument("--model")
     p.add_argument("--thinking")
     p.add_argument("--key-stdin", action="store_true")
+    p.add_argument("--endpoint", default=None, metavar="NAME", help="test one listed endpoint; without it, every endpoint in order")
     p.add_argument("--json", action="store_true")
     p = sub.add_parser("dispatch")
     p.add_argument("order")
     p.add_argument("home")
     p.add_argument("--tier", required=True, choices=TIERS, help="the tier the order was dispatched at")
+    p.add_argument("--endpoint", default=None, metavar="NAME", help="pin one endpoint; without it the first that fits is taken")
     p.add_argument("--headless", action="store_true", help="run `claude -p` with no window (unattended; has the time limit)")
     p.add_argument("--detach", action="store_true", help="headless only: return at once; a visible run returns once its window is up")
     p = sub.add_parser("status")

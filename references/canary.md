@@ -44,7 +44,7 @@ for a repo or a sprint's gate. What it does have is the advisory: a finding flag
 human report and in `--json`, but is not counted and does not change the exit code. Which findings are advisory is fixed in
 `canary.py`, per kind; a repo cannot move a finding between gating and advisory. A gating finding stops resolution and a
 sprint's `land` until it is fixed; the one exception is `land` only: a prose finding about a RESUME file (it carries `prose_file`, the file's
-home-relative path) that the landing branch did not change is the main branch's own, so `land` prints it and goes on, and the finding stays gating
+home-relative path) that the branch being landed did not change is the main branch's own, so `land` prints it and goes on, and the finding stays gating
 for resolution. If a convention of the engine does not fit a healthy repo, file a work-order that teaches
 the canary the shape.
 

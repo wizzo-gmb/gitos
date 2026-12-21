@@ -60,7 +60,7 @@ own terminal, on disjoint orders. Differences from the above:
   Bash either: it is not guarded, and `land`'s clean-main check is the only backstop.
 - **Only your orders.** Each `--orders` entry is claimed by this sprint (`<home>/sprint/claims/WO-NNN.json`) while the driver runs.
   Take no other order.
-- **Landing is a tool.** After you resolve an order on your branch, run `python <skill>/scripts/worktree.py land --wait 600` from
+- **A land is a tool.** After you resolve an order on your branch, run `python <skill>/scripts/worktree.py land --wait 600` from
   the sprint worktree; when your start prompt names a land command (the home's `land_via`), run that instead and never `worktree.py land`
   yourself (its refusal is a Stop card the same way). It first refuses if the main checkout is dirty or off the main branch, then reaps your own merged, clean
   workers, then takes the per-home merge lock (`--wait` waits for another sprint's land), merges the main branch into

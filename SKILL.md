@@ -320,6 +320,7 @@ applies.
 - `references/managed.md` — managed orchestrator and assessor windows: the two drivers, `managed-defaults.json`, rotation and rotate now, quiet mode, setup.
 - `references/disciplines.md` — the transferable engineering disciplines (the war-stories, with the why).
 - `references/checks.md` — the playbook for a repo's own checks: record the full-run time, scoped checks, check health, selection tooling; opened when a full run passes ~10 minutes or checks look unreliable.
+- `references/landing.md` — when lands are slow or refused often: measure, the repo-side lander pattern, its traps, and the handover through `land_via`.
 - `references/glossary.md` — the lexicon: one meaning per term of art (the source of truth).
 - `scripts/scaffold.py` — lays the `.gitos/` tree + brain (idempotent).
 - `scripts/brain_lint.py` — deterministic brain health/redundancy detector; `--write-index` generates `wiki/index.md`.

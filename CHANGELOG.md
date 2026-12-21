@@ -22,6 +22,19 @@ version exists in the range `(min_compatible_engine, target_version]`.
 
 ---
 
+## v1.01 — 2026-12-21
+breaking: no
+
+- Local model: an optional `endpoints` list of servers, each with its own slots, tier ceiling and window; a config without it is unchanged (WO-248)
+- Local dispatch takes the first endpoint that allows the tier, has a free slot, answers and fits its window, or the one `--endpoint NAME` pins (WO-248)
+- `local_dispatch.py set --endpoint` / `--remove-endpoint`; `test` and `status` per endpoint (WO-248)
+- Lands: `references/landing.md`, a guide for slow or often-refused lands: measure, standard remedies, the repo-side pattern, traps, handover via `land_via` (WO-249)
+- Glossary: Record files, Land gate, Code key, Pass record; "land" wording aligned on four pages (WO-249)
+- Selftest: three gates re-aimed (federation stamp spelling, a sprint control needle, a calendar-bound keeper fixture) (WO-251)
+- Landing guide: the worked example carries one repo's measured figures and names no repo (WO-253)
+
+---
+
 ## v1.00 — 2026-12-18
 breaking: no
 
@@ -325,11 +338,7 @@ breaking: no
 ## v65 — 2026-11-20
 breaking: no
 
-- Dispatch guard mapping floor: with model optimization on, a pair no tier uses, or a worker at or above the lead's pair, is refused with no receipt and no new setting; a repo whose dispatches use unlisted pairs must list them in its mapping (WO-133)
-- Canary: RESUME lines copying a model, effort or cap beside workers/agents/dispatch, and `Per <rules page>:` lines, are `resume-standing-rule`; `rules-page-oversized` past about 10 KB core / 12 KB topic; advisory `resume-topic-pages` (WO-133)
-- Stop reminder: a stale RESUME while an order has an open slice asks only for a RESUME refresh, never the resolution (WO-133)
-- `federation file --supersedes ID` / `--withdraw ID`: a sender marks its own earlier proposal in the target's intake; listed apart as not live (WO-133)
-- Directives: resume and handoff carry state, never rules; core rules page plus topic pages (brain-schema.md); a worker runs in the foreground and hands back once (WO-133)
+- Dispatch guard mapping floor, RESUME carries no standing rules, rules pages split core and topic, federation supersede and withdraw (WO-133)
 
 ---
 

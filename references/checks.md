@@ -10,6 +10,8 @@ needs tooling builds it as its own project order, using this page as the design 
 Read it when you write an order's Verification, when the recorded full-run time passes about 10 minutes, or when the
 signs of section 6 show. Under 10 minutes with healthy checks, sections 3 and 4 are all you need.
 
+Slow or often-refused lands are a land problem, not a checks problem: `references/landing.md`.
+
 ## 2. Terms
 
 - **Full run**: every check the repo owns (tests, lint, type checks, build), run once, start to finish.
@@ -94,7 +96,7 @@ failures only and one closing line, the exit code as the verdict. A timeout per 
 failure and not a stuck window. Several runner types (e.g. a unit runner, a browser runner, a shell harness) sit behind
 the one entry point, and a runner that cannot run reports itself as skipped.
 
-**CI.** A fast scoped gate before landing; the full run after landing and on the cadence; a docs-only change may skip
+**CI.** A fast scoped gate before a land; the full run after it and on the cadence; a docs-only change may skip
 both. "Allowed to fail" is a temporary state with an owning order and an end, never the standing one. A required
 check that is red for days means the check is wrong or the repo is, and either way it is a finding.
 

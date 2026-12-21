@@ -23,6 +23,12 @@ counts, pointers) and two tables, Open and Parked (the orders with `status: park
 file from the order files; nobody types into it, and its size follows the open work only. History is the order file in
 `work-orders/resolved/` and `git log`; live state and next steps are in RESUME.
 
+**Record files** (the home's record files)
+The home's files that record the work rather than the product: `INDEX.md`, `work-orders/`, `RESUME.md`,
+`HANDOFF.md`, `brain/`, `assessments/`, `loose-ends.md`, `board/data/`, `intake/`, the sprint folder. Wider than the
+**Ledger**. A commit whose every path is a record file is *record-only*; a repo-side lander's **code key** leaves a
+named list of them out (`references/landing.md`).
+
 **Brain**
 The orchestrator's long-term memory: typed, cross-linked pages (sources, entities, concepts, decisions) under
 `<home>/brain/wiki/`, kept true by the maintenance loop (write test, upsert, checkpoint reconcile, `brain_lint.py`).
@@ -326,6 +332,21 @@ claim: the next sprint takes it over.
 (the canary, then `<home>/sprint-gate.json`) and fast-forward the main branch. A loose-end row the sprint added whose id the main
 branch already holds is renumbered by the land itself (its references in the sprint's changed files follow, one line each), never by hand.
 A refusal is a Stop card.
+
+**Land gate**
+The gate a land runs: the canary, then the one optional command in `<home>/sprint-gate.json` (the **Land**
+entry). A repo whose lands are slow or often refused may run the land gate with no lock held and land under a
+short one of its own (`references/landing.md`).
+
+**Code key**
+The key a repo-side lander stores a land-gate pass under: the tree a merge of main and the branch would
+produce, with the home's **record files** left out, so a record-only commit on main does not invalidate it.
+Two trees with the same code key carry the same code. `references/landing.md`; the engine ships no code key.
+
+**Pass record**
+The stored result of one land-gate run for one **code key**: the verdict, the tree it ran on and when. A land
+under the short lock fast-forwards main only when a pass record exists for the branch's current code key.
+`references/landing.md`; the engine ships none.
 
 **Scope bound**
 What the implementer may edit is what its order specifies, never what it designs; an approved plan of its own is not

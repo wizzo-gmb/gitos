@@ -78,7 +78,7 @@ Read this when a landing is verified and you adjudicate its notes (work-loop ste
    sees no leftover. Never stage a worktree path. On the merged result run `python <skill>/scripts/upkeep.py merge-check --base <main> --record` (`worktree.py land` does it for a sprint): a key both sides minted with different text refuses the merge, and a lesson whose tests or files the diff touches is flagged for an independent review. For a single-file order, add `landed: <sha>` (the merge commit) to its front matter at the merge, so the board shows it as awaiting accept.
    *Gate:* **nothing is committed before steps 4–5 pass** — no commit of an unverified or
    un-adjudicated landing — and **the staged set matches this work-order's scope.**
-   **Landing on the main branch.** In a named sprint (`GITOS_SPRINT_ID` is set) you work in your own worktree on branch
+   **A land on the main branch.** In a named sprint (`GITOS_SPRINT_ID` is set) you work in your own worktree on branch
    `sprint-<id>`: merge and resolve there, then land with `worktree.py land` (`--wait S` when another sprint holds the lock), or with the home's `land_via` command when `<home>/sprint-gate.json` declares one. It
    takes the home's merge lock, merges the main branch into yours, regenerates the indexes, runs the canary and
    `<home>/sprint-gate.json`, fast-forwards the main branch and releases the lock. A refusal (a conflict, a red gate, a main
