@@ -111,6 +111,26 @@ sprint branch, so the branch carries that merge even though the land refused. Th
 with its own test (h): a direct land refuses, and the `land_via` command is the only way through. A repo
 with no `sprint-gate.json` sees no change — the engine's land is untouched.
 
+**What the lander calls (WO-256).** A lander that merges and moves main itself still needs what `worktree.py land` does besides
+the merge, the gate and the fast-forward; two commands do it with the functions `land` calls, so the lander never re-implements
+them. Neither takes the merge lock, writes `merge.lock` or moves main. `--home` names the main checkout's home; the
+candidate's is the same path under ROOT.
+
+- `worktree.py settle before --base <main sha> [--home <main home>] [ROOT]`, in the candidate checkout once it has merged `<main sha>`
+  or has that merge in progress: keeps the candidate's side of a conflict in a generated file (`INDEX.md`, the brain index and its
+  section files), renumbers the loose-end ids both sides minted (the `L<n>` mentions on the candidate's own lines follow; the two
+  lists are merged row by row), regenerates `INDEX.md` and, when the wiki changed against `<main sha>`, the brain index, commits (the
+  merge commit when one is in progress), and runs `upkeep.py merge-check`. It prints what it wrote. Exit 0 settled; **1 refused**, one
+  line naming why (a conflict outside the generated files and the list, a list the row-by-row merge cannot reconcile, a key clash);
+  any other code (2) is an error (a tool failed, `<main sha>` is not a commit or not merged).
+- `worktree.py settle after --base <sha> [--head <sha>] [--no-commit] [--home <main home>] [ROOT]`, after main has moved:
+  `merge-check --record` for `<sha>`..`--head` (default HEAD), the lesson flags committed on ROOT's branch where `land` commits
+  them (`--no-commit` leaves the file written for a lander that commits it in its own record commit), and, when ROOT is a sprint
+  worktree, that sprint's finished worker worktrees reaped as `land` step 0 does. Exit 0, or 2 for an error.
+
+`upkeep.py merge-check`, `ledger_index.py <home>` and `brain_lint.py <brain> --write-index` keep their command lines and exit
+codes: a lander may still call them itself, and `settle` only calls them for it.
+
 ## 7. Worked example
 
 One repo's own lander is the example this page describes: a plain-git, repo-side lander that imports

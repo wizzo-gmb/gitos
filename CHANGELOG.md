@@ -22,6 +22,14 @@ version exists in the range `(min_compatible_engine, target_version]`.
 
 ---
 
+## v1.03 — 2026-12-21
+breaking: no
+
+- `worktree.py settle before|after`: the land steps besides the merge, one command for a repo's own lander (WO-256)
+- Canary advisory `order-names-missing-file`: an open order names a path the main branch lacks (WO-257)
+
+---
+
 ## v1.02 — 2026-12-21
 breaking: no
 
@@ -297,7 +305,7 @@ breaking: no
 ## v72 — 2026-11-22
 breaking: no
 
-- Sprint guard gains `settle_s` (wait before the after-close guard) and `busy_max_s` (a repo's `sprint/BUSY` lease defers a rotate or file-stop close); a lease left behind is spent, archived and reported (WO-148)
+- Sprint guard: `settle_s` and the `sprint/BUSY` lease (WO-148)
 
 ---
 
@@ -325,7 +333,7 @@ breaking: no
 ## v68 — 2026-11-21
 breaking: no
 
-- Board version pin, sprint order eligibility, sprint-prep, sprint driver refusals (WO-142, WO-143, WO-144)
+- Board version pin, sprint eligibility, sprint-prep, driver refusals (WO-142, WO-143, WO-144)
 
 ---
 
@@ -346,7 +354,7 @@ breaking: no
 ## v65 — 2026-11-20
 breaking: no
 
-- Dispatch guard mapping floor, RESUME carries no standing rules, rules pages split core and topic, federation supersede and withdraw (WO-133)
+- Dispatch guard floor, rules out of RESUME, rules pages split, federation withdraw (WO-133)
 
 ---
 
@@ -517,7 +525,7 @@ breaking: no
 ## v41 — 2026-11-02
 breaking: no
 
-- The engine keeps its own state through compaction, and the orchestrator outranks every worker (WO-074, WO-076, WO-075, WO-073)
+- State kept through compaction; the orchestrator outranks every worker (WO-074, WO-076, WO-075, WO-073)
 
 ---
 

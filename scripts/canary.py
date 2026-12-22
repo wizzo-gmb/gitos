@@ -4270,6 +4270,192 @@ def answered_open_cards(home: Path, timeout: float = 20.0) -> list[str]:
         return []
 
 
+# ---------------------------------------------------------------- WO-257: open orders that name files the main branch does not have
+
+# When a cut removes or renames a file, open orders written before it still point at the old path, and a
+# sprint that picks one up works against a method that is gone. This reads the repo paths each open order
+# names in backticks in its *Proposed fix scope* / *Part-0 probe* / (slice) *Scope* sections and reports the
+# ones the main branch does not have. Advisory: it never turns the canary red — one line per order, naming
+# up to three paths.
+ORDER_PATH_EXTS = (".py", ".md", ".json", ".jsonl", ".txt", ".yaml", ".yml", ".toml", ".sh")
+BACKTICK_SPAN = re.compile(r"`([^`\n]+)`")
+ORDER_NEW_LINE = re.compile(r"\b(?:new|add|create)\b", re.IGNORECASE)
+ORDER_GLOB_CHARS = frozenset("*?[]{}")
+ORDER_RECORD_AREAS = ("evidence", "local-runs")   # the home's own record areas: named here, the rest from git's ignore rules
+ORDER_SCOPE_EXTRA = ("## Part-0 probe", "## Scope")   # beside PROPOSED_SCOPE_HEADINGS above
+
+
+def _git_lines(root: Path, args: list[str]) -> "list[str] | None":
+    """One git call's stdout as lines; None when git is missing, errors, or times out."""
+    try:
+        cp = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True,
+                            encoding="utf-8", errors="replace", timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if cp.returncode != 0:
+        return None
+    return cp.stdout.splitlines()
+
+
+def _main_branch(root: Path) -> "str | None":
+    """The branch the canary judges against: main, then master, then the current branch (worktree.py's
+    default-branch rule); None when git says nothing or HEAD is detached."""
+    for ref in ("main", "master"):
+        if _git_lines(root, ["rev-parse", "--verify", "-q", f"refs/heads/{ref}"]) is not None:
+            return ref
+    out = _git_lines(root, ["rev-parse", "--abbrev-ref", "HEAD"])
+    cur = out[0].strip() if out else ""
+    return cur if cur and cur != "HEAD" else None
+
+
+def _ignored_paths(root: Path, paths: list[str]) -> set:
+    """The subset of `paths` git's ignore rules exclude (the other untracked record areas). A failure
+    degrades to the empty set: the named record areas are still skipped, and the main-branch membership
+    still judges the rest."""
+    if not paths:
+        return set()
+    try:
+        # NUL-separated bytes both ways: a text-mode pipe turns "\n" into "\r\n" on Windows and the
+        # trailing "\r" makes git match no path at all.
+        cp = subprocess.run(["git", "-C", str(root), "check-ignore", "--stdin", "-z"],
+                            input=("\0".join(paths) + "\0").encode("utf-8"), capture_output=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return set()
+    if cp.returncode not in (0, 1):
+        return set()
+    return {p for p in cp.stdout.decode("utf-8", errors="replace").split("\0") if p}
+
+
+def _order_scope_lines(text: str) -> list[str] | None:
+    """The lines of the sections an open order names repo paths in: *Proposed fix scope* (and its retired
+    alias), *Part-0 probe*, *Scope* (the slice form). None when the order has none of them."""
+    out: list[str] = []
+    for heading in PROPOSED_SCOPE_HEADINGS + ORDER_SCOPE_EXTRA:
+        block = section_lines(text, heading)
+        if block is not None:
+            out.extend(block)
+    return out or None
+
+
+def _order_scan_units(home: Path) -> list[tuple[str, Path, list[str]]]:
+    """(NNN, file, lines) per scan unit: every single-file order under work-orders/ (open — parked
+    included; resolved/ is never scanned), every folder order's order.md, and every folder slice that is
+    not landed."""
+    units: list[tuple[str, Path, list[str]]] = []
+    d = home / "work-orders"
+    if not d.is_dir():
+        return units
+    for f in sorted(d.glob("*.md")):
+        m = WO_FILE_RE.match(f.name)
+        if m is None:
+            continue
+        lines = _order_scope_lines(_read(f) or "")
+        if lines is not None:
+            units.append((m.group(1), f, lines))
+    for sub in sorted(x for x in d.iterdir() if x.is_dir() and WO_DIR_RE.match(x.name) and (x / ORDER_FILE).is_file()):
+        nnn = WO_DIR_RE.match(sub.name).group(1)
+        lines = _order_scope_lines(_read(sub / ORDER_FILE) or "")
+        if lines is not None:
+            units.append((nnn, sub / ORDER_FILE, lines))
+        for sf in sorted((sub / "slices").glob("*.md")):
+            if re.match(r"^S(\d+[a-z]?)(?:-[^/]*)?\.md$", sf.name) is None:
+                continue
+            meta = parse_frontmatter(_read(sf) or "") or {}
+            if str(meta.get("status", "")).strip() == "landed":
+                continue
+            lines = _order_scope_lines(_read(sf) or "")
+            if lines is not None:
+                units.append((nnn, sf, lines))
+    return units
+
+
+def check_order_paths(home: Path) -> tuple[list[dict], "str | None"]:
+    """(advisory items, skip reason). For every open order, the repo paths it names in backticks in its
+    *Proposed fix scope* / *Part-0 probe* / (slice) *Scope* sections that the main branch does not have.
+    Skip a path the same line marks as new ("new", "add", "create"), paths under the home's record areas
+    (`evidence/`, `local-runs/`, and whatever git's ignore rules exclude), and glob patterns. One finding
+    per order, naming up to three paths; advisory — it never turns the canary red. The skip reason is not
+    None when the check could not look (no git, no branch, ls-tree failed) — a visible skip, never a
+    false CLEAN (discipline (i))."""
+    root = home.parent
+    branch = _main_branch(root)
+    if branch is None:
+        return [], "no git repository or no branch to compare against"
+    tracked = _git_lines(root, ["ls-tree", "-r", "--name-only", branch])
+    if tracked is None:
+        return [], f"git ls-tree failed on {branch}"
+    tracked_set = set(tracked)
+    tracked_lower = {p.lower() for p in tracked_set}
+    basenames = {p.rsplit("/", 1)[-1].lower() for p in tracked_set}
+
+    home_rel = home.name                      # root is home.parent by construction
+    per_order: dict[str, dict] = {}
+    pending: list[tuple[str, str]] = []
+    seen: set = set()
+    for nnn, f, lines in _order_scan_units(home):
+        entry = per_order.setdefault(nnn, {"file": f, "missing": []})
+        in_fence = False
+        for raw in lines:
+            if FENCE.match(raw):
+                in_fence = not in_fence
+                continue
+            if in_fence or ORDER_NEW_LINE.search(raw):
+                continue                      # fenced, or the line marks the path new/add/create
+            for span in BACKTICK_SPAN.finditer(raw):
+                for piece in span.group(1).split():
+                    piece = piece.replace("\\", "/").rstrip(".,;:")
+                    if piece.startswith("./"):
+                        piece = piece[2:]
+                    if piece in ("", "/", ".", "..") or piece.startswith("//"):
+                        continue
+                    if "/" not in piece and not piece.lower().endswith(ORDER_PATH_EXTS):
+                        continue              # not a repo-path token
+                    if piece.startswith("<home>/"):
+                        piece = home_rel + piece[len("<home>"):]
+                    if "<" in piece or ">" in piece or piece.startswith("/") or re.match(r"^[A-Za-z]:/", piece):
+                        continue              # an unresolvable placeholder, or not repo-relative
+                    if any(c in ORDER_GLOB_CHARS for c in piece):
+                        continue              # a glob pattern, not one path
+                    low = piece.lower()
+                    if (any(low == f"{home_rel}/{a}" or low.startswith(f"{home_rel}/{a}/") for a in ORDER_RECORD_AREAS)
+                            or any(low == a or low.startswith(f"{a}/") for a in ORDER_RECORD_AREAS)):
+                        continue              # the home's own record areas (named)
+                    if (nnn, piece) not in seen:
+                        seen.add((nnn, piece))
+                        pending.append((nnn, piece))
+
+    ignored = _ignored_paths(root, [piece for _, piece in pending])
+    for nnn, piece in pending:
+        if piece in ignored:
+            continue                          # another untracked record area
+        low = piece.lower()
+        if low in tracked_lower:
+            continue                          # the tree has it (case-insensitive exact match)
+        if "/" not in piece:
+            if low in basenames:
+                continue                      # a bare filename the tree has under some directory
+            per_order[nnn]["missing"].append(piece)
+        elif piece.endswith("/"):
+            if not any(t.lower().startswith(low) for t in tracked_set):
+                per_order[nnn]["missing"].append(piece)   # the tree has nothing under this directory
+        else:
+            per_order[nnn]["missing"].append(piece)
+
+    items: list[dict] = []
+    for nnn, entry in sorted(per_order.items()):
+        missing = entry["missing"]
+        if not missing:
+            continue
+        shown = missing[:3]
+        more = len(missing) - len(shown)
+        listed = ", ".join(f"`{p}`" for p in shown) + (f" (+{more} more)" if more else "")
+        items.append({"kind": "order-names-missing-file", "advisory": True, "wo": f"WO-{nnn}",
+                      "file": entry["file"].relative_to(home).as_posix(), "paths": shown,
+                      "finding": f"WO-{nnn} names repo paths the main branch does not have: {listed}"
+                                 f" -> re-read the order; revise or retire it"})
+    return items, None
+
+
 def run(home: Path, skill_dir: Path | None, today: date, stale_days: int = 90,
         registry: "str | None" = None, now: "datetime | None" = None) -> dict:
     r: dict = {"home": str(home), "skill_dir": str(skill_dir) if skill_dir else None,
@@ -4301,6 +4487,10 @@ def run(home: Path, skill_dir: Path | None, today: date, stale_days: int = 90,
         r["ledger"].extend(check_ledger(home))
         r["ledger"].extend(landed_unresolved(home, skill_dir))
         r["ledger"].extend(check_slices(home, skill_dir, today))
+        op_items, op_reason = check_order_paths(home)
+        r["ledger"].extend(op_items)
+        if op_reason is not None:
+            skip("ledger:order-paths", op_reason)
         r["links"].extend(check_links(home))
         checked.update(("ledger", "links"))
     else:

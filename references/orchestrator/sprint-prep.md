@@ -25,6 +25,8 @@ asked for the sprint, the sprint launched by you in a visible PowerShell window.
    them, do not restate them): read the order, its Part-0 and notes, and its board cards (`board.py list --open`). For a folder
    order read its slices too (`slice.py next WO-N <home>` names what is dispatchable and what waits on what): the sprint
    dispatches slices, so an order is only as ready as its slices.
+   After a cut that removes or renames files, re-read first the open orders the canary names (`order-names-missing-file`): they
+   point at a method that is gone.
 4. **Offer the fix for an order that fails a criterion you can fix.** Dispatch its Part-0 probe; ask the operator in chat to pin
    an Option or to answer a pending decision; or propose splitting the operator-only part into its own order (an order is
    created only with the operator's confirmation, as always). An order nobody fixes stays unmarked.
