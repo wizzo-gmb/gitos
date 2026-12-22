@@ -128,6 +128,7 @@ MANAGED_ASK_MAX = 3                         # times a pending rotation is asked 
 WINDOW_ENV = "GITOS_WINDOW_TOKENS"          # the auto-compact window, in tokens, the driver launched a managed or sprint session with: the first yardstick of the window
 BACKSTOP_PERCENT = 110                      # a session whose context passes this share of its window is rotated whether or not it compacted (WO-204)
 ROTATE_WHY_CONTEXT = "context past budget"  # the reason a rotation marked by the context backstop carries in its pending record
+READ_BACK_MAX_AGE_S = 3600.0                # a read-back older than this when the rotation signal is written does not count (WO-261)
 CONTEXT_TAIL_BYTES = (1 << 20, 8 << 20)     # how much of a transcript's end is read for the last request's usage (the second try only when the first held none)
 PROMPT_EVENT = "UserPromptSubmit"
 PROMPT_MATCHERS = {PROMPT_EVENT: None}
@@ -650,6 +651,32 @@ def inventory_ask(live=None):
     return base
 
 
+def ledger_findings(home, state):
+    """What canary's two ledger checks say of one resume or state file (`resume-trigger-met`, `resume-record-overtaken`) -> a list of
+    lines, a check that could not look said as one of them. Never raises."""
+    canary = _canary()
+    try:
+        label = Path(state).resolve().relative_to(Path(home).resolve()).as_posix()
+    except (OSError, ValueError):
+        label = Path(state).name
+    try:
+        items, why = canary.resume_ledger_items(Path(home), Path(state), label)
+    except Exception as e:  # noqa: BLE001 -- an ask or a read-back must never be lost to a check
+        return [f"the two ledger checks could not run ({e.__class__.__name__})"]
+    return [i["finding"] for i in items] + ([why] if why else [])
+
+
+def read_back_ask(home, state, who):
+    """The step before a rotation signal (WO-261): read the whole file back and correct it, then record that. `who` is the command's
+    argument (`orchestrator`, `assessor`, `sprint [ID]`). Names what the ledger already contradicts."""
+    found = ledger_findings(home, state)
+    listed = "" if not found else (" The ledger already contradicts it: " + "; ".join(found[:6])
+                                   + (f" (+{len(found) - 6} more)" if len(found) > 6 else "") + ".")
+    return (f"read {state} back whole, from the first line to the last: judge each record and line true, changed, done or expired against "
+            f"the ledger and git, not your memory, and correct or delete it; then run `python \"{Path(__file__).resolve()}\" read-back {who} "
+            f"--home \"{home}\"`, which prints the file and records that read-back (run it again after any later edit).{listed}")
+
+
 def managed_rotation_text(home, role, why="", live=None):
     """What a managed session is told at the turn end of a pending rotation (references/managed.md). `why` is ROTATE_WHY_NOW for a rotation
     the operator asked for, ROTATE_WHY_CONTEXT for one the context backstop marked, "" for the second compaction. `live` are the background items the turn end saw."""
@@ -667,7 +694,8 @@ def managed_rotation_text(home, role, why="", live=None):
             "has grown past its context budget, so it rotates now" if ctx else "has compacted twice, so it rotates now")
     return (f"gitos compact_restore: this {role} window {lead}, at the end of this turn and not in the middle of "
             f"one. Do exactly this, in order, and nothing else: {notice}(2) checkpoint {resume} (edit its records and sections in place; {inventory_ask(live)}); "
-            f"(3) write {managed_file(home, 'ROTATE', role)} with one line, the reason: {reason}; (4) end your turn. "
+            f"(3) {read_back_ask(home, resume, role)} {'This rotation is not refused without it.' if now else 'The rotation is refused without it.'} "
+            f"(4) write {managed_file(home, 'ROTATE', role)} with one line, the reason: {reason}; (5) end your turn. "
             "The managed driver closes this window once it is idle and starts the next one; do not start any other work.")
 
 
@@ -796,14 +824,15 @@ class RotationGate:
     ask the same question of the same files: the snapshot of what the last turn end saw (`BG`), the deferral record (`DEFER`) and the
     checkpoint (`RESUME.md`, the assessor's resume file, or the sprint's `STATE.md`)."""
 
-    def __init__(self, signal, state, folder, tag, log, pending=None, sprint_root=None, sid=""):
+    def __init__(self, signal, state, folder, tag, log, pending=None, sprint_root=None, sid="", home=None, who=""):
+        self.home, self.who = home, who             # the ledger's home and the `read-back` command's argument for this window
         self.signal, self.state, self.pending, self.log, self.sid, self.sprint_root = Path(signal), Path(state), pending, log, sid, sprint_root
-        self.bg, self.defer, self.nudge, self.ctx, self.dirty = (Path(folder) / (f"{n}{tag}" if tag else f"ROTATE-{n}.json") for n in ("BG", "DEFER", "NUDGE", "CTX", "DIRTY"))   # a sprint's are not valid ids
+        self.bg, self.defer, self.nudge, self.ctx, self.dirty, self.readback = (Path(folder) / (f"{n}{tag}" if tag else f"ROTATE-{n}.json") for n in ("BG", "DEFER", "NUDGE", "CTX", "DIRTY", "READBACK"))   # a sprint's are not valid ids
 
     @classmethod
     def managed(cls, home, role):
         return cls(managed_file(home, "ROTATE", role), Path(home) / MANAGED_RESUME[role], Path(home) / MANAGED_DIR, f"-{role}",
-                   lambda kind, msg: managed_note(home, role, kind, msg), pending=managed_file(home, "ROTATE-PENDING", role))
+                   lambda kind, msg: managed_note(home, role, kind, msg), pending=managed_file(home, "ROTATE-PENDING", role), home=Path(home), who=role)
 
     @classmethod
     def sprint(cls, home, sid=""):
@@ -816,7 +845,7 @@ class RotationGate:
                 mod.add_record(Path(home), kind, msg, sid=sid)
             except Exception:
                 pass
-        return cls(sdir / "ROTATE", sdir / STATE_REL.name, sdir, "", log, sprint_root=home, sid=sid)
+        return cls(sdir / "ROTATE", sdir / STATE_REL.name, sdir, "", log, sprint_root=home, sid=sid, home=Path(home), who=f"sprint {sid}".rstrip())
 
     def override(self):
         """Whether the operator's `rotate now` is what asked for this rotation (a sprint has no operator to type it)."""
@@ -846,9 +875,58 @@ class RotationGate:
             self.log("note", line)
         return held
 
-    def blocker(self, tasks="snapshot"):
+    def state_digest(self):
+        """The sha256 of the resume or state file's text, or None when there is no file or nothing in it (nothing to read back)."""
+        try:
+            text = self.state.read_text(encoding="utf-8-sig", errors="replace")
+        except OSError:
+            return None
+        return hashlib.sha256(text.encode("utf-8")).hexdigest() if text.strip() else None
+
+    def read_back_current(self):
+        """Whether the file as it stands was read back for this rotation (WO-261): the record names this content, and was made no more
+        than READ_BACK_MAX_AGE_S before the signal (or the check was waived for it)."""
+        digest = self.state_digest()
+        if digest is None:
+            return True
+        rec = _file_json(self.readback)
+        if rec.get("sha") != digest:
+            return False
+        try:
+            signed = self.signal.stat().st_mtime
+        except OSError:
+            signed = time.time()
+        return bool(rec.get("waived")) or signed - float(rec.get("at") or 0) <= READ_BACK_MAX_AGE_S
+
+    def record_read_back(self, **extra):
+        """Keep that the file as it stands now was read back (`extra`: `waived`). The count of refusals stays. -> True when written."""
+        rec = {"refused": int(_file_json(self.readback).get("refused") or 0), "sha": self.state_digest(), "at": time.time(), **extra}
+        try:
+            self.readback.parent.mkdir(parents=True, exist_ok=True)
+            self.readback.write_text(json.dumps(rec) + "\n", encoding="utf-8")
+            return True
+        except OSError:
+            return False
+
+    def read_back_blocker(self, ask):
+        """-> ("readback", why) when the session is to be sent back for its read-back, else ("", ""). Only the `Stop` hook asks (`ask`):
+        it can tell the session, at most NUDGE_MAX times. A driver's refusal would be told to nobody, so it only logs. `rotate now` and
+        the cap let the rotation go: a stale resume is better than a stuck window."""
+        if self.read_back_current():
+            return "", ""
+        if self.override():
+            self.log("note", f"rotating without a read-back of {self.state.name}: rotate now")
+            return "", ""
+        if ask and int(_file_json(self.readback).get("refused") or 0) < rotation().NUDGE_MAX:
+            return "readback", f"{self.state.name} as it stands was not read back"
+        self.log("note", f"read-back skipped: rotating although {self.state.name} as it stands was not read back")
+        self.record_read_back(waived=True)
+        return "", ""
+
+    def blocker(self, tasks="snapshot", ask=False):
         """-> ("", "") when the signal file may stand, else (why, text): `defer` (subagents in flight), `dirty` (uncommitted builder work: read
-        from git, held past the defer cap, lifted only by `rotate now`) or `inventory` (rows missing)."""
+        from git, held past the defer cap, lifted only by `rotate now`), `inventory` (rows missing) or, for the hook (`ask`), `readback`
+        (`read_back_blocker`)."""
         rot = rotation()
         if rot is None:
             return "", ""
@@ -869,7 +947,9 @@ class RotationGate:
         except OSError:
             text = ""
         bad = rot.inventory_problems(text, tasks)
-        return ("inventory", "; ".join(bad[:4]) + (f" (+{len(bad) - 4} more)" if len(bad) > 4 else "")) if bad else ("", "")
+        if bad:
+            return "inventory", "; ".join(bad[:4]) + (f" (+{len(bad) - 4} more)" if len(bad) > 4 else "")
+        return self.read_back_blocker(ask)
 
     def row_tasks(self):
         """With no live list (a client that sends none, or a snapshot older than the signal): the checkpoint's `subagent` rows that
@@ -912,16 +992,19 @@ class RotationGate:
             self.signal.unlink()
         except OSError:
             pass
-        if self.pending is not None and why in ("defer", "dirty"):
+        if self.pending is not None and why in ("defer", "dirty", "readback"):
             rec = _file_json(self.pending)
             rec["asked"] = 0                         # the deferral is not a failed ask: the ask is made again once the agents hand back
             try:
                 self.pending.write_text(json.dumps(rec) + "\n", encoding="utf-8")
             except OSError:
                 pass
-        n = int(_file_json(self.nudge).get("n") or 0) + 1
+        path, key = (self.readback, "refused") if why == "readback" else (self.nudge, "n")     # the read-back has its own count
+        rec = _file_json(path) if why == "readback" else {}
+        n = int(_file_json(path).get(key) or 0) + 1
         try:
-            self.nudge.write_text(json.dumps({"n": n}) + "\n", encoding="utf-8")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps({**rec, key: n}) + "\n", encoding="utf-8")
         except OSError:
             pass
         self.log("note", f"rotation refused ({why}): {text}")
@@ -932,14 +1015,23 @@ class RotationGate:
             self.nudge.unlink()
         except OSError:
             pass
+        rec = _file_json(self.readback)
+        if rec.get("refused"):                  # the signal stands: the next rotation counts its own refusals
+            try:
+                self.readback.write_text(json.dumps({**rec, "refused": 0}) + "\n", encoding="utf-8")
+            except OSError:
+                pass
 
 
 def refusal_text(gate, why, text, sprint=False):
     rot = rotation()
-    fix = (f"wait for them: their hand-back wakes you; then checkpoint {gate.state} and write {gate.signal} again" if why == "defer" else
-           f"let the builder commit and hand back (never close over its worktree), then write {gate.signal} again; the operator's `rotate now` overrides" if why == "dirty" else
-           f"add the rows to the `{rot.INVENTORY_HEADING}` section of {gate.state} (one row per background item: kind, order, worktree, branch, last commit, "
-           f"model, effort, still valid if, and for a watcher or a run its command), then write {gate.signal} again")
+    if why == "readback":
+        fix = f"Now {read_back_ask(gate.home, gate.state, gate.who)} Then write {gate.signal} again"
+    else:
+        fix = (f"wait for them: their hand-back wakes you; then checkpoint {gate.state} and write {gate.signal} again" if why == "defer" else
+               f"let the builder commit and hand back (never close over its worktree), then write {gate.signal} again; the operator's `rotate now` overrides" if why == "dirty" else
+               f"add the rows to the `{rot.INVENTORY_HEADING}` section of {gate.state} (one row per background item: kind, order, worktree, branch, last commit, "
+               f"model, effort, still valid if, and for a watcher or a run its command), then write {gate.signal} again")
     return (f"gitos compact_restore: the rotation was refused and {gate.signal.name} removed: {text}. {fix}. "
             f"{'Do not tell the operator anything. ' if sprint else ''}A subagent is never cut off by a rotation (references/orchestrator/checkpoint.md).")
 
@@ -963,7 +1055,9 @@ def stop_gate(payload):
     if found is None:
         return None
     if in_sprint():
-        return RotationGate.sprint(sprint_home(found[0]), sprint_id())
+        gate = RotationGate.sprint(sprint_home(found[0]), sprint_id())
+        gate.home = found[0]            # a named sprint's ledger is its worktree's, its sprint files are in the main home
+        return gate
     return RotationGate.managed(found[0], role) if managed_driver_alive() else None
 
 
@@ -975,7 +1069,7 @@ def rotation_refusal_output(payload):
     if gate is None or not gate.signal.exists():
         return None
     tasks = gate.record(payload)
-    why, text = gate.blocker(tasks if tasks is not None else "snapshot")
+    why, text = gate.blocker(tasks if tasks is not None else "snapshot", ask=True)
     if not why:
         gate.clear_nudges()
         return None
@@ -989,10 +1083,12 @@ def sprint_rotation_text(lead, home, sid, reason):
     """What a sprint session is told when its window must rotate: the steps (hold for a live subagent, checkpoint STATE.md with the inventory,
     write ROTATE with `reason`, end the session), after `lead`, the sentence that says why (the second compaction, or the context backstop)."""
     inventory = rotation().INVENTORY_HEADING if rotation() else "Background inventory"
+    state = sprint_dir(sprint_home(home), sid) / STATE_REL.name
     return (f"{lead}: first, a subagent of yours that is still running holds the rotation (it is never cut "
-            f"off): wait for its hand-back, then continue. Then checkpoint {sprint_dir(sprint_home(home), sid) / STATE_REL.name} (never RESUME.md; with a "
+            f"off): wait for its hand-back, then continue. Then checkpoint {state} (never RESUME.md; with a "
             f"`{inventory}` section, one row per subagent, watcher or run "
-            f"still going, which the rotation is refused without), write {sprint_dir(sprint_home(home), sid) / 'ROTATE'} (one line, the "
+            f"still going, which the rotation is refused without). Then, before the signal, {read_back_ask(home, state, f'sprint {sid}'.rstrip())} "
+            f"The rotation is refused without it. Then write {sprint_dir(sprint_home(home), sid) / 'ROTATE'} (one line, the "
             f"reason: {reason}) and end the session. Do not tell the operator a "
             "fresh window is ready: the sprint driver starts the next one "
             "(references/orchestrator/sprint.md, Rotation).")
@@ -1251,6 +1347,40 @@ def inventory_command(argv):
     bad = rotation().inventory_problems(body, gate.tasks())
     print("gitos compact_restore: " + ("; ".join(bad) if bad else f"the inventory in {gate.state} is complete for what is running"), file=sys.stderr if bad else None)
     return 1 if bad else 0
+
+
+def read_back_command(argv):
+    """`compact_restore.py read-back orchestrator|assessor|sprint [SID] [root | --home H]`: the step before a rotation (WO-261). Prints
+    the whole resume (a sprint: its STATE.md) with line numbers and what the ledger contradicts, and records that this content was read
+    back. A later edit makes the record stale."""
+    rest, _h = _take_home(argv)
+    if not rest or rest[0] not in (*MANAGED_RESUME, "sprint"):
+        print("usage: compact_restore.py read-back orchestrator|assessor|sprint [SID] [root | --home H]", file=sys.stderr)
+        return 2
+    sprint = rest[0] == "sprint"
+    given = rest[1] if sprint and len(rest) > 1 and SPRINT_ID_RE.fullmatch(rest[1]) and rest[1] not in SPRINT_RESERVED_IDS else ""
+    home, why = _command_home(argv, 2 if given else 1)
+    if home is None:
+        print(why, file=sys.stderr)
+        return 3
+    gate = RotationGate.sprint(sprint_home(home), given or sprint_id()) if sprint else RotationGate.managed(home, rest[0])
+    with contextlib.suppress(AttributeError, ValueError):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    if gate.state_digest() is None:
+        print(f"gitos compact_restore: {gate.state} is not there or is empty, so there is nothing to read back")
+        return 0
+    lines = gate.state.read_text(encoding="utf-8-sig", errors="replace").splitlines()
+    print(f"gitos compact_restore: {gate.state}, {len(lines)} lines:")
+    print("\n".join(f"{n:4} | {line}" for n, line in enumerate(lines, 1)))
+    found = ledger_findings(home, gate.state)
+    print("The ledger checks:" + ("" if found else " nothing they can see; they cannot tell whether a line is true."))
+    for finding in found:
+        print(f"- {finding}")
+    if not gate.record_read_back():
+        print(f"gitos compact_restore: the read-back could not be recorded in {gate.readback}", file=sys.stderr)
+        return 1
+    print("Recorded as read back, exactly as printed above. Judge each line against the ledger and git; if you change anything, run this again.")
+    return 0
 
 
 def rotate_command(argv):
@@ -1801,13 +1931,14 @@ def plain_notice(payload, home, root, message, clean):
     if tokens is not None and tokens * 100 >= window * ROTATE_PERCENT:
         return f"ctx:{tokens * 10 // window}", (
             f"gitos compact_restore: context {tokens} of {window} tokens ({source}) after {ROTATE_AT} compactions, past {ROTATE_PERCENT}% of the window: "
-            "if you are the orchestrator, checkpoint RESUME.md now (with its `Background inventory` section) and offer the operator a fresh window "
-            "in one line. Any other role ignores this.")
+            "if you are the orchestrator, checkpoint RESUME.md now (with its `Background inventory` section), then "
+            f"{read_back_ask(home, Path(home) / RESUME_FILENAME, 'orchestrator')} Then offer the operator a fresh window in one line. Any other role ignores this.")
     m = SEAM_RE.search(re.sub(r"^\s*\[gitos[^\]]*\]", "", message)) if clean and not payload.get("background_tasks") else None
     if m:
         wo = (m.group(1) or m.group(2)).upper()
         return f"seam:{wo}", (f"gitos compact_restore: {wo} is resolved and nothing is in flight, a good seam: if you are the orchestrator, "
-                              "checkpoint RESUME.md and offer the operator a fresh window in one line. Any other role ignores this.")
+                              f"checkpoint RESUME.md, then {read_back_ask(home, Path(home) / RESUME_FILENAME, 'orchestrator')} "
+                              "Then offer the operator a fresh window in one line. Any other role ignores this.")
     return None
 
 
@@ -2276,6 +2407,8 @@ def main(argv=None):
         return rotate_command(argv[1:])
     if argv[:1] == ["inventory"]:
         return inventory_command(argv[1:])
+    if argv[:1] == ["read-back"]:
+        return read_back_command(argv[1:])
     if argv[:1] == ["windows"]:
         return windows_command(argv[1:])
     if argv[:1] == ["now"]:

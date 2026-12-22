@@ -20,12 +20,17 @@ Two plain JSON files, set from the board's Models page or `python <SKILL_DIR>/sc
 The machine config can list more than one server with the optional `endpoints` key — a JSON list, each entry
 `{name, base_url, model, api_key?, thinking?, max_tier?, slots?, context_window?, compact_at?}`. `name` is required (1–32 of
 `[a-z0-9_-]`, starting with a letter or digit, unique, and `default` is not a listed name); `base_url` and `model` are required per
-endpoint. Each optional key falls back to the top-level value, then to the built-in default — **except `context_window` and
-`compact_at`**: those describe the model on that endpoint's own server, so they come only from the endpoint's own object. Unset
-there, the window is read from that endpoint's server at dispatch (the same probes as for an unset top level), and the floor and
-pair checks apply to the endpoint's own values. The top-level pair is never inherited — a second server of another window would
-then be refused at dispatch. `enabled`, `max_turns`, `timeout_s` and `close_when_done` stay top-level only — an endpoint object
-carrying one is refused by name. The implicit `default` endpoint keeps the top-level window pair.
+endpoint.
+
+**Each endpoint holds its own settings.** A new one takes the built-in default for every key not given — no key means it runs
+keyless — and changing one endpoint, the top-level values included, changes no other. A file written by an earlier version may leave
+`thinking`, `max_tier`, `slots` or `api_key` to the top level: it is read as before (the top-level value, then the built-in), and the
+first `set` that writes it puts each endpoint's resolved values (an unset key as the empty one) into its own object, in the same
+write, so nothing resolves differently. A key shared that way is then each endpoint's own copy: rotating it means setting it on each.
+`context_window` and `compact_at` describe the model on that endpoint's own server, so they come only from the endpoint's own object;
+unset there, the window is read from that endpoint's server at dispatch, and the floor and pair checks apply to the endpoint's own
+values. `enabled`, `max_turns`, `timeout_s` and `close_when_done` are settings of every run and stay top-level only — an endpoint
+object carrying one is refused by name.
 
 The top-level `base_url`+`model`, when both are set, is an endpoint named **`default`**, first in the list ahead of any listed
 endpoint. A config with no `endpoints` key has only this endpoint and behaves exactly as before; a config may also leave the
@@ -43,27 +48,29 @@ lists each endpoint's use. The "already has a local run in progress" check stays
 
 `set --endpoint NAME KEY=VALUE ...` sets keys on a listed endpoint, creating it when new (a new endpoint needs `base_url` and
 `model` in the same call; `context_window`/`compact_at` are checked against the endpoint's own values only); `--unset KEY` with
-`--endpoint` removes that endpoint's key so the top-level value applies again — for `context_window`/`compact_at` there is no
-top-level fallback: unset, that endpoint's server reports the window; `set --remove-endpoint NAME` deletes it. `--endpoint default` (or no `--endpoint`) addresses the top-level pair. `test` tests every
-endpoint in order, one block each, exiting 0 only if all pass (`--endpoint NAME` tests one). `--url`, `--model` or `--key-stdin` without `--endpoint` is one test of those values over the top-level ones, not a walk; a saved key is sent only to the address it is saved with, so a different `--url` gets no key unless one is typed, and the result says so. `status` names each run's endpoint and
+`--endpoint` returns that endpoint's key to the built-in default (`context_window`/`compact_at`: unset, that endpoint's server
+reports the window; `base_url` and `model` have no default and cannot be unset); `set --remove-endpoint NAME` deletes it. `--endpoint default` (or no `--endpoint`) addresses the top-level pair. `test` tests every
+endpoint in order, one block each, exiting 0 only if all pass (`--endpoint NAME` tests one). `--url`, `--model` or `--key-stdin` without `--endpoint` is one test of those values over the top-level ones, not a walk; a saved key is sent only to the address it is saved with, so a different `--url` gets no key unless one is typed, and the result says so (with no `--model` it then uses the server's first). `status` names each run's endpoint and
 summarises slots per endpoint (`gpu1 1/1, gpu2 0/2`).
 
-The board's **Local model card** (Models page, `#/settings/models`) manages the pool in its **Endpoints** section, right under the
-on/off switch (it folds; the browser remembers that). One row per endpoint — the implicit `default` first — shows name, server,
-model, thinking, slots, highest tier, key and last test; **+ Add local model** adds one, each row has Edit, Test and Remove (Remove
-asks once, in the page; `default` has none and is edited in **Default server settings** below), and **Test all** walks the pool. Every edit goes through `local_dispatch.py`
-(`set --endpoint`, `--remove-endpoint`, `test`); the board never opens the machine file. The endpoint's key stays write-only like
-the top-level one: the form's key field is never filled (empty on add means inherit the top-level key, empty on edit keeps the
-stored one), `settings --json` reports an `endpoints` list — each key marked own, top or default, `api_key` only as `set`/`unset` —
-and no reply, page state or command line carries it. A machine file with no `endpoints` shows the one `default` row and its
-settings open.
+The board's **Local model card** (Models page, `#/settings/models`) shows the **Endpoints** right under the on/off switch (the
+section folds; the browser remembers that), one card per server, `default` first. A card shows that endpoint's own values and has
+Test (on the saved values), Edit and Remove (asked once, in the page; `default` has none). Edit opens the same form on every card:
+server URL, model (with the server's list after a Test), thinking, highest tier, slots, context window, compact at and API key; its
+Test tries what is typed for that endpoint and its Save changes that endpoint only. **+ Add local model** opens the form with the
+built-in defaults and no key; with no server saved yet, the first one is stored as `default`. **Test all** walks the pool. Max
+turns, timeout and close-when-done are under **Run settings (every endpoint)**; the card's own Save covers the switch, those and
+this repo's mode. Everything goes through `local_dispatch.py`; the board never opens the machine file. A key is write-only: its
+field is never filled (empty on add means no key, empty on edit keeps the stored one), `settings --json` reports an `endpoints`
+list with `api_key` only as `set`/`unset`, and no reply, page state or command line carries it. Saving a changed server URL keeps
+the endpoint's key, and the form says so.
 
 ## When an order routes local
 
 Local is enabled for the repo AND (the operator says "local" for that order OR the repo mode is `default-local`) AND the tier
-the orchestrator picked is at or below `max_tier` — per endpoint when the config lists `endpoints` (each endpoint's own `max_tier`,
-falling back to the top-level value), so a deeper order can still route local to an endpoint that allows it. Nothing else routes an
-order local. A deeper order never goes local, even when asked: the orchestrator says so in one line and dispatches normally.
+the orchestrator picked is at or below `max_tier` — per endpoint when the config lists `endpoints` (each endpoint's own `max_tier`),
+so a deeper order can still route local to an endpoint that allows it. Nothing else routes an order local. A deeper order never
+goes local, even when asked: the orchestrator says so in one line and dispatches normally.
 
 The dispatch marker carries the tier plus `local`, e.g. `[gitos · orchestrator · WO-007 dispatch · light: local]`. Local is where
 the work runs, not a fourth tier, and a local worker's effort is its `thinking` setting. A local model sits outside the frontier

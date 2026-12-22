@@ -231,7 +231,8 @@ tells it so in a sprint), or when the turn-end hook finds the context past 110 %
 the `ROTATE` of a session whose last turn end listed a subagent still running, or whose `STATE.md` has no complete row in its
 `## Background inventory` for each live item, is removed by the turn-end hook and again by the driver after its settle wait (a sprint log
 `note`: `rotation deferred: N agent(s) in flight (<orders>)`, then `rotation refused (defer)`); the session is told to wait for the
-hand-back and write `ROTATE` again. `GITOS_ROTATE_DEFER_MAX_S` (built-in 7200 s) caps the hold, logged. The driver's `BUSY` lease is
+hand-back and write `ROTATE` again. The hook likewise removes a `ROTATE` over a `STATE.md` that was not read back (`references/managed.md`,
+*Read-back*; at most twice, then it stands). `GITOS_ROTATE_DEFER_MAX_S` (built-in 7200 s) caps the hold, logged. The driver's `BUSY` lease is
 unchanged: it is written by the repo's tooling only, never for the session's own subagents. The next session's start prompt carries what
 `compact_restore.py inventory plan sprint [ID]` says of the inventory (re-dispatch a valid subagent row, a board card for a stale one).
 A sprint started inside another Claude session without `--window` ends with that session's close: the driver warns, and the documented

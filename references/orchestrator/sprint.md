@@ -203,6 +203,7 @@ On the hook's rotation line (the context rule above), or a **second marker slip*
    never RESUME), with a `## Background inventory` table: one row per subagent, watcher or run still going (`kind`, `order/slice`,
    `worktree`, `branch`, `last commit`, `model`, `effort`, `still valid if`, `command` for a watcher or a run). The `ROTATE` is refused
    without a complete row for each live item; `compact_restore.py inventory check sprint [ID]` tests it.
+   Then read `STATE.md` back whole and record it (`checkpoint.md`, *Read it back*): `compact_restore.py read-back sprint [ID]`.
 2. Write `<home>/sprint/ROTATE`: one line, the reason (`second compaction` is the legacy reason value the code still writes for the context rule; or `marker slip`).
 3. End the session as in step 4 of the exit sequence: the marker line and the one-line reason of the ROTATE file.
 

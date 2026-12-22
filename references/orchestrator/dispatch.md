@@ -152,7 +152,7 @@ When you delegate implementation to agents:
 
 Only when `~/.claude/gitos-local.json` exists and is enabled (`references/local-model.md`); otherwise skip this section. An order goes
 local when local is enabled for the repo AND (the operator said "local" for it OR `<home>/local.json` mode is `default-local`) AND its
-tier is at or below `max_tier`. A deeper order never goes local: say so in one line and dispatch normally. Marker:
+tier is at or below the `max_tier` of any endpoint. A deeper order never goes local: say so in one line and dispatch normally. Marker:
 `[gitos · orchestrator · WO-007 dispatch · light: local]`. Launch it as a tracked background command, not an Agent call:
 `python <SKILL_DIR>/scripts/local_dispatch.py dispatch WO-NNN[/SN] <home> --tier <tier>` (a slice needs its `/SN`). It opens the run in a
 window the operator can watch and returns once the session has started; follow it with `status`. `--headless` (with `--detach` to return

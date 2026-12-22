@@ -1553,7 +1553,7 @@ class Sprint:
             self.idle_file.unlink()              # an earlier session's idle mark is not this one's
         except OSError:
             pass
-        for f in (self.gate.bg, self.gate.defer, self.gate.nudge, self.gate.ctx):
+        for f in (self.gate.bg, self.gate.defer, self.gate.nudge, self.gate.ctx, self.gate.readback):
             try:
                 f.unlink()                       # an earlier session's snapshot of its background work is not this one's
             except OSError:

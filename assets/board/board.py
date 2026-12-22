@@ -143,7 +143,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import NamedTuple
 
-BOARD_VERSION = 44
+BOARD_VERSION = 45
 DEFAULT_HOST = "127.0.0.1"
 PORT_LO, PORT_HI = 8800, 8999
 BASE_TABS = ("decisions",)
@@ -2706,9 +2706,10 @@ def settings_save_local(body: dict, client: dict, rp: "Repo") -> dict:
 
 def settings_save_endpoint(body: dict, client: dict, rp: "Repo", cur: dict) -> dict:
     """One endpoint of the pool (WO-255): add or edit it (`endpoint`: {name, set: {key: value}, api_key, clear_key}) or remove it
-    (`endpoint_remove`: name). Everything goes through `local_dispatch.py set --endpoint NAME KEY=VALUE ...`; the board never opens the
+    (`endpoint_remove`: name). Everything goes through `local_dispatch.py set --endpoint NAME KEY=VALUE ...`; a `context_window` or
+    `compact_at` sent as null is unset (WO-260: the card shows each value, so clearing one is a change). The board never opens the
     machine file. The key is write-only: it reaches the script on stdin and is never in an argument list, a reply, a page state, an audit
-    line or a message. `default` is the top-level pair the fields above the list edit: refused on both routes."""
+    line or a message. `default` is stored at the top of the machine file and saved by the route above: refused on both routes here."""
     rows = {e["name"]: e for e in cur.get("endpoints", []) if isinstance(e, dict) and e.get("name") != "default"}
     if "endpoint_remove" in body:
         if set(body) - {"expect", "endpoint_remove"}:
@@ -2717,7 +2718,7 @@ def settings_save_endpoint(body: dict, client: dict, rp: "Repo", cur: dict) -> d
         if not isinstance(name, str) or not LOCAL_ENDPOINT_RE.fullmatch(name):
             raise SettingsRefused(400, "an endpoint name is 1-32 of [a-z0-9_-], starting with a letter or digit")
         if name == "default":
-            raise SettingsRefused(400, "`default` is the top-level pair above the list: the fields edit it, there is nothing to remove")
+            raise SettingsRefused(400, "`default` is saved through the top-level settings, and there is nothing to remove")
         if name not in rows:
             raise SettingsRefused(404, f"there is no endpoint named {name}")
         owner_run(rp, "local_dispatch.py", ["set", "--remove-endpoint", name])
@@ -2731,7 +2732,7 @@ def settings_save_endpoint(body: dict, client: dict, rp: "Repo", cur: dict) -> d
     if not isinstance(name, str) or not LOCAL_ENDPOINT_RE.fullmatch(name):
         raise SettingsRefused(400, "an endpoint name is 1-32 of [a-z0-9_-], starting with a letter or digit")
     if name == "default":
-        raise SettingsRefused(400, "`default` is the top-level pair above the list: the fields edit it, the pool lists the rest")
+        raise SettingsRefused(400, "`default` is saved through the top-level settings, not as a listed endpoint")
     want = spec.get("set", {})
     if not isinstance(want, dict) or set(want) - (set(LOCAL_ENDPOINT_KEYS) - {"api_key"}):
         raise SettingsRefused(400, "set carries endpoint keys, the key itself excepted: " + ", ".join(k for k in LOCAL_ENDPOINT_KEYS if k != "api_key"))
@@ -2745,19 +2746,24 @@ def settings_save_endpoint(body: dict, client: dict, rp: "Repo", cur: dict) -> d
     if clear and key:
         raise SettingsRefused(400, "give a new api_key or clear_key, not both")
     row = rows.get(name)
-    pairs, audit = [], []
+    pairs, audit, unsets = [], [], []
     for k, v in want.items():
-        text = local_setting(k, v)                    # the kind check; the script judges the value
         now = row.get(k) if row else None
+        if v is None and k in ("context_window", "compact_at"):     # cleared: `--unset`, a no-op when the endpoint holds none
+            if now is not None:
+                unsets += ["--unset", k]
+                audit.append((f"local.endpoint.{name}.{k}", k))
+            continue
+        text = local_setting(k, v)                    # the kind check; the script judges the value
         if now is not None and text == local_setting(k, now):
             continue                                  # the value it already resolves to: nothing to write (as the flat card)
         pairs.append(f"{k}={text}")
         audit.append((f"local.endpoint.{name}.{k}", k))
     if key or clear:
         audit.append((f"local.endpoint.{name}.api_key", "api_key"))
-    if not pairs and not (key or clear):
+    if not pairs and not unsets and not (key or clear):
         return settings_read("local", rp)
-    args = ["set", "--endpoint", name, *pairs] + (["--key-stdin"] if (key or clear) else [])
+    args = ["set", "--endpoint", name, *pairs, *unsets] + (["--key-stdin"] if (key or clear) else [])
     try:
         owner_run(rp, "local_dispatch.py", args, stdin_text=(key or "") if (key or clear) else None)
     except SettingsRefused as e:
@@ -2791,12 +2797,13 @@ def local_test_view(res: dict, key: str) -> dict:
 
 
 def local_test(body: dict, rp: "Repo") -> dict:
-    """The Test button: `local_dispatch.py test --json` on the form's values (saved ones for what is left out), for one endpoint (`endpoint`)
-    or every endpoint the machine resolves when no endpoint is named. A key typed in the form goes on stdin; without one the script uses the
-    saved key, which this board never sees. Nothing is saved and no audit line is written. One result line is `{"test": ...}`, several are
-    `{"tests": [...]}` — one per endpoint, each naming it."""
-    if set(body) - {"action", "base_url", "model", "thinking", "api_key", "endpoint"}:
-        raise SettingsRefused(400, "a test takes base_url, model, thinking, api_key and endpoint")
+    """A Test button: `local_dispatch.py test --json`. With `endpoint` it tests that one, on its saved values with the typed ones over them;
+    with typed values and no `endpoint` (an endpoint not yet saved) it is one test of those alone; with neither it walks every endpoint.
+    A key typed in the form goes on stdin, and `clear_key` sends an empty one (a keyless test); without either the script uses the saved
+    key, which this board never sees, and only at the address it is saved with (WO-259). Nothing is saved and no audit line is written.
+    One result line is `{"test": ...}`, several are `{"tests": [...]}` — one per endpoint, each naming it."""
+    if set(body) - {"action", "base_url", "model", "thinking", "api_key", "clear_key", "endpoint"}:
+        raise SettingsRefused(400, "a test takes base_url, model, thinking, api_key, clear_key and endpoint")
     name = body.get("endpoint")
     if name is not None and (not isinstance(name, str) or not LOCAL_ENDPOINT_RE.fullmatch(name)):
         raise SettingsRefused(400, "endpoint is one endpoint's name")
@@ -2812,10 +2819,15 @@ def local_test(body: dict, rp: "Repo") -> dict:
     if key is not None and (not isinstance(key, str) or not key.strip()):
         raise SettingsRefused(400, "api_key is a non-empty token")
     key = key.strip() if key else ""
-    if key:
+    clear = body.get("clear_key")
+    if clear is not None and clear is not True:
+        raise SettingsRefused(400, "clear_key is true or absent")
+    if clear and key:
+        raise SettingsRefused(400, "give a new api_key or clear_key, not both")
+    if key or clear:
         args.append("--key-stdin")
     out = owner_run(rp, "local_dispatch.py", args, allow=(0, 1), limit=LOCAL_TEST_LIMIT if name is not None else LOCAL_TEST_LIMIT * 4,
-                    stdin_text=key if key else None)      # a walk tests every endpoint; each waits up to 180 s on its own Messages request
+                    stdin_text=key if (key or clear) else None)   # a walk tests every endpoint; each waits up to 180 s on its own Messages request
     objs = []
     for ln in out.splitlines():                           # one JSON line per endpoint tested (WO-255); a line that is not an object is not an answer
         if not ln.strip():

@@ -2411,6 +2411,146 @@ def resume_owed_items(text: str, label: str) -> list[dict]:
     return [{**it, "prose_file": label} for it in items]      # WO-233: a finding about a checkpoint file's text names the file
 
 
+# ------------------------------------------------ records the ledger has overtaken (WO-261)
+# The shape checks above pass a record that stopped being true. These two ask the ledger, and git, about the orders a line names.
+# Both advisory: what they name is read again, the tool does not know the truth.
+_RT_LIST = r"WO-\d+(?:/S\d+[a-z]?)?"
+_RT_ORDERS = _RT_LIST + r"(?:\s*(?:,|and|&|\+)\s*" + _RT_LIST + r")*"
+RESUME_TRIGGER_RE = re.compile(
+    r"\b(" + _RT_ORDERS + r")(?:\s+(?:is|are|has|have|gets|been|being))*\s+"
+    r"(?:lands?|landed|resolves?|resolved|merges?|merged|(?:(?:reach(?:es|ed)?|on|in)\s+(?:the\s+)?main))\b"
+    r"|\b(?:landing|resolution|merge)\s+of\s+(" + _RT_ORDERS + r")", re.IGNORECASE)
+RESUME_INFLIGHT_HEADING_RE = re.compile(r"^##\s+In flight\b", re.IGNORECASE)
+RESUME_AS_OPEN_RE = re.compile(r"\b(?:running|open|next|in flight|in progress|under ?way|worktree|worker|implementer|dispatched|queued|"
+                               r"pending|parked(?!\s+(?:section|list))|ready|waiting|doing)\b(?![.\-_]\w)", re.IGNORECASE)
+RESUME_SAYS_DONE_RE = re.compile(r"(?<!not )(?<!yet )\b(?:resolved|landed|released|merged|committed|cut|shipped|closed|declined|dropped|"
+                                 r"(?:is|went) live)\b", re.IGNORECASE)
+RESUME_NOTHING_OPEN_RE = re.compile(r"\b(?:nothing|no(?: active)? orders?)\s+(?:is\s+|are\s+)?(?:running|open|in flight|active)\b|\bno active orders\b", re.IGNORECASE)
+RESUME_CLAUSE_RE = re.compile(r";|\.[*_)\]]*\s+")          # a sentence may close its bold or bracket after the full stop
+# not an id that is only a reference (`from WO-7`, `WO-7 follow-ups`, a file `WO-7-settings.html`); the lower-case form names a branch
+RESUME_ORDER_NO_RE = re.compile(r"(?<!from )(?<!since )(?<!per )(?<!see )\bWO-(\d+)(?!\d)(?![-_.]\w)(?!\s+follow-?ups?)")
+RESUME_BRACKET_RE = re.compile(r"\([^()]*\)")
+
+
+def _clauses(line: str) -> list[str]:
+    """A line cut at its `;` and sentence ends, never inside a bracket: what a bracket says stays with the words around it."""
+    out, depth, start, at = [], 0, 0, 0
+    for m in RESUME_CLAUSE_RE.finditer(line):
+        depth += line.count("(", at, m.start()) - line.count(")", at, m.start())
+        at = m.start()
+        if depth <= 0:
+            out.append(line[start:m.end()])
+            start = m.end()
+    return out + [line[start:]]
+
+
+def _named_as_open(text: str) -> "list[tuple[int, int, str]]":
+    """(line number, order number, line) for every order a resume names as open, running or next: the id and action of an `## Owed`
+    record (an owed record is open work; its `waiting on:` and `if:` name what it waits for), and a clause of an *In flight* line that
+    carries an open word. A clause that says the order is resolved, landed, released (or merged, cut, closed) is not one, and neither is
+    an id inside a code span (a path)."""
+    out = []
+    for n, line in _owed_section(text) or []:
+        m = RESUME_OWED_RECORD_RE.match(line)
+        if m:
+            segs = [s for s in m.group(2).split(" \u00b7 ") if not re.match(r"\s*(?:waiting on|if|status)\s*:", s, re.IGNORECASE)]
+            said = RESUME_BRACKET_RE.sub(" ", re.sub(r"`[^`]*`", " ", f"[{m.group(1)}] " + "; ".join(segs)))     # a bracketed id refers
+            for clause in _clauses(said):
+                if not RESUME_SAYS_DONE_RE.search(clause):
+                    out.extend((n, int(x), line) for x in RESUME_ORDER_NO_RE.findall(clause))
+    inside, fence, comment = False, False, False
+    for n, raw in enumerate(text.splitlines(), 1):
+        if FENCE.match(raw):
+            fence = not fence
+            continue
+        if fence:
+            continue
+        if re.match(r"^##\s", raw):
+            inside = bool(RESUME_INFLIGHT_HEADING_RE.match(raw))
+            continue
+        line = raw.strip()
+        if comment or line.startswith("<!--"):
+            comment = "-->" not in line
+            continue
+        if inside:
+            for clause in _clauses(RESUME_NOTHING_OPEN_RE.sub(" ", re.sub(r"`[^`]*`", " ", line))):
+                outer = RESUME_BRACKET_RE.sub(" ", clause)        # an open word, or a second id, inside a bracket describes
+                if RESUME_AS_OPEN_RE.search(outer) and not RESUME_SAYS_DONE_RE.search(clause):
+                    out.extend((n, int(x), line) for x in RESUME_ORDER_NO_RE.findall(outer) or RESUME_ORDER_NO_RE.findall(clause))
+    return list({(n, no): (n, no, line) for n, no, line in out}.values())
+
+
+def _blame_times(path: Path) -> "dict[int, int] | None":
+    """{line number: when that line last changed} from one `git blame` of the file, or None (no git, not tracked). An uncommitted line
+    carries the time of the call."""
+    try:
+        cp = subprocess.run(["git", "-C", str(path.parent), "blame", "--line-porcelain", "--", path.name], capture_output=True,
+                            text=True, encoding="utf-8", errors="replace", timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if cp.returncode != 0:
+        return None
+    out, n = {}, None
+    for line in cp.stdout.split("\n"):
+        m = re.match(r"^[0-9a-f]{40,64} \d+ (\d+)", line)
+        if m:
+            n = int(m.group(1))
+        elif n is not None and line.startswith("committer-time "):
+            out[n] = int(line.split()[1])
+    return out
+
+
+def resume_ledger_items(home: Path, path: Path, label: str) -> "tuple[list[dict], str | None]":
+    """`resume-trigger-met` and `resume-record-overtaken` (both advisory) for one resume file. -> (items, why the git half could not
+    look | None). No file: nothing."""
+    text = _read(path) if path.is_file() else None
+    if text is None:
+        return [], None
+    wo_dir = home / "work-orders"
+    opened = {int(k): v for k, v in _wo_files(wo_dir)[0].items()}
+    done = {int(k) for k in _wo_files(wo_dir / "resolved")[0]} - set(opened)
+    items = []
+
+    def add(kind, n, no, line, finding):
+        items.append({"kind": kind, "advisory": True, "line": n, "wo": f"WO-{no:03d}", "text": line[:RESUME_LINE_CAP],
+                      "prose_file": label, "finding": f"{label}:{n} {finding}"})
+
+    for n, line in _owed_section(text) or []:
+        m = RESUME_OWED_RECORD_RE.match(line)
+        if not m:
+            continue
+        for field in m.group(2).split(" \u00b7 "):
+            f = re.match(r"\s*if\s*:\s*(.*)$", field, re.IGNORECASE)
+            for hit in RESUME_TRIGGER_RE.finditer(f.group(1) if f else ""):
+                named = [int(x) for x in re.findall(r"WO-(\d+)", hit.group(1) or hit.group(2), re.IGNORECASE)]
+                if named and all(x in done for x in named):
+                    add("resume-trigger-met", n, named[0], line,
+                        f"owed record [{m.group(1).strip()}] waits for `{hit.group(0)}` and the ledger shows that resolved -> its "
+                        f"trigger is met: do the item, or correct or retire the record")
+
+    named = _named_as_open(text)
+    for n, no, line in named:
+        if no in done:
+            add("resume-record-overtaken", n, no, line,
+                f"names WO-{no:03d} as open work and the ledger shows it resolved -> correct the line or delete it")
+    live = [(n, no, line) for n, no, line in named if no in opened]
+    if not live:
+        return items, None
+    times = _blame_times(path)
+    if times is None:
+        return items, f"no git blame of {label}, so an order changed after its line was not looked for"
+    changed: dict[int, "int | None"] = {}
+    for n, no, line in live:
+        if no not in changed:
+            rel = [(Path("work-orders") / Path(name).parts[0]).as_posix() for name in opened[no]]
+            lines = _git_lines(home, ["log", "-1", "--format=%ct", "--", *rel])
+            changed[no] = int(lines[0]) if lines and lines[0].strip().isdigit() else None
+        if changed[no] is not None and n in times and changed[no] > times[n]:
+            add("resume-record-overtaken", n, no, line,
+                f"names WO-{no:03d}, whose order file changed after this line last did -> read the order and the line again")
+    return items, None
+
+
 def check_resume(home: Path) -> tuple[list[dict], str | None]:
     """The live session pointer: `<home>/RESUME.md`.  -> (items, skip-reason | None).
 
@@ -4593,6 +4733,12 @@ def run(home: Path, skill_dir: Path | None, today: date, stale_days: int = 90,
     r["resume"].extend(check_startup_budget(home))
     r["resume"].extend(check_rule_review(home, today))
     r["resume"].extend(check_side_resume(home))
+    for path, label in ((home / RESUME_FILENAME, RESUME_FILENAME),
+                        (home / SIDE_ASSESSMENTS_DIR / RESUME_FILENAME, f"{SIDE_ASSESSMENTS_DIR}/{RESUME_FILENAME}")):
+        items, reason = resume_ledger_items(home, path, label)
+        r["resume"].extend(items)
+        if reason is not None:
+            skip("resume:overtaken", reason)
     if rs_reason is None:
         checked.add("resume")
     else:

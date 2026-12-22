@@ -1514,7 +1514,7 @@ class ManagedWindow:
         """A new session: the signal files of the one before are cleared first, so its ROTATE can never close this one."""
         for f in (self.rotate_file, self.pending_file):
             remove_file(f)
-        for f in (self.gate.defer, self.gate.nudge, self.gate.bg, self.gate.ctx):
+        for f in (self.gate.defer, self.gate.nudge, self.gate.bg, self.gate.ctx, self.gate.readback):
             remove_file(f)
         sid = str(uuid.uuid4())
         self.sessions.append(sid)

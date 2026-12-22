@@ -144,9 +144,9 @@ the rule in one line). A rotation never cuts off a reply:
    window, it writes `<home>/managed/ROTATE-PENDING-<role>` (reason `context past budget`; only when the driver is alive and the
    session is not a sprint). The window is, in order: `GITOS_WINDOW_TOKENS` (the driver passes its `--autocompact`), the client's
    `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, `rotation.window_tokens` in `<home>/upkeep.json`, else 400000.
-2. At that same turn end (the `Stop` hook, Claude idle) the session is asked to post a notice, checkpoint its resume file
-   and write `<home>/managed/ROTATE-<role>`. The ask is made at most 3 times, one per turn end; a session that ignores
-   it keeps running.
+2. At that same turn end (the `Stop` hook, Claude idle) the session is asked to post a notice, checkpoint its resume file,
+   read it back whole (`orchestrator/checkpoint.md`, *Read it back*; the side assessor its own) and write
+   `<home>/managed/ROTATE-<role>`. The ask is made at most 3 times, one per turn end; a session that ignores it keeps running.
 3. The driver waits for the session to be idle, closes it, and starts a fresh one with a "resume" prompt; it reads the
    resume file (the orchestrator also folds an unfolded `sprint/STATE.md`, as at any start).
 
@@ -178,6 +178,10 @@ A rotation never cuts off a live subagent, and it hands the background work over
   subagent, is removed by the turn-end hook (the session is sent back, at most twice for a missing row) and again by the driver
   before it closes the session, each logged `rotation refused (...)`. `compact_restore.py inventory check orchestrator|assessor`
   runs the same test.
+- **Read-back.** The turn-end hook removes a `ROTATE` written while the resume file, as it stands, has no read-back (the record,
+  `<home>/managed/READBACK-<role>`, names the content and is at most an hour older than the signal; a new session starts with none). It
+  does so at most twice; then the signal stands and the log says `read-back skipped`: a stale resume is better than a stuck window.
+  `rotate now` asks for it and is never refused for it, and the driver's own check never refuses for it.
 - **Re-dispatch.** The fresh session's first prompt carries what `compact_restore.py inventory plan <role>` says of each row: a
   subagent whose order is open, whose worktree has no hand-back and whose branch is unmerged is **re-dispatched** at the same
   model and effort, briefed with the order plus what the branch already holds; any other subagent row is **stale** and goes to the

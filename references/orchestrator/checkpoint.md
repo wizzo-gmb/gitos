@@ -41,6 +41,11 @@ pointer-only; the template is the engine's `assets/RESUME.md.tmpl`, laid by the 
 canary reports a RESUME over 150 lines (`resume-oversized`), a bullet under a rules heading that
 points at nothing (`resume-rules-section`), and an `## Owed` record over 400 characters or holding more than one item, or a count line that
 disagrees with the records (`resume-owed-shape`, which gates). A RESUME with no `## Owed` section gets an advisory (`resume-owed-missing`).
+**Read it back before a rotation.** The ending window knows what is true; the next one has only the file. Before any rotation signal or
+fresh-window offer, read your resume whole, first line to last (a sprint: `STATE.md`), judge each record and line true, changed, done or
+expired against the ledger and git, not memory, correct or delete it, then run `python <skill>/scripts/compact_restore.py read-back
+orchestrator|assessor|sprint [ID] --home <home>`. It prints the file with what the canary's ledger checks see and records that exact
+content; a later edit needs a new run. The next window's own reading stays as the second check.
 **Classify every line** at each checkpoint: a live owed record, a current directive (a note with an *until*), expired, or history. The
 last two are deleted. History stays in the ledger and git, and no expiry marker is kept in the file.
 **Flush the short-term notes** (`## Notes (short-term)`, at most 10, each ending `until: <event or date>`) as you write: *until*

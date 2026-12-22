@@ -20,16 +20,19 @@ Two layers of configuration, both plain JSON:
   repo     `<home>/local.json`            {mode: inherit | off | default-local}; a missing file is `inherit`.
 
 Several endpoints (WO-248): the optional `endpoints` key lists more servers, each `{name, base_url, model, api_key?, thinking?,
-max_tier?, slots?, context_window?, compact_at?}`; an endpoint's optional keys fall back to the top-level value and then to the
-defaults — except `context_window` and `compact_at`, which describe the model on that endpoint's own server and come only from the
-endpoint's own object (unset there, the window is read from that endpoint's server at dispatch) — while `enabled`, `max_turns`,
-`timeout_s` and `close_when_done` stay top-level. The top-level `base_url`+`model`, when both are set, is an endpoint named
+max_tier?, slots?, context_window?, compact_at?}`. An endpoint's settings are its own (WO-260): a new one takes the built-in default
+for every key not given (no key: it runs keyless), and `--unset` returns a key to the built-in. A file written before that may leave
+`thinking`, `max_tier`, `slots` or `api_key` to the top level: it is read as before (the top-level value, then the built-in), and the next
+`set` that writes it first puts each endpoint's resolved values into its own object. `context_window` and `compact_at` describe the model
+on that endpoint's own server (unset, the window is read from that server at dispatch); `enabled`, `max_turns`, `timeout_s` and
+`close_when_done` stay top-level. The top-level `base_url`+`model`, when both are set, is an endpoint named
 `default`, first in the list, and keeps the top-level window pair. `dispatch` walks the endpoints in order and takes the first that
 allows the order's tier, has a free slot (a `slots` limit per endpoint over the one shared registry), answers and does not refuse its
 window — a window refusal on the walk skips the endpoint with reason `window`; `--endpoint NAME` pins one, where a refusal refuses.
 `set --endpoint NAME KEY=VALUE` edits one (a new endpoint needs `base_url` and `model` in the same call; the window pair is checked
 against the endpoint's own values), `set --remove-endpoint NAME` deletes it, and `test` tests them all in order. `--url`, `--model` or
-`--key-stdin` without `--endpoint` is one test of the typed values instead, and a saved key is never sent to a typed address other than its own.
+`--key-stdin` without `--endpoint` is one test of the typed values instead, and a saved key is never sent to a typed address other than its own
+(nor is a saved model assumed there: with no `--model` the server's first is used).
 
 `dispatch` refuses unless the machine switch is on, the repo mode is not `off` and the tier the order was dispatched at is at or
 below `max_tier`; then (in this order) it checks the server answers, takes a slot, makes the order's worktree with `worktree.py new`,
@@ -112,6 +115,7 @@ MACHINE_KEYS = ("enabled", "base_url", "model", "api_key", "thinking", "max_tier
 ENDPOINT_KEYS = ("base_url", "model", "api_key", "thinking", "max_tier", "slots", "context_window", "compact_at")
 ENDPOINT_TOP_ONLY = ("enabled", "max_turns", "timeout_s", "close_when_done")   # machine settings that stay top-level, refused on an endpoint by name
 ENDPOINT_SELF_ONLY = ("context_window", "compact_at")   # describe the model on one server: an endpoint's own keys only, never the top level's (WO-248 R1)
+ENDPOINT_HELD = ("thinking", "max_tier", "slots", "api_key")   # every endpoint holds its own of these (WO-260): see `own_settings`
 ENDPOINT_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 COMPACT_RATIO = 0.75                         # the one derived default: compact_at when only context_window is set (a ratio, not a size)
 COMPACT_FLOOR = 66000                        # probe, Claude Code 2.1.335: a compaction point below this still fires at 65000-67000 tokens
@@ -196,8 +200,9 @@ def effective(machine: dict) -> dict:
 
 def endpoints(machine: dict) -> list:
     """The ordered, fully-resolved endpoint configs (WO-248): the implicit `default` — the top-level `base_url`+`model`, when both are set —
-    first, then each listed endpoint in order. Each is a complete cfg dict as `effective()` returns it, plus `name`; an endpoint's optional
-    keys fall back to the top-level value and then to `DEFAULTS`, except `context_window` and `compact_at` (WO-248 R1): those describe the
+    first, then each listed endpoint in order. Each is a complete cfg dict as `effective()` returns it, plus `name`. A listed endpoint
+    holds its own settings (WO-260); a file that still leaves one of `ENDPOINT_HELD` to the top level is read as before (the top-level
+    value, then `DEFAULTS`) until a `set` writes it in (`own_settings`). `context_window` and `compact_at` (WO-248 R1) describe the
     model on the endpoint's own server and come only from its own object — unset there, the window is read from that endpoint's server at
     dispatch, as for an unset top level. The implicit `default` keeps the top-level pair. Raises Refused naming the problem with a listed
     endpoint."""
@@ -270,8 +275,8 @@ def mask(cfg: dict) -> dict:
 
 
 def endpoint_sources(machine: dict, own: "dict | None") -> dict:
-    """Which of an endpoint's values are its own and which it inherits (WO-255), one entry per `ENDPOINT_KEYS` key: `own` — the
-    endpoint's own object carries it; `top` — the machine's top-level setting; `default` — the built-in; `None` — no source (the
+    """Where each of an endpoint's values comes from (WO-255), one entry per `ENDPOINT_KEYS` key: `own` — the
+    endpoint's own object carries it; `top` — the machine's top-level setting (a file from before WO-260, not yet written again); `default` — the built-in; `None` — no source (the
     window pair, unset, is read from the endpoint's own server at dispatch; an unset api_key is empty). `own` is None for the
     implicit `default`, which is the top-level pair itself, so its values are the top level's or the built-in."""
     out = {}
@@ -444,7 +449,8 @@ def view(home=None) -> dict:
         if rproblem:
             out["repo_problem"] = rproblem
         on = bool(out["machine"]["enabled"]) and mode != "off"
-        out["local_here"] = {"enabled": on, "automatic": on and mode == "default-local", "max_tier": cfg["max_tier"]}
+        tops = [ep["max_tier"] for ep in out.get("endpoints", []) if ep["max_tier"] in TIERS]   # WO-262: the pool's ceiling
+        out["local_here"] = {"enabled": on, "automatic": on and mode == "default-local", "max_tier": max(tops, key=TIERS.index, default=cfg["max_tier"])}
     return out
 
 
@@ -482,11 +488,39 @@ def read_key_stdin() -> str:
     return sys.stdin.read().strip()
 
 
+def own_settings(machine: dict) -> None:
+    """Put each listed endpoint's currently resolved `ENDPOINT_HELD` values into its own object (WO-260), so that a later change to the
+    top level or to another endpoint reaches none of them; an unset key is written as the explicit empty one. Every `set` that writes the
+    machine file calls this before it applies its change, and no endpoint's resolved settings differ for it. Changes `machine` in place;
+    nothing is written here. A top-level key that cannot be stored on an endpoint refuses the write (it would be lost to the endpoint by
+    the next change of the top level); another top-level value no `set` would accept is left where it is."""
+    listed = machine.get("endpoints")
+    if not isinstance(listed, list):
+        return
+    base = effective(machine)
+    for ep in listed:
+        if not isinstance(ep, dict):
+            continue
+        for key in ENDPOINT_HELD:
+            if ep.get(key) is not None:
+                continue
+            if key == "api_key" and not base[key]:
+                ep[key] = ""
+                continue
+            try:
+                ep[key] = validate(key, base[key])
+            except Refused as exc:
+                if key == "api_key":
+                    raise Refused(f"the saved top-level api_key cannot be copied to the endpoints that use it ({exc}): "
+                                  f"correct it in {machine_path().name} first") from None
+
+
 def set_endpoint(name: str, pairs: dict, unset: list, remove: bool) -> int:
     """`set --endpoint NAME KEY=VALUE ...` / `set --remove-endpoint NAME` (WO-248): keys on one listed endpoint, creating it when new (a new
-    endpoint needs `base_url` and `model` in the same call); `--unset KEY` drops the endpoint's key so the top-level value applies again
-    (`context_window`/`compact_at` have no top-level fallback — unset, that endpoint's server reports the window); the window pair is
-    checked against the endpoint's own values only (WO-248 R1); `--remove-endpoint` deletes it. All-or-nothing: a refused call changes nothing."""
+    endpoint needs `base_url` and `model` in the same call, and takes the built-in default and no key for what is not given, WO-260);
+    `--unset KEY` returns the endpoint's key to the built-in (`context_window`/`compact_at`: removed, that endpoint's server reports the
+    window; `base_url`/`model` have none and cannot be unset); the window pair is checked against the endpoint's own values only
+    (WO-248 R1); `--remove-endpoint` deletes it. All-or-nothing: a refused call changes nothing."""
     if not ENDPOINT_NAME_RE.match(name):
         raise Refused(f"{name!r} is not an endpoint name: 1-32 of [a-z0-9_-], starting with a letter or digit")
     if name == "default":
@@ -496,6 +530,9 @@ def set_endpoint(name: str, pairs: dict, unset: list, remove: bool) -> int:
             raise Refused(f"{key} stays a top-level setting: it is not an endpoint key")
         if key not in ENDPOINT_KEYS:
             raise Refused(f"unknown setting {key!r} (endpoint keys: {', '.join(ENDPOINT_KEYS)})")
+    for key in unset:
+        if key in ("base_url", "model"):
+            raise Refused(f"endpoint {name!r} needs a {key}: it has no built-in default; set another")
     machine, problem = load_machine()
     if problem:
         raise Refused(f"{problem}; fix or delete it before setting values")
@@ -510,32 +547,44 @@ def set_endpoint(name: str, pairs: dict, unset: list, remove: bool) -> int:
         listed = [ep for ep in listed if ep is not found]
         if listed:
             machine["endpoints"] = listed
+            own_settings(machine)
         else:
             machine.pop("endpoints", None)                 # an empty list is no list: the config is back to the top-level pair
         write_json(machine_path(), machine, private=True)
         say(f"ok: endpoint {name} removed")
         return 0
-    if found is None:
+    created = found is None
+    if created:
         missing = [k for k in ("base_url", "model") if k not in pairs]
         if missing:
             raise Refused(f"a new endpoint needs {' and '.join(missing)} in the same call")
-        found = {"name": name}
+    machine["endpoints"] = listed
+    own_settings(machine)                                   # before the change: the others keep what they resolve to now
+    if created:
+        found = {"name": name}                              # it takes nothing from the top level
         listed.append(found)
     for key, value in pairs.items():
         if key in ("base_url", "model") and not str(value).strip():
             raise Refused(f"{key} must be set on endpoint {name!r}")
         found[key] = "" if (key == "api_key" and value == "") else validate(key, value)   # an endpoint's empty key is explicit: it runs keyless
     for key in unset:
-        found.pop(key, None)
+        if key in ENDPOINT_HELD:
+            found[key] = "" if key == "api_key" else DEFAULTS[key]
+        else:
+            found.pop(key, None)
+    if created:
+        for key in ENDPOINT_HELD:
+            found.setdefault(key, "" if key == "api_key" else DEFAULTS[key])
     if "context_window" in pairs or "compact_at" in pairs:
         check_context_pair(found.get("context_window"), found.get("compact_at"))     # the endpoint's own values only (WO-248 R1)
-    machine["endpoints"] = listed
     write_json(machine_path(), machine, private=True)
     for key in pairs:
         shown = ("set" if found.get(key) else "unset") if key == "api_key" else found.get(key)
         say(f"ok: endpoint {name} {key} = {shown}")
     for key in unset:
-        say(f"ok: endpoint {name} {key} unset ({'its server reports it' if key in ENDPOINT_SELF_ONLY else 'the top-level value applies'})")
+        now = ("its server reports it" if key in ENDPOINT_SELF_ONLY else "it runs keyless" if key == "api_key"
+               else f"the built-in {DEFAULTS[key]!r} applies")
+        say(f"ok: endpoint {name} {key} unset ({now})")
     return 0
 
 
@@ -588,6 +637,8 @@ def cmd_set(args) -> int:
         if problem:
             raise Refused(f"{problem}; fix or delete it before setting values")
         changed = bool(machine_new) or any(k in machine for k in unset)
+        if changed and "endpoints" not in unset:
+            own_settings(machine)                           # before the change: it reaches the top level alone (WO-260)
         for key in unset:
             machine.pop(key, None)
         for key, value in machine_new.items():
@@ -893,7 +944,8 @@ def cmd_test(args) -> int:
     for ep in targets:
         away = bool(url) and not same_address(url, ep["base_url"])   # a saved key goes only to the address it is saved with
         key = stdin_key if args.key_stdin else "" if away else ep.get("api_key", "")
-        res = run_test(url or ep["base_url"], args.model or ep["model"], thinking or ep["thinking"], key)
+        model = args.model or ("" if away and not args.endpoint else ep["model"])   # nor is a saved model assumed at a new address (WO-260)
+        res = run_test(url or ep["base_url"], model, thinking or ep["thinking"], key)
         if away and not args.key_stdin:
             listed = machine.get("endpoints")
             held = [ep] if args.endpoint else [cfg, *(e for e in (listed if isinstance(listed, list) else []) if isinstance(e, dict))]
