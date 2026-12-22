@@ -22,6 +22,13 @@ version exists in the range `(min_compatible_engine, target_version]`.
 
 ---
 
+## v1.04 — 2026-12-22
+breaking: no
+
+- Owner board, Local model card: a foldable endpoint manager at the top, + Add local model (WO-258)
+
+---
+
 ## v1.03 — 2026-12-21
 breaking: no
 
@@ -298,7 +305,7 @@ breaking: yes
 ## v73 — 2026-11-24
 breaking: no
 
-- Parallel sprints in one home: named sprints (`--id`) in their own worktrees, order claims, `worktree.py land` under one merge lock, one exclusive sprint at a time, per-sprint Stop card, stuck cap and board routing, an edit guard on other trees (WO-150)
+- Parallel named sprints in one home; `worktree.py land` under one merge lock (WO-150)
 
 ---
 

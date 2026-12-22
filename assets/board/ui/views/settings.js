@@ -177,12 +177,15 @@ class Models extends Section {
 /* Local model (WO-192): send an order to a model server of your own. Off by default; with no config only the switch shows. The server, model,
    thinking, tier ceiling, slots and key are machine-wide; the mode is this repo's. A save, the Test and a Stop go through
    `local_dispatch.py`; the API key is write-only (typed here, sent once, never read back: the page only ever learns `set` or `unset`).
-   The endpoint pool (WO-255) is listed under the fields — the fields above stay the implicit `default`: each row adds, edits, tests and
-   removes one endpoint through the same CLI, and a Test walks the whole pool, one result per endpoint. */
+   The endpoint pool (WO-255) is the manager right under the on/off switch (WO-258): a section that folds, one row per endpoint with the
+   implicit `default` (the top-level fields, in their own fold under it) first. A row adds, edits, tests and removes one endpoint through
+   the same CLI; Test all walks the whole pool, one result per endpoint. What is folded is remembered in this browser only. */
 const THINKING = ["off", "low", "medium", "high"], CUSTOM = "custom";
 const LOCAL_MODES = [["inherit", "inherit: only when you say an order is local"], ["default-local", "default-local: automatic within the highest tier"], ["off", "off: never in this repo"]];
 const num = (s) => (/^\d+$/.test(String(s).trim()) ? Number(s) : String(s).trim());
 const clock = (s) => Math.floor(s / 3600) + ":" + String(Math.floor(s % 3600 / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0");
+const EP_NAME_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/;
+const foldKey = (scope, id) => "gb-fold:" + (scope || "local") + ":local-" + id;   /* keyed by board (the origin and the tab) and card */
 const LIVE_RUN = ["starting", "running", "lost"];
 const FAILED_RUN = ["failed", "timeout", "context-full", "server-lost"];   /* final states that mean the run did not finish its order */
 async function localGet(path, scope) {
@@ -203,6 +206,7 @@ class Local extends Section {
     super("local", "gitos-local.json · local_dispatch.py set", { title: "Local model", hint: "Send an order to a model server of your own, with the orchestrator staying on its frontier model. Off by default.", note: "The API key is write-only: it is stored in your machine file and never shown again." });
     this.tested = null; this.runs = []; this.runsError = ""; this.logOrder = null; this.logAfter = null; this.logLines = [];
     this.epTests = {}; this.epForm = null; this.epError = "";   /* the endpoint pool (WO-255): last result per endpoint, the open Add/Edit form */
+    this.pool = null; this.folds = {};                          /* what Test all answered; the folds chosen this visit (WO-258) */
     this.runsBox = h("div", { "data-local-runs": "" }); this.logBox = h("div", { "data-local-log": "" });
     this.timer = setInterval(() => this.tick(), 3000);
   }
@@ -211,7 +215,23 @@ class Local extends Section {
     return { enabled: !!m.enabled, base_url: m.base_url || "", model: m.model || "", thinking: THINKING.includes(thinking) ? thinking : CUSTOM, tokens: THINKING.includes(thinking) ? "" : thinking,
       max_tier: m.max_tier, slots: String(m.slots), max_turns: this.dflt("max_turns") ? "" : String(m.max_turns), timeout_s: this.dflt("timeout_s") ? "" : String(m.timeout_s), context_window: m.context_window == null ? "" : String(m.context_window), compact_at: m.compact_at == null ? "" : String(m.compact_at), close_when_done: this.dflt("close_when_done") ? "" : String(m.close_when_done), key: "", clear: false, mode: this.data.repo.mode };
   }
-  take(j) { super.take(j); this.onData?.(j.data); }
+  take(j) {
+    const rows = (d) => Object.fromEntries((d?.endpoints || []).map((e) => [e.name, JSON.stringify(e)])), old = rows(this.data);
+    super.take(j);
+    const now = rows(this.data);                                 /* a result belongs to the values it was measured on: a changed row drops it */
+    this.epTests = Object.fromEntries(Object.entries(this.epTests).filter(([n]) => now[n] !== undefined && now[n] === old[n]));
+    this.pool = null; this.onData?.(j.data);
+  }
+  /* A change to the pool re-reads the card; what was typed in the top-level fields and not saved yet stays typed. */
+  keepDraft(change) {
+    const before = this.data ? this.fresh() : {}, mine = this.draft || {};
+    change();
+    for (const k of Object.keys(mine)) if (mine[k] !== before[k]) this.draft[k] = mine[k];
+  }
+  async submit() {
+    if (this.draft?.key.trim() || this.draft?.clear) this.epTests = {};   /* endpoints inherit the key, and a row never shows it changed */
+    await super.submit();
+  }
   dflt(k) { return (this.data.default || []).includes(k); }   /* a limit left at its built-in value: blank here, the built-in shown as the hint */
   diff() {
     const d = this.draft, m = this.data.machine, out = {};
@@ -233,20 +253,22 @@ class Local extends Section {
   field(label, input) { return row(label, null, input); }
   text(key, label, props) { const i = h("input", { class: "input", type: "text", "aria-label": label, value: this.draft[key], oninput: () => { this.draft[key] = i.value; this.touch(); }, ...props }); return i; }
   touch() { const dirty = !!this.diff(); this.save.disabled = !dirty || this.busy; this.revert.disabled = !dirty || this.busy; }
+  hasDefault() { return (this.data.endpoints || []).some((e) => e.name === "default"); }
+  /* The Test under the default server's fields: it tries what is typed. Once the pair is saved it is pinned to `default`, so the typed
+     URL, model and key are never tried against (or sent to) another endpoint; the rows are walked by Test all. */
   async test() {
     if (this.busy || this.testing) return;
-    const d = this.draft, body = { action: "test", base_url: d.base_url.trim(), model: d.model.trim(), thinking: d.thinking === CUSTOM ? num(d.tokens) : d.thinking };
+    const d = this.draft, m = this.data.machine, pinned = this.hasDefault();
+    const thinking = d.thinking === CUSTOM ? num(d.tokens) : d.thinking, body = { action: "test", base_url: d.base_url.trim(), model: d.model.trim(), thinking };
     if (d.key.trim()) body.api_key = d.key.trim();
-    this.testing = true; this.tested = null; this.epTests = {}; this.draw();
+    if (pinned) body.endpoint = "default";
+    const asSaved = pinned && !body.api_key && body.base_url === m.base_url && body.model === m.model && String(thinking) === String(m.thinking);
+    this.testing = "default-form"; this.tested = null; this.pool = null; this.draw();
     const r = await api("POST", "local", body, this.scope);
     this.testing = false;
-    if (r.ok && Array.isArray(r.json.tests)) {                       /* a walk of the pool (WO-255): one result per endpoint, each feeding its row */
-      for (const t of r.json.tests) if (t.endpoint) this.epTests[t.endpoint] = t;
-      const ok = r.json.tests.filter((t) => t.ok).length, def = r.json.tests.find((t) => t.endpoint === "default");
-      this.tested = { ok: ok === r.json.tests.length, models: def?.models || [], context_window: def?.context_window, message: `${ok} of ${r.json.tests.length} endpoints answered OK` };
-    } else {
-      this.tested = r.ok ? r.json.test : { ok: false, models: [], message: r.json.error || "The test did not run." };
-    }
+    const res = r.ok ? (r.json.tests ? r.json.tests[0] : r.json.test) : null;   /* no saved pair and a pool: every line tried the same typed server */
+    this.tested = res || { ok: false, models: [], message: r.json.error || "The test did not run." };
+    if (asSaved && res) this.epTests.default = res;
     if (this.tested.ok && !d.model.trim() && this.tested.models.length) d.model = this.tested.models[0];
     if (this.tested.ok && this.tested.context_window && !String(d.context_window).trim()) d.context_window = String(this.tested.context_window);   /* a suggestion in an empty field, unsaved: only the owner's Save stores it */
     this.draw();
@@ -254,39 +276,62 @@ class Local extends Section {
   view() {
     const d = this.draft, kids = [row("Local model on", "Off by default. When off, nothing else changes.", sw(d.enabled, (v) => this.edit(() => { d.enabled = v; }), "Local model on"))];
     if (this.data.problem) kids.push(h("div", { class: "st-err" }, icon("alert"), h("span", null, this.data.problem)));
-    if (d.enabled) {
-      const t = this.tested, pick = t?.models?.length ? sel(t.models.includes(d.model) ? t.models : [d.model, ...t.models], d.model, (v) => this.edit(() => { d.model = v; }), "Models on the server") : null;
-      const thinking = sel([...THINKING, CUSTOM], d.thinking, (v) => this.edit(() => { d.thinking = v; if (v === CUSTOM && !d.tokens) d.tokens = "4096"; }), "Thinking");
-      const keyBox = h("input", { class: "input", type: "password", autocomplete: "new-password", "aria-label": "API key", placeholder: this.data.machine.api_key === "set" ? "set (hidden): type to replace" : "none: most local servers need no key", value: "", oninput: () => { d.key = keyBox.value; if (d.key) d.clear = false; this.touch(); } });
-      keyBox.value = d.key;                               // what was typed this visit survives a redraw; nothing is ever filled in from the server
-      kids.push(
-        this.field("Server URL", this.text("base_url", "Server URL", { size: 28, placeholder: "http://host:port" })),
-        this.field("Model", h("span", { class: "st-model" }, this.text("model", "Model", { size: 20, placeholder: "model name" }), pick)),
-        this.field("Thinking", h("span", { class: "st-model" }, thinking, d.thinking === CUSTOM ? this.text("tokens", "Thinking tokens", { size: 6, inputmode: "numeric" }) : null)),
-        this.field("Highest tier", sel(["light", "standard"], d.max_tier, (v) => this.edit(() => { d.max_tier = v; }), "Highest tier")),
-        this.field("Slots", this.text("slots", "Slots", { size: 4, inputmode: "numeric" })),
-        this.field("Max turns", this.text("max_turns", "Max turns", { size: 8, inputmode: "numeric", placeholder: this.dflt("max_turns") ? "default (" + this.data.machine.max_turns + ")" : "default" })),
-        this.field("Timeout (s)", this.text("timeout_s", "Timeout in seconds", { size: 8, inputmode: "numeric", placeholder: this.dflt("timeout_s") ? "default (" + this.data.machine.timeout_s + ")" : "default" })),
-        this.field("Close when done (s)", this.text("close_when_done", "Close the window when done, in seconds", { size: 8, inputmode: "numeric", placeholder: this.dflt("close_when_done") ? "default (" + this.data.machine.close_when_done + "), 0 = never" : "default, 0 = never" })),
-        this.field("Context window", this.text("context_window", "Context window", { size: 10, inputmode: "numeric", placeholder: "unset: the server's, read at dispatch" })),
-        this.field("Compact at", this.text("compact_at", "Compact at", { size: 10, inputmode: "numeric", placeholder: "default: 75% of the window" })),
-        this.field("API key", h("span", { class: "st-model" }, keyBox, h("span", { class: "st-pill" + (this.data.machine.api_key === "set" && !d.clear ? "" : " off"), "data-key-state": this.data.machine.api_key }, d.clear ? "will be removed" : this.data.machine.api_key),
-          this.data.machine.api_key === "set" ? h("button", { class: "btn sm", type: "button", "aria-pressed": String(d.clear), onclick: () => this.edit(() => { d.clear = !d.clear; if (d.clear) d.key = ""; }) }, "Remove key") : null)),
-        this.machineNote("base_url"),
-        row("This repo", "inherit uses the local model only when you ask; default-local sends orders at or below the highest tier; off never does.", sel(LOCAL_MODES.map((x) => x[1]), LOCAL_MODES.find((x) => x[0] === d.mode)[1], (v) => this.edit(() => { d.mode = LOCAL_MODES.find((x) => x[1] === v)[0]; }), "This repo's mode")),
-        h("div", { class: "st-actions" }, h("button", { class: "btn", type: "button", disabled: this.busy || this.testing, onclick: () => this.test() }, this.testing ? "Testing… (up to 3 min)" : "Test"),
-          t ? h("span", { class: "st-msg" + (t.ok ? "" : " bad"), role: "status", "data-test": t.ok ? "ok" : "fail" }, t.ok ? "OK. " + t.message : "Failed: " + t.message) : h("span", { class: "muted small" }, "Test lists the server's models and sends one short request. Nothing is saved.")));
-    }
-    kids.push(this.epBlock());                                 /* WO-255: the pool under the fields — the fields above stay the implicit `default` */
+    kids.push(this.epBlock());                                 /* WO-258: the pool first, right under the switch */
+    if (d.enabled) kids.push(this.defaultBlock(),
+      row("This repo", "inherit uses the local model only when you ask; default-local sends orders at or below the highest tier; off never does.", sel(LOCAL_MODES.map((x) => x[1]), LOCAL_MODES.find((x) => x[0] === d.mode)[1], (v) => this.edit(() => { d.mode = LOCAL_MODES.find((x) => x[1] === v)[0]; }), "This repo's mode")));
     this.drawRuns();
     kids.push(this.runsBox, this.logBox);
     return h("div", null, kids);
   }
-  /* ---- endpoints (WO-255): the pool. The fields above stay the implicit `default`; a listed row adds, edits, tests and removes one
-     endpoint through the same CLI. The form's key field is write-only: never filled in from the server, only `set` or `unset` is known. */
+  /* ---- folds: a section that opens and closes. The choice stays in this browser (localStorage), never on the server. */
+  isOpen(id, fallback) {
+    let v = this.folds[id];
+    if (v === undefined) { try { const s = localStorage.getItem(foldKey(this.scope, id)); if (s) v = s === "open"; } catch { /* private mode */ } }
+    return v ?? fallback;
+  }
+  setOpen(id, open) {
+    this.folds[id] = open;
+    try { localStorage.setItem(foldKey(this.scope, id), open ? "open" : "closed"); } catch { /* private mode: it lasts until the page closes */ }
+  }
+  foldToggle(id, open, title) {
+    return h("button", { class: "st-fold", type: "button", "data-fold": id, "aria-expanded": open, onclick: () => { this.setOpen(id, !open); this.draw(); this.body.querySelector(`[data-fold="${id}"]`)?.focus(); } },
+      icon(open ? "down" : "right"), h("span", null, title));
+  }
+  /* The top-level server's own fields (WO-192), folded once the pool lists another endpoint. */
+  defaultBlock() {
+    const d = this.draft, listed = (this.data.endpoints || []).some((e) => e.name !== "default");
+    const open = this.isOpen("defaults", !listed), t = this.tested;
+    const head = h("div", { class: "st-fold-head" }, this.foldToggle("defaults", open, "Default server settings"),
+      h("span", { class: "muted small st-ellip" }, open ? "the default endpoint, and what the others inherit" : d.base_url.trim() ? d.base_url.trim() + " · " + (d.model.trim() || "no model") : "no server set"));
+    const box = h("div", { class: "st-box", "data-defaults": "" }, head);
+    if (!open) return box;
+    const pick = t?.models?.length ? sel(t.models.includes(d.model) ? t.models : [d.model, ...t.models], d.model, (v) => this.edit(() => { d.model = v; }), "Models on the server") : null;
+    const thinking = sel([...THINKING, CUSTOM], d.thinking, (v) => this.edit(() => { d.thinking = v; if (v === CUSTOM && !d.tokens) d.tokens = "4096"; }), "Thinking");
+    const keyBox = h("input", { class: "input", type: "password", autocomplete: "new-password", "aria-label": "API key", placeholder: this.data.machine.api_key === "set" ? "set (hidden): type to replace" : "none: most local servers need no key", value: "", oninput: () => { d.key = keyBox.value; if (d.key) d.clear = false; this.touch(); } });
+    keyBox.value = d.key;                               // what was typed this visit survives a redraw; nothing is ever filled in from the server
+    box.append(h("div", { class: "st-fold-body" },
+      this.field("Server URL", this.text("base_url", "Server URL", { size: 28, placeholder: "http://host:port" })),
+      this.field("Model", h("span", { class: "st-model" }, this.text("model", "Model", { size: 20, placeholder: "model name" }), pick)),
+      this.field("Thinking", h("span", { class: "st-model" }, thinking, d.thinking === CUSTOM ? this.text("tokens", "Thinking tokens", { size: 6, inputmode: "numeric" }) : null)),
+      this.field("Highest tier", sel(["light", "standard"], d.max_tier, (v) => this.edit(() => { d.max_tier = v; }), "Highest tier")),
+      this.field("Slots", this.text("slots", "Slots", { size: 4, inputmode: "numeric" })),
+      this.field("Max turns", this.text("max_turns", "Max turns", { size: 8, inputmode: "numeric", placeholder: this.dflt("max_turns") ? "default (" + this.data.machine.max_turns + ")" : "default" })),
+      this.field("Timeout (s)", this.text("timeout_s", "Timeout in seconds", { size: 8, inputmode: "numeric", placeholder: this.dflt("timeout_s") ? "default (" + this.data.machine.timeout_s + ")" : "default" })),
+      this.field("Close when done (s)", this.text("close_when_done", "Close the window when done, in seconds", { size: 8, inputmode: "numeric", placeholder: this.dflt("close_when_done") ? "default (" + this.data.machine.close_when_done + "), 0 = never" : "default, 0 = never" })),
+      this.field("Context window", this.text("context_window", "Context window", { size: 10, inputmode: "numeric", placeholder: "unset: the server's, read at dispatch" })),
+      this.field("Compact at", this.text("compact_at", "Compact at", { size: 10, inputmode: "numeric", placeholder: "default: 75% of the window" })),
+      this.field("API key", h("span", { class: "st-model" }, keyBox, h("span", { class: "st-pill" + (this.data.machine.api_key === "set" && !d.clear ? "" : " off"), "data-key-state": this.data.machine.api_key }, d.clear ? "will be removed" : this.data.machine.api_key),
+        this.data.machine.api_key === "set" ? h("button", { class: "btn sm", type: "button", "aria-pressed": String(d.clear), onclick: () => this.edit(() => { d.clear = !d.clear; if (d.clear) d.key = ""; }) }, "Remove key") : null)),
+      this.machineNote("base_url"),
+      h("div", { class: "st-actions" }, t ? h("span", { class: "st-msg" + (t.ok ? "" : " bad"), role: "status", "data-test": t.ok ? "ok" : "fail" }, t.ok ? "OK. " + t.message : "Failed: " + t.message) : h("span", { class: "muted small" }, "Test lists the server's models and sends one short request. Nothing is saved."),
+        h("button", { class: "btn", type: "button", "data-default-test": "", disabled: this.busy || this.testing, onclick: () => this.test() }, this.testing === "default-form" ? "Testing… (up to 3 min)" : "Test"))));
+    return box;
+  }
+  /* ---- endpoints (WO-255, the manager WO-258): the pool. A row adds, edits, tests and removes one endpoint through the same CLI; the
+     `default` row is the top-level pair, edited by the fields under it. The form's key field is write-only: never filled in from the
+     server, only `set` or `unset` is known. */
   epSync(data) {
     const names = new Set((data?.endpoints || []).filter((e) => e.name !== "default").map((e) => e.name));
-    this.epTests = Object.fromEntries(Object.entries(this.epTests).filter(([n]) => names.has(n)));
     if (this.epForm && !this.epForm.isNew && !names.has(this.epForm.name)) this.epForm = null;
   }
   epFields(e) {                                   /* the endpoint's own values only: an inherited one stays blank and its placeholder says so */
@@ -294,20 +339,30 @@ class Local extends Section {
     for (const k of ["base_url", "model", "thinking", "max_tier", "slots", "context_window", "compact_at"]) f[k] = src[k] === "own" && e[k] != null ? String(e[k]) : "";
     return f;
   }
+  epShow(sel) {                                   /* bring what was just opened into view, with the cursor in it */
+    const el = this.body.querySelector(sel);
+    el?.scrollIntoView({ block: "nearest" });
+    el?.querySelector("input:not(:disabled)")?.focus({ preventScroll: true });
+  }
   epOpen(name) {
+    if (name === "default") {                     /* the top-level pair has its own fields under the list */
+      this.setOpen("defaults", true); this.draw(); this.epShow("[data-defaults]"); return;
+    }
     const e = (this.data.endpoints || []).find((x) => x.name === name);
     if (!e) return;
-    this.epForm = { isNew: false, name, fields: this.epFields(e), key: "", clear: false }; this.epError = ""; this.draw();
+    this.epForm = { isNew: false, name, fields: this.epFields(e), key: "", clear: false }; this.epError = ""; this.draw(); this.epShow("[data-ep-form]");
   }
   epAdd() {
-    this.epForm = { isNew: true, name: "", fields: { base_url: "", model: "", thinking: "", max_tier: "", slots: "", context_window: "", compact_at: "" }, key: "", clear: false };
-    this.epError = ""; this.draw();
+    this.setOpen("endpoints", true);              /* from a folded section too */
+    if (!this.epForm?.isNew) { this.epForm = { isNew: true, name: "", fields: { base_url: "", model: "", thinking: "", max_tier: "", slots: "", context_window: "", compact_at: "" }, key: "", clear: false }; this.epError = ""; }
+    this.draw(); this.epShow("[data-ep-form]");
   }
   async epSave() {
     const f = this.epForm;
     if (!f || this.busy) return;
     const name = f.name.trim();
-    if (!/^[a-z0-9][a-z0-9_-]{0,31}$/.test(name) || name === "default") { this.epError = "The name is 1-32 of [a-z0-9_-], starting with a letter or digit, and is not `default` (the fields above are that)."; this.draw(); return; }
+    if (!EP_NAME_RE.test(name) || name === "default") { this.epError = "The name is 1-32 of [a-z0-9_-], starting with a letter or digit, and is not `default` (the Default server settings are that)."; this.draw(); return; }
+    if (f.isNew && (this.data.endpoints || []).some((e) => e.name === name)) { this.epError = `${name} is already listed: use Edit on its row, or pick another name.`; this.draw(); return; }
     const set = {};
     for (const [k, v] of Object.entries(f.fields)) { const t = String(v).trim(); if (t !== "") set[k] = num(t); }
     const body = { expect: this.version, endpoint: { name, set } };
@@ -317,58 +372,100 @@ class Local extends Section {
     const r = await api("POST", "local", body, this.scope);
     this.busy = false;
     if (r.ok) {
-      this.take(r.json); this.epSync(r.json.data);
+      this.keepDraft(() => this.take(r.json)); delete this.epTests[name]; this.epForm = null; this.epError = "";
       toast({ title: f.isNew ? "Endpoint added" : "Endpoint saved", body: name, kind: "action", icon: "checkc", life: 3500 });
-    } else if (r.status === 409 && r.json.current) { this.take(r.json.current); this.epSync(r.json.current.data); this.epError = r.json.error + " The current value is shown."; }
+    } else if (r.status === 409 && r.json.current) { this.keepDraft(() => this.take(r.json.current)); this.epSync(r.json.current.data); this.epError = r.json.error + " The current value is shown."; }
     else this.epError = r.json.error || "Not saved.";
     this.draw();
   }
   async epTest(name) {
     if (this.testing || this.busy) return;
-    this.testing = true; this.draw();
+    this.testing = name; this.pool = null; this.draw();
     const r = await api("POST", "local", { action: "test", endpoint: name }, this.scope);
     this.testing = false;
     this.epTests[name] = r.ok && r.json.test ? r.json.test : { ok: false, models: [], message: r.json.error || "The test did not run." };
     this.draw();
   }
+  /* The pool test: no URL or model is sent, so every endpoint is tried on its own saved values. */
+  async testAll() {
+    if (this.testing || this.busy) return;
+    this.testing = "all"; this.pool = null; this.draw();
+    const r = await api("POST", "local", { action: "test" }, this.scope);
+    this.testing = false;
+    if (r.ok) {
+      const list = r.json.tests || [r.json.test], eps = this.data.endpoints || [];
+      for (const t of list) { const n = t.endpoint || (eps.length === 1 ? eps[0].name : null); if (n) this.epTests[n] = t; }   /* one endpoint: the script does not name it */
+      const ok = list.filter((t) => t.ok).length;
+      this.pool = { ok: ok === list.length, message: `${ok} of ${list.length} endpoint${list.length === 1 ? "" : "s"} answered OK` };
+    } else this.pool = { ok: false, message: r.json.error || "The test did not run." };
+    this.draw();
+  }
   async epRemove(name) {
     if (this.busy) return;
-    if (!confirm(`Remove endpoint ${name}? The machine file loses it; the fields above and every other endpoint stay.`)) return;   /* asked once, in the page */
+    if (!confirm(`Remove endpoint ${name}? The machine file loses it; the default server and every other endpoint stay.`)) return;   /* asked once, in the page */
     const r = await api("POST", "local", { expect: this.version, endpoint_remove: name }, this.scope);
     if (r.ok) {
-      this.take(r.json); this.epSync(r.json.data); delete this.epTests[name];
+      this.keepDraft(() => this.take(r.json)); this.epSync(r.json.data);
       toast({ title: "Endpoint removed", body: name, kind: "action", icon: "checkc", life: 3500 });
-    } else if (r.status === 409 && r.json.current) { this.take(r.json.current); this.epSync(r.json.current.data); this.note = { bad: true, text: r.json.error + " The current value is shown." }; }
+    } else if (r.status === 409 && r.json.current) { this.keepDraft(() => this.take(r.json.current)); this.epSync(r.json.current.data); this.note = { bad: true, text: r.json.error + " The current value is shown." }; }
     else this.note = { bad: true, text: r.json.error || "Not removed." };
     this.draw();
   }
-  epBlock() {
-    const listed = (this.data.endpoints || []).filter((e) => e.name !== "default");
-    const kids = [h("h3", { class: "st-h" }, "Endpoints", h("span", { class: "st-src" }, "the pool · local_dispatch.py set --endpoint"))];
-    if (!listed.length) kids.push(h("p", { class: "muted small" }, "No listed endpoints: dispatch runs the server and model above. Add one to give the pool a second server."));
-    else kids.push(this.epTable(listed));
-    if (this.epForm) kids.push(this.epFormView());
-    else kids.push(h("div", { class: "st-actions" }, h("button", { class: "btn", type: "button", "data-ep-add": "", disabled: this.busy, onclick: () => this.epAdd() }, "Add endpoint")));
-    return h("div", { "data-endpoints": "" }, kids);
+  epSummary(rows) {
+    const done = rows.map((e) => this.epTests[e.name]).filter(Boolean), ok = done.filter((t) => t.ok).length, bad = done.length - ok;
+    if (this.testing === "all") return "testing…";
+    if (!done.length) return rows.length ? "not tested yet" : "";
+    return [ok ? ok + " OK" : "", bad ? bad + " failed" : "", rows.length > done.length ? rows.length - done.length + " not tested" : ""].filter(Boolean).join(", ");
   }
-  epTable(listed) {
-    const rows = listed.map((e) => {
-      const t = this.epTests[e.name];
-      return h("tr", { "data-endpoint": e.name },
-        h("td", null, h("b", null, e.name)),
-        h("td", { class: "muted" }, e.base_url || "—"),
-        h("td", null, e.model || "—"),
-        h("td", null, e.slots == null ? "—" : String(e.slots)),
-        h("td", null, e.max_tier || "—"),
-        h("td", { "data-ep-test": e.name }, t ? h("span", { class: "st-pill" + (t.ok ? "" : " bad"), title: t.message || "" }, t.ok ? "OK" + (t.latency_ms != null ? " · " + t.latency_ms + " ms" : "") : "failed") : h("span", { class: "muted" }, "—")),
-        h("td", { class: "st-choice" },
-          h("button", { class: "btn sm", type: "button", disabled: this.busy || this.testing, onclick: () => this.epOpen(e.name) }, "Edit"),
-          h("button", { class: "btn sm", type: "button", disabled: this.busy || this.testing, onclick: () => this.epTest(e.name) }, "Test"),
-          h("button", { class: "btn sm", type: "button", disabled: this.busy, onclick: () => this.epRemove(e.name) }, "Remove")));
-    });
-    return h("div", { class: "st-scroll" }, h("table", { class: "st-table" },
-      h("thead", null, h("tr", null, ["Name", "Server", "Model", "Slots", "Highest tier", "Last test", ""].map((x) => h("th", null, x)))),
-      h("tbody", null, rows)));
+  epBlock() {
+    const rows = this.data.endpoints || [], open = this.isOpen("endpoints", true), listed = rows.filter((e) => e.name !== "default");
+    const head = h("div", { class: "st-fold-head st-mgr-head" }, this.foldToggle("endpoints", open, "Endpoints"),
+      h("span", { class: "st-count", "data-ep-count": "" }, rows.length + (rows.length === 1 ? " endpoint" : " endpoints")),
+      open || !rows.length ? null : h("span", { class: "muted small", "data-ep-summary": "" }, "· " + this.epSummary(rows)),
+      h("span", { class: "st-mgr-acts" },
+        h("button", { class: "btn sm", type: "button", "data-ep-testall": "", disabled: this.busy || this.testing || !rows.length, title: "Send one short request to every endpoint, on its saved values", onclick: () => this.testAll() }, this.testing === "all" ? "Testing…" : "Test all"),
+        h("button", { class: "btn sm st-add", type: "button", "data-ep-add": "", disabled: this.busy, onclick: () => this.epAdd() }, icon("plus"), "Add local model")));
+    const box = h("div", { class: "st-box st-mgr", "data-endpoints": "" }, head);
+    if (!open) return box;
+    const body = h("div", { class: "st-mgr-body" });
+    if (this.data.endpoint_problem) body.append(h("div", { class: "st-err" }, icon("alert"), h("span", null, h("b", null, "The endpoint list cannot be read: "), this.data.endpoint_problem)));
+    if (this.pool) body.append(h("div", { class: "st-mgr-note" }, h("span", { class: "st-msg" + (this.pool.ok ? "" : " bad"), role: "status", "data-pool-test": this.pool.ok ? "ok" : "fail" }, this.pool.message)));
+    if (this.epForm?.isNew) body.append(this.epFormView());
+    const list = h("ul", { class: "st-eps" }, this.hasDefault() || this.data.endpoint_problem ? null : this.epRow(null));   /* an unreadable list says only that */
+    for (const e of rows) list.append(this.epRow(e));
+    body.append(list);
+    if (!listed.length && !this.data.endpoint_problem) body.append(h("p", { class: "muted small st-mgr-note" }, "To run a second local model, press + Add local model. An order takes the first endpoint in this list that is free and answers."));
+    box.append(body);
+    return box;
+  }
+  /* One row. `e` null is the top-level pair before it names a server and a model. */
+  epRow(e) {
+    const name = e?.name || "default", isDefault = name === "default", t = this.epTests[name], busy = this.testing === name || (this.testing === "all" && !!e);
+    const state = busy ? "busy" : !t ? "none" : t.ok ? "ok" : "bad";
+    const said = busy ? "testing…" : !t ? "not tested" : t.ok ? "OK" + (t.latency_ms != null ? " · " + t.latency_ms + " ms" : "") : "failed";
+    const tip = t && !busy ? t.message || said : said;
+    const fact = (label, value, key) => h("span", { "data-ep-fact": key }, h("small", null, label), h("span", { class: "st-ellip", title: value }, value));
+    const off = this.busy || !!this.testing;
+    const li = h("li", { class: "st-ep", "data-endpoint": name },
+      h("div", { class: "st-ep-top" },
+        h("span", { class: "st-dot " + state, "data-ep-dot": state, title: tip, role: "img", "aria-label": "Last test: " + said }),
+        h("b", { class: "st-ep-name" }, name),
+        isDefault ? h("span", { class: "st-tag", title: "The top-level server: its fields are in Default server settings, under this list" }, "edited below") : null,
+        h("span", { class: "st-ep-acts" },
+          h("button", { class: "btn sm", type: "button", "data-ep-act": "test", disabled: off || !e, onclick: () => this.epTest(name) }, "Test"),
+          h("button", { class: "btn sm", type: "button", "data-ep-act": "edit", disabled: off || (isDefault && !this.draft.enabled), title: isDefault && !this.draft.enabled ? "Switch Local model on to edit these" : null, onclick: () => this.epOpen(name) }, "Edit"),
+          isDefault ? null : h("button", { class: "btn sm danger", type: "button", "data-ep-act": "remove", disabled: this.busy, onclick: () => this.epRemove(name) }, "Remove"))),
+      e ? h("div", { class: "st-ep-url", "data-ep-fact": "url", title: e.base_url || "" }, e.base_url || "no server URL")
+        : h("div", { class: "st-ep-url muted" }, "No server set yet (optional when other endpoints are listed)."),
+      e ? h("div", { class: "st-ep-facts" },
+        fact("Model", e.model || "—", "model"),
+        fact("Thinking", String(e.thinking ?? "—"), "thinking"),
+        fact("Slots", String(e.slots ?? "—"), "slots"),
+        fact("Up to tier", e.max_tier || "—", "tier"),
+        fact("Key", e.api_key || "unset", "key"),
+        h("span", { "data-ep-test": name, title: tip }, h("small", null, "Last test"), h("span", { class: "st-said " + state }, said))) : null,
+      this.epForm && !this.epForm.isNew && this.epForm.name === name ? this.epFormView() : null);
+    return li;
   }
   epFormView() {
     const f = this.epForm, e = f.isNew ? null : (this.data.endpoints || []).find((x) => x.name === f.name), src = e?.sources || {}, m = this.data.machine;
@@ -382,31 +479,33 @@ class Local extends Section {
       if (!e) return "inherits the top level: " + (m[k] ?? "—");
       return "unset";
     };
-    const inp = (k, label, props) => { const i = h("input", { class: "input", type: "text", "aria-label": label, value: f.fields[k], placeholder: ph(k), oninput: () => { f.fields[k] = i.value; this.epError = ""; }, ...props }); return i; };
-    const nameBox = h("input", { class: "input", type: "text", "aria-label": "Endpoint name", value: f.name, size: 20, placeholder: "a name like gpu1", oninput: () => { f.name = nameBox.value; this.epError = ""; } });
+    const cell = (label, control) => h("label", { class: "st-cell" }, h("span", null, label), control);
+    const inp = (k, label, props) => { const i = h("input", { class: "input", type: "text", "aria-label": label, value: f.fields[k], placeholder: ph(k), oninput: () => { f.fields[k] = i.value; this.epError = ""; }, ...props }); return cell(label, i); };
+    const nameBox = h("input", { class: "input", type: "text", "aria-label": "Endpoint name", value: f.name, placeholder: "a name like gpu1", oninput: () => { f.name = nameBox.value; this.epError = ""; } });
     if (!f.isNew) nameBox.disabled = true;
     const resolved = e ? e.api_key : (m.api_key || "unset");
     const keyPh = resolved === "set" ? (e ? "set (hidden): type to replace" : "inherits the top-level key") : src.api_key === "own" ? "unset: this endpoint runs keyless" : "none: most local servers need no key";
     const keyBox = h("input", { class: "input", type: "password", autocomplete: "new-password", "aria-label": "API key", value: "", placeholder: keyPh, oninput: () => { f.key = keyBox.value; if (f.key) f.clear = false; } });
     keyBox.value = f.key;                               // what was typed this visit survives a redraw; nothing is ever filled in from the server
-    const kids = [
-      this.field(f.isNew ? "Name" : "Endpoint", nameBox),
-      this.field("Server URL", inp("base_url", "Server URL", { size: 28 })),
-      this.field("Model", inp("model", "Model", { size: 20 })),
-      this.field("Thinking", inp("thinking", "Thinking", { size: 10 })),
-      this.field("Highest tier", inp("max_tier", "Highest tier", { size: 10 })),
-      this.field("Slots", inp("slots", "Slots", { size: 4, inputmode: "numeric" })),
-      this.field("Context window", inp("context_window", "Context window", { size: 10, inputmode: "numeric" })),
-      this.field("Compact at", inp("compact_at", "Compact at", { size: 10, inputmode: "numeric" })),
-      this.field("API key", h("span", { class: "st-model" }, keyBox,
-        h("span", { class: "st-pill" + (resolved === "set" && !f.clear ? "" : " off"), "data-key-state": f.clear ? "will be removed" : resolved }, f.clear ? "will be removed" : resolved),
-        resolved === "set" ? h("button", { class: "btn sm", type: "button", "aria-pressed": String(f.clear), title: e && src.api_key === "top" ? "the top-level key is set: this makes the endpoint run keyless" : "", onclick: () => this.edit(() => { f.clear = !f.clear; if (f.clear) f.key = ""; }) }, "Remove key") : null)),
-    ];
+    const grid = h("div", { class: "st-form-grid" },
+      cell(f.isNew ? "Name" : "Endpoint", nameBox),
+      inp("base_url", "Server URL"),
+      inp("model", "Model"),
+      inp("thinking", "Thinking"),
+      inp("max_tier", "Highest tier"),
+      inp("slots", "Slots", { inputmode: "numeric" }),
+      inp("context_window", "Context window", { inputmode: "numeric" }),
+      inp("compact_at", "Compact at", { inputmode: "numeric" }),
+      h("div", { class: "st-cell st-wide" }, h("span", null, "API key ",
+        h("span", { class: "st-pill" + (resolved === "set" && !f.clear ? "" : " off"), "data-key-state": f.clear ? "will be removed" : resolved }, f.clear ? "will be removed" : resolved)),
+        h("span", { class: "st-keyrow" }, keyBox,
+          resolved === "set" ? h("button", { class: "btn sm", type: "button", "aria-pressed": String(f.clear), title: e && src.api_key === "top" ? "the top-level key is set: this makes the endpoint run keyless" : "", onclick: () => this.edit(() => { f.clear = !f.clear; if (f.clear) f.key = ""; }) }, "Remove key") : null)));
+    const kids = [grid];
     if (this.epError) kids.push(h("div", { class: "st-msg bad", role: "alert", "data-ep-error": "" }, this.epError));
     kids.push(h("div", { class: "st-actions" },
-      h("button", { class: "btn primary", type: "button", "data-ep-save": "", disabled: this.busy, onclick: () => this.epSave() }, f.isNew ? "Add endpoint" : "Save endpoint"),
-      h("button", { class: "btn", type: "button", disabled: this.busy, onclick: () => this.edit(() => { this.epForm = null; this.epError = ""; }) }, "Cancel")));
-    return h("div", { class: "card st-card", "data-ep-form": f.isNew ? "add" : f.name }, h("h3", { class: "st-h" }, f.isNew ? "Add endpoint" : "Edit " + f.name, h("span", { class: "st-src" }, "a blank field keeps what the endpoint inherits")), kids);
+      h("button", { class: "btn", type: "button", disabled: this.busy, onclick: () => this.edit(() => { this.epForm = null; this.epError = ""; }) }, "Cancel"),
+      h("button", { class: "btn primary", type: "button", "data-ep-save": "", disabled: this.busy, onclick: () => this.epSave() }, f.isNew ? "Add endpoint" : "Save endpoint")));
+    return h("div", { class: "st-form", "data-ep-form": f.isNew ? "add" : f.name }, h("h3", { class: "st-h" }, f.isNew ? "Add a local model" : "Edit " + f.name, h("span", { class: "st-src" }, "a blank field keeps what the endpoint inherits")), kids);
   }
   /* ---- runs: a list that refreshes while this page is open, a live tail of one log, a Stop */
   async tick() {

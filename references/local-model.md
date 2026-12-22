@@ -48,14 +48,15 @@ top-level fallback: unset, that endpoint's server reports the window; `set --rem
 endpoint in order, one block each, exiting 0 only if all pass (`--endpoint NAME` tests one); `status` names each run's endpoint and
 summarises slots per endpoint (`gpu1 1/1, gpu2 0/2`).
 
-The board's **Local model card** (Models page, `#/settings/models`) manages the pool. Under the top-level fields it lists every
-endpoint — the implicit `default` first — with its name, server, model, slots, highest tier and its last test result, and offers an
-Add endpoint form and per-row Edit, Test and Remove (Remove asks once, in the page). Every edit goes through `local_dispatch.py`
+The board's **Local model card** (Models page, `#/settings/models`) manages the pool in its **Endpoints** section, right under the
+on/off switch (it folds; the browser remembers that). One row per endpoint — the implicit `default` first — shows name, server,
+model, thinking, slots, highest tier, key and last test; **+ Add local model** adds one, each row has Edit, Test and Remove (Remove
+asks once, in the page; `default` has none and is edited in **Default server settings** below), and **Test all** walks the pool. Every edit goes through `local_dispatch.py`
 (`set --endpoint`, `--remove-endpoint`, `test`); the board never opens the machine file. The endpoint's key stays write-only like
 the top-level one: the form's key field is never filled (empty on add means inherit the top-level key, empty on edit keeps the
 stored one), `settings --json` reports an `endpoints` list — each key marked own, top or default, `api_key` only as `set`/`unset` —
-and no reply, page state or command line carries it. A machine file with no `endpoints` shows the card exactly as before, plus the
-Add endpoint control.
+and no reply, page state or command line carries it. A machine file with no `endpoints` shows the one `default` row and its
+settings open.
 
 ## When an order routes local
 
