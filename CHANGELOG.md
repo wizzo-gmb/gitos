@@ -22,6 +22,13 @@ version exists in the range `(min_compatible_engine, target_version]`.
 
 ---
 
+## v1.05 — 2026-12-22
+breaking: no
+
+- `local_dispatch.py test` with a typed address runs one test and sends a saved API key only to the address it is saved with (WO-259)
+
+---
+
 ## v1.04 — 2026-12-22
 breaking: no
 
@@ -292,13 +299,7 @@ breaking: yes
 ## v74 — 2026-11-27
 breaking: yes
 
-- Owner board as a realtime web app (live views, owner actions, Awaiting accept, repo views, hub overview); `local/*.html` pages retired, see `references/owner-board.md` -> *Migrating a page* (WO-153)
-- Parallel sprints follow-ups: review findings and live-run notes from WO-150 (WO-152)
-- Sprint transcript path follows the CLI's real project-log encoding (WO-149)
-- Brain or RESUME: one short test, and RESUME notes that expire (WO-154)
-- A tier names a range of model/effort pairs, picked by the work (WO-155)
-- System One docs: the helper is the default, the local model an option (WO-156)
-- System One script texts: the helper is the default (WO-157)
+- Owner board as a realtime web app; `local/*.html` pages retired (WO-153, WO-149, WO-152, WO-154, WO-155, WO-156, WO-157)
 
 ---
 

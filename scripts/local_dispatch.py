@@ -28,7 +28,8 @@ endpoint's own object (unset there, the window is read from that endpoint's serv
 allows the order's tier, has a free slot (a `slots` limit per endpoint over the one shared registry), answers and does not refuse its
 window — a window refusal on the walk skips the endpoint with reason `window`; `--endpoint NAME` pins one, where a refusal refuses.
 `set --endpoint NAME KEY=VALUE` edits one (a new endpoint needs `base_url` and `model` in the same call; the window pair is checked
-against the endpoint's own values), `set --remove-endpoint NAME` deletes it, and `test` tests them all in order.
+against the endpoint's own values), `set --remove-endpoint NAME` deletes it, and `test` tests them all in order. `--url`, `--model` or
+`--key-stdin` without `--endpoint` is one test of the typed values instead, and a saved key is never sent to a typed address other than its own.
 
 `dispatch` refuses unless the machine switch is on, the repo mode is not `off` and the tier the order was dispatched at is at or
 below `max_tier`; then (in this order) it checks the server answers, takes a slot, makes the order's worktree with `worktree.py new`,
@@ -662,6 +663,7 @@ def whole(value) -> "int | None":
     return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else None
 
 
+KEY_WITHHELD = "saved API key not sent (a saved key goes only to its own address: type one to send it)"
 PROBE_TIMEOUT_S = 4.0                        # every window probe: a server that does not know a path answers at once, one that hangs is "no answer"
 
 
@@ -861,25 +863,43 @@ def run_test(base: str, model: str, thinking, key: str) -> dict:
     return res
 
 
+def same_address(a: str, b: str) -> bool:
+    """Whether two server URLs are one address: the scheme and host in any letter case, with or without a trailing slash (WO-259)."""
+    def norm(url):
+        scheme, _, rest = str(url).strip().rstrip("/").partition("://")
+        host, slash, path = rest.partition("/")
+        return scheme.lower(), host.lower(), slash + path
+    return norm(a) == norm(b)
+
+
 def cmd_test(args) -> int:
     machine, problem = load_machine()
     cfg = effective(machine)
+    override = bool(args.url or args.model or args.key_stdin)        # typed values: one test of them, never a walk (WO-259)
     if args.endpoint:
         eps = endpoints(machine)
         ep = next((e for e in eps if e["name"] == args.endpoint), None)
         if ep is None:
             raise Refused(f"there is no endpoint named {args.endpoint!r} (endpoints: {', '.join(e['name'] for e in eps) or '(none)'})")
         targets = [ep]
-    elif "endpoints" in machine:
+    elif "endpoints" in machine and not override:
         targets = endpoints(machine)
     else:
         targets = [{**cfg, "name": "default"}]
     stdin_key = read_key_stdin() if args.key_stdin else ""
     thinking = parse_thinking(args.thinking) if args.thinking else None
+    url = parse_url(args.url) if args.url else ""
     results, all_ok = [], True
     for ep in targets:
-        res = run_test(parse_url(args.url) if args.url else ep["base_url"], args.model or ep["model"],
-                       thinking or ep["thinking"], stdin_key if args.key_stdin else ep.get("api_key", ""))
+        away = bool(url) and not same_address(url, ep["base_url"])   # a saved key goes only to the address it is saved with
+        key = stdin_key if args.key_stdin else "" if away else ep.get("api_key", "")
+        res = run_test(url or ep["base_url"], args.model or ep["model"], thinking or ep["thinking"], key)
+        if away and not args.key_stdin:
+            listed = machine.get("endpoints")
+            held = [ep] if args.endpoint else [cfg, *(e for e in (listed if isinstance(listed, list) else []) if isinstance(e, dict))]
+            if any(e.get("api_key") for e in held):                  # early in the line: the board cuts a long message
+                head, sep, rest = res["message"].partition("; ")
+                res["message"] = f"{head}; {KEY_WITHHELD}{sep}{rest}"
         if args.endpoint or len(targets) > 1:
             res["endpoint"] = ep["name"]
         results.append(res)
@@ -1982,7 +2002,7 @@ def build_parser():
     p.add_argument("--model")
     p.add_argument("--thinking")
     p.add_argument("--key-stdin", action="store_true")
-    p.add_argument("--endpoint", default=None, metavar="NAME", help="test one listed endpoint; without it, every endpoint in order")
+    p.add_argument("--endpoint", default=None, metavar="NAME", help="test one listed endpoint; without it, every endpoint in order (with --url, --model or --key-stdin: one test of those)")
     p.add_argument("--json", action="store_true")
     p = sub.add_parser("dispatch")
     p.add_argument("order")

@@ -45,7 +45,7 @@ lists each endpoint's use. The "already has a local run in progress" check stays
 `model` in the same call; `context_window`/`compact_at` are checked against the endpoint's own values only); `--unset KEY` with
 `--endpoint` removes that endpoint's key so the top-level value applies again — for `context_window`/`compact_at` there is no
 top-level fallback: unset, that endpoint's server reports the window; `set --remove-endpoint NAME` deletes it. `--endpoint default` (or no `--endpoint`) addresses the top-level pair. `test` tests every
-endpoint in order, one block each, exiting 0 only if all pass (`--endpoint NAME` tests one); `status` names each run's endpoint and
+endpoint in order, one block each, exiting 0 only if all pass (`--endpoint NAME` tests one). `--url`, `--model` or `--key-stdin` without `--endpoint` is one test of those values over the top-level ones, not a walk; a saved key is sent only to the address it is saved with, so a different `--url` gets no key unless one is typed, and the result says so. `status` names each run's endpoint and
 summarises slots per endpoint (`gpu1 1/1, gpu2 0/2`).
 
 The board's **Local model card** (Models page, `#/settings/models`) manages the pool in its **Endpoints** section, right under the
