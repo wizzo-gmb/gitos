@@ -139,9 +139,13 @@ both), and exactly what to type to resume. Then stop — opening the window is t
 ready) waits for the hand-back of every subagent you dispatched with the Agent tool: the hook defers a managed window's and refuses a
 sprint's ROTATE while one runs, the operator's `rotate now` overrides and a cap (`GITOS_ROTATE_DEFER_MAX_S`, 7200 s) ends the wait
 (`references/managed.md`, *Rotation*). A builder's worktree with uncommitted files also holds the rotation (read from git, not lifted by the cap;
-only `rotate now` ends it): let the builder commit and hand back first. A manual window obeys the same rule by hand: wait, then checkpoint.
+only `rotate now` ends it): let the builder commit and hand back first. **A running workflow** holds the same way with no cap:
+let it finish if it is close, or write its `workflow` inventory row (`order/slice` its name; `command` the script path, run id,
+journal location and the instruction that restarts the remaining work, since another session cannot resume a run id; `still valid if`
+what finished and what remains; `worktree`, `branch` of each editing agent) and the rotation goes ahead. Without the row only
+`rotate now` typed in the window cuts it. A manual window obeys the same rule by hand: wait, then checkpoint.
 **Inventory the background work.** The checkpoint carries a `## Background inventory` table with one row per item still going: `kind`
-(`subagent`, `watcher`, `run`), `order/slice`, `worktree` (its name or its path; either resolves), `branch`, `last commit`, `model`, `effort`, `still valid if` and, for a watcher
+(`subagent`, `workflow`, `watcher`, `run`; a `workflow` row only while it runs), `order/slice`, `worktree` (its name or its path; either resolves), `branch`, `last commit`, `model`, `effort`, `still valid if` and, for a watcher
 or a run, its `command`. A managed window's ROTATE is refused without a complete row for each live item; run
 `compact_restore.py inventory check orchestrator` before you tell the operator the window is ready. A subagent holds a rotation; a
 watcher does not (the next window restarts it only if its target still runs); a self-contained run (a sprint, a local-dispatch run) does
@@ -154,7 +158,8 @@ claims is running, then continue with the same role and the same focus marker. *
 (`compact_restore.py inventory plan orchestrator`; a managed window's first prompt already carries it): a subagent row whose order is
 open, whose worktree holds no hand-back and whose branch is unmerged is re-dispatched at the same model and effort, briefed with the
 order and what the branch already holds; any other subagent row is stale, so put a board card marked stale and dispatch nothing; a
-watcher restarts only if its target still runs; a run is followed, never restarted. `canary.py`'s `resume`
+watcher restarts only if its target still runs; a run is followed, never restarted; a workflow row means it was cut: do not assume it
+can resume, check git in its worktrees, restart what is left as the row says and report a row that cannot be restarted. `canary.py`'s `resume`
 category watches this file: `resume/stale` when it sits behind the durable state, and
 `resume/standing-rule` when it holds a rule instead of a pointer to one.
 

@@ -23,7 +23,7 @@ python <skill>/scripts/gitos-assessor.py     [REPO] [--assessment] (same flags)
 
 - `REPO` - the repo root (default: the current directory).
 - `--autocompact TOKENS` - the session's auto-compact window, 200k up to the model's context (built-in 500k).
-- `--effort low|medium|high|xhigh|max` - built-in medium.
+- `--effort low|medium|high|xhigh|max` - built-in medium. `--effort ultracode` is `xhigh` with ultracode on (*Ultracode*, below).
 - `--model MODEL` - built-in opus (orchestrator), fable (assessor).
 - `--add-dir DIR` - an extra directory, repeatable.
 - `--max-rotations N` - rotations allowed before the window ends (built-in 20).
@@ -104,7 +104,7 @@ Exit 0 done, 1 refused or not seen (each sentence printed), 2 usage.
 ## Defaults: `managed-defaults.json`
 
 `<home>/managed-defaults.json` holds per-role defaults, one object keyed by role (`sprint`, `orchestrator`,
-`assessor`), each row with `autocompact`, `effort`, `model`. Each value comes from, in order:
+`assessor`), each row with `autocompact`, `effort`, `model` and, when wanted, `"ultracode": true`. Each value comes from, in order:
 
 1. a **flag** on the command line,
 2. for the assessor only, the **board setting** (`model` and `effort` on the Managed windows card, `managed/side-settings.json`;
@@ -112,12 +112,21 @@ Exit 0 done, 1 refused or not seen (each sentence printed), 2 usage.
 3. the **repo setting** (the role's row in the file),
 4. the **built-in** (what `--help` shows).
 
-The driver reads the file once at launch and keeps those values through every rotation, so an edit applies to the next
-run. The start line in `<home>/managed/log-<role>.jsonl` names each value with its source, for example
-`model=opus (flag) effort=medium (built-in) window=500k (repo setting) max-rotations=20 (built-in)`. A file that does
-not parse, a key that names no role or setting, or a bad value is a refusal, never a silent fallback.
+A managed window reads the file (and, for the assessor, the board setting) at launch and **again at each rotation**, so a
+saved change takes effect in the next session of a running window; *Rotate now* takes it sooner. A flag still wins at every
+read. A row that no longer parses or passes the preflight's model checks changes nothing: the window relaunches with the
+values it already uses, and `log-<role>.jsonl` gets one `error` line saying why. A sprint driver reads its row once, at
+launch. The start line in `<home>/managed/log-<role>.jsonl` names each value with its source, for example
+`model=opus (flag) effort=medium (built-in) window=500k (repo setting) max-rotations=20 (built-in)`, and each relaunch's line
+names them again. At launch, a file that does not parse, a key that names no role or setting, or a bad value is a refusal,
+never a silent fallback.
 
-The `orchestrator` row also takes `"delegate": "sprint"` (the one other key; any other value, or the key on another row, is refused):
+A change made inside a running session (`/model`, `/effort`, `/autocompact`) is the session's own and is not written back:
+the next session starts with the saved values again. The log says once when the model or effort a turn end reports differs
+from what the driver started (`the session runs X/Y; it was started with M/E`), and the fresh session's prompt names the pair
+it came back with.
+
+The `orchestrator` row also takes `"delegate": "sprint"` (any other value, or the key on another row, is refused):
 the managed orchestrator then sends the build of each confirmed open order to a named sprint (`gitos-sprint.py --window --id NAME
 --orders NUMS`) without asking per launch, and keeps its own window for the goal, RESUME and adjudication. The trade-off is yours: the
 sprint self-accepts its verified landings. The driver gives the session `GITOS_DELEGATE=sprint`; a turn that ends with a builder
@@ -129,8 +138,24 @@ off for one run, and so does the `orchestrator` row's `"remote_control": false` 
 key on another row is refused). The sprint and assessor command lines never carry it, and the start line names the effective value and its
 source (`remote-control=on (built-in)`).
 
-The owner board edits the file in **Settings -> Managed sessions**: one row per role, an empty field is the built-in, and
+The owner board edits the file in **Settings -> Managed sessions**: one row per role, an empty field is the built-in, an
+**Ultracode** tick beside each Effort, and
 a save is checked by the drivers' own preflight and refused with their sentence. The Orchestrator row there also has the "Delegate builds to sprints" checkbox (`delegate`) and the "Start with Remote Control" checkbox (`remote_control`; ticked when the key is absent, unticking stores `false`), and a sprint the orchestrator launches takes the `sprint` row's model and effort unless the operator names a pair for that launch.
+
+## Ultracode
+
+Ultracode is the client's own setting beside the effort, not an effort level: a row's `"ultracode": true` (the card's tick)
+makes the driver add `"ultracode": true` to the session's one `--settings` object and leave `--effort` as it is, so a session
+can run at `medium` with ultracode on. The word `ultracode` given as an effort (the command line, a defaults file, the side
+assessor's `side-settings.json`) is stored and passed as `xhigh` with the setting on. A hook sees the session's real effort, so
+the dispatch rule judges the lead as usual, and workers keep their own limits: never above `high`, and on the lead's model
+strictly below the lead's effort. A workflow's agents are not Agent-tool calls, so the dispatch guard does not see them: the
+start prompt of every ultracode session states that rule.
+
+A managed orchestrator with ultracode on builds in its own window through workflows and starts no sprint: `delegate` is
+ignored (both may be saved), the turn-end asks for more builders (`delegate`, `parallelism`) are not made, and each agent that
+edits code is a `gitos-implementer` in its own worktree, made with `worktree.py new` so that uncommitted work still holds a
+rotation. Ultracode does nothing where the client has workflows turned off or the model has no `xhigh`.
 
 ## Rotation
 
@@ -144,6 +169,13 @@ the rule in one line). A rotation never cuts off a reply:
    window, it writes `<home>/managed/ROTATE-PENDING-<role>` (reason `context past budget`; only when the driver is alive and the
    session is not a sprint). The window is, in order: `GITOS_WINDOW_TOKENS` (the driver passes its `--autocompact`), the client's
    `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, `rotation.window_tokens` in `<home>/upkeep.json`, else 400000.
+   In a managed window the driver's value is where this starts, not where it stays: the window may have been raised in the
+   session (`/autocompact`), and no hook field names it. When the `Stop` payload carries the model's window
+   (`context_window.context_window_size`), the hook reads the rest from what the session does: an automatic compaction above the
+   launch value shows the larger window (its size plus about 33k); a context above the launch value with no compaction is
+   taken to be running up to the model's window, and is not rotated for passing the launch value; a later automatic compaction at
+   or below the launch value withdraws that. The log says once what was concluded, and the next session starts with the saved
+   value again. A window lowered in the session is not followed.
 2. At that same turn end (the `Stop` hook, Claude idle) the session is asked to post a notice, checkpoint its resume file,
    read it back whole (`orchestrator/checkpoint.md`, *Read it back*; the side assessor its own) and write
    `<home>/managed/ROTATE-<role>`. The ask is made at most 3 times, one per turn end; a session that ignores it keeps running.
@@ -151,11 +183,11 @@ the rule in one line). A rotation never cuts off a reply:
    resume file (the orchestrator also folds an unfolded `sprint/STATE.md`, as at any start).
 
 The **safety net** does not wait for a count: a session whose compactions the hook cannot count is rotated the same way past
-110 % of the window. The size is kept in `<home>/managed/CTX-<role>` (the board's window status carries it) and logged in
+110 % of the window, or, in a managed window that knows the model's window, at 98 % of the model's window if that is less. The size is kept in `<home>/managed/CTX-<role>` (the board's window status carries it) and logged in
 `log-<role>.jsonl` once per tenth of the window. A status line that rescales the client's `used_percentage` is not this figure: that field is already
 a share of the auto-compact window, and the client's `total_input_tokens` is the current context, not a cumulative total.
 
-A rotation never cuts off a live subagent, and it hands the background work over:
+A rotation never cuts off a live subagent or a running workflow, and it hands the background work over:
 
 - **Defer.** The signal is the `background_tasks` list of the client's own `Stop` payload (probed on the installed client: a
   subagent is listed while it runs and gone from the next turn end after its hand-back; no extra hook event). At a turn end with a
@@ -164,15 +196,26 @@ A rotation never cuts off a live subagent, and it hands the background work over
   a turn end follows), logs `rotation deferral over` and asks at the first one with no subagent listed. **Cap:** the hold ends after
   `GITOS_ROTATE_DEFER_MAX_S` seconds (built-in 7200; set it in the environment the driver is started from), logged
   `rotation defer cap of <s> s reached`, so a hung agent cannot hold the window for ever. **Override:** typing `rotate now` (or the
-  command, or the board's button) ends the hold at once, logged `rotation deferral overridden by rotate now`;
+  command, or the board's button) ends a subagents' hold at once, logged `rotation deferral overridden by rotate now`;
   `compact_restore.py windows` shows `deferred` while a hold stands. With no live list (no `background_tasks` in the payload, or a snapshot older than the signal), the checkpoint's `subagent` rows stand in for it: a row whose order is open, whose worktree is there with no hand-back and whose branch is unmerged (the `redispatch` verdict of the inventory plan) holds like a live subagent, under the same cap and `rotate now`. A live list, when present, wins over the rows.
+- **A running workflow** (a `background_tasks` entry of type `workflow`; its own agents are not listed) holds a rotation however
+  long it runs, until the checkpoint says how to bring it back: ending the session would lose its work, so neither the cap nor the
+  command nor the board's *Rotate now* ends the hold, and both only mark the rotation. It follows when the workflow returns, or
+  when every running workflow has its `workflow` inventory row (`order/slice`: the workflow's name; `command`: script path, run id,
+  journal location and the instruction that restarts the remaining work; `still valid if`: what finished and what remains;
+  `worktree` and `branch` of each agent that edits files) and the file is read back; that rotation cuts it, and the fresh window
+  restarts what is left from the row (a workflow cannot be resumed by run id from another session). The other exception is `rotate now`
+  **typed in the window**, the way out of a hung run: it rotates, logs that the running workflow is cut, and the checkpoint
+  records it as cut. The first time a due rotation waits on a new workflow, a managed session is told once to choose: close to
+  finishing, leave it running and record its result; otherwise write its row. Either way it starts no other. A hold older than the cap puts one card on the board and stays. A sprint's
+  rotation holds the same way, without the notice.
 - **Uncommitted builder work.** Apart from the subagent list, a rotation is also refused (`rotation held: uncommitted work in <worktrees>`) while
   a worktree of an open order this window owns has changed or untracked files. Git is read, not the `Stop` payload, so a missing or stale
   `background_tasks` cannot let the close through. A worktree whose order a live sprint claims is that sprint's, not this window's (a sprint
   is held only by its own builders'). The defer cap does not lift this hold; past it one board card (`rotation held: uncommitted work in ...`)
   is raised and the hold stays. Typing `rotate now` ends it (logged `rotation hold overridden by rotate now`); so does a builder that commits.
-- **Inventory.** The checkpoint carries a `## Background inventory` table, one row per background item: `kind` (`subagent`, `watcher`
-  or `run`), `order/slice`, `worktree`, `branch`, `last commit`, `model`, `effort`, `still valid if` and, for a watcher or a run, its
+- **Inventory.** The checkpoint carries a `## Background inventory` table, one row per background item: `kind` (`subagent`, `workflow`,
+  `watcher` or `run`; a `workflow` row only for one still running, and one for a finished run is refused), `order/slice`, `worktree`, `branch`, `last commit`, `model`, `effort`, `still valid if` and, for a watcher or a run, its
   `command`. A subagent holds the rotation; a watcher (a background shell polling something) does not; a run (a sprint or a
   local-dispatch run) does not and is never restarted. A `ROTATE` written over a live item with no complete row, or over a live
   subagent, is removed by the turn-end hook (the session is sent back, at most twice for a missing row) and again by the driver
@@ -186,7 +229,8 @@ A rotation never cuts off a live subagent, and it hands the background work over
   subagent whose order is open, whose worktree has no hand-back and whose branch is unmerged is **re-dispatched** at the same
   model and effort, briefed with the order plus what the branch already holds; any other subagent row is **stale** and goes to the
   board as a card (the plan does it with `--card`, and the driver does); a watcher restarts only if its target (`pid:N`,
-  `order:WO-N`, `branch:NAME` in its `still valid if`) still runs; a run is followed, never restarted.
+  `order:WO-N`, `branch:NAME` in its `still valid if`) still runs; a run is followed, never restarted; a `workflow` row is **cut**
+  (only a typed `rotate now` rotates over one): the fresh session is told not to assume it can resume, and the board gets a card.
 - **What survives a close.** The close ends the session's process tree (each process made after its parent, never by parent number alone), so a plain background shell of the
   session dies with it. Shown with a real session on the installed client: a run whose starter process exits after starting it
   survives, which is how `gitos-sprint.py --window` (a new console) and `local_dispatch.py run --detach` start theirs; the same
@@ -205,6 +249,8 @@ Three ways to ask for a rotation at the next turn end:
   also wakes a quiet window, so the notice is a chat line.
 - `python <skill>/scripts/compact_restore.py rotate orchestrator|assessor [root | --home H]`.
 - The board: **Settings -> Managed windows -> Rotate now** on the window's card. This leaves the quiet flag as it is.
+
+All three wait for a running workflow; only the typed words rotate over it.
 
 A request is refused when the window is not running (no live lock) or a rotation is already pending or under way; one
 whose earlier ask gave up re-arms. A request from the command or the board is taken by whichever session of that window

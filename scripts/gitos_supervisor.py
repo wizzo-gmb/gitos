@@ -40,6 +40,10 @@ DEFAULT_EFFORT = "medium"
 DEFAULT_MODEL = "opus"
 DEFAULT_MAX_ROTATIONS = 20
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
+ULTRACODE_KEY = "ultracode"      # a row's switch beside the effort (the client setting `"ultracode": true`); as a word given for the effort it means xhigh with the switch on
+EFFORT_WORDS = (*EFFORTS, ULTRACODE_KEY)   # what a command line, the defaults file and the side settings accept for an effort; `split_ultracode` takes the word out before anything ranks it
+ULTRACODE_WORKER_RULE = ("Ultracode is on: pass both model and effort on every agent call, in a workflow or not, never inherit: a lower model at "
+                         "any effort up to high, or your model at a strictly lower effort, never above high.")
 MIN_WINDOW = 200_000
 PLAIN_WINDOW, LONG_WINDOW = 200_000, 1_000_000
 POLL_SECONDS = 2.0
@@ -90,7 +94,8 @@ def add_session_options(ap: argparse.ArgumentParser, *, who: str = "orchestrator
     the help (`orchestrator effort`), `unit` what rotates and ends (`the sprint`); the defaults are the driver's own."""
     ap.add_argument("--autocompact", type=parse_tokens, default=autocompact, metavar="TOKENS",
                     help=f"auto-compact window of the session: 200k to the model's context (default {tokens_text(autocompact)})")
-    ap.add_argument("--effort", choices=EFFORTS, default=effort, help=f"{who} effort (default {effort})")
+    ap.add_argument("--effort", choices=EFFORT_WORDS, default=effort,
+                    help=f"{who} effort (default {effort}); ultracode is xhigh with ultracode on")
     ap.add_argument("--model", default=model, help=f"{who} model (default {model})")
     ap.add_argument("--add-dir", action="append", default=[], metavar="DIR", help="an extra directory (repeatable)")
     ap.add_argument("--max-rotations", type=int, default=max_rotations, metavar="N",
@@ -334,19 +339,24 @@ def same_model(a: str, b: str) -> bool:
 
 
 def model_family(model: str) -> str:
-    """The family of a model name, "haiku", "sonnet" or "opus" (`opus[1m]`, `claude-haiku-4-5`), "" for any other name."""
+    """The family of a model name, "haiku", "sonnet", "opus" or "fable" (`opus[1m]`, `claude-haiku-4-5`), "" for any other name."""
     low = str(model).lower()
-    return next((f for f in ("haiku", "sonnet", "opus") if f in low), "")
+    return next((f for f in ("haiku", "sonnet", "opus", "fable") if f in low), "")
+
+
+def ordered_models(engine, a: str, b: str) -> bool:
+    """Whether the engine can say which of two model names is above the other: both are one of the Claude families."""
+    return bool(engine and engine.model_family(a) and engine.model_family(b))
 
 
 def lead_without_worker(home: Path, model: str, effort: str) -> str:
-    """The refusal text when the orchestrator pair `model`/`effort` could dispatch no worker under the repo's own dispatch rule, else
-    "". The rule is the guard's: with the model-optimization mapping on, a worker is a choice of the claude mapping for which
-    `worker_refusal` (the one `select` and the dispatch guard apply, read-only here) finds nothing against the lead pair, whose
-    rank is the ceiling's. Where the mapping does not judge (off, no claude harness, does not validate, or `--model` is not its
-    ceiling) the rule itself is applied, with the families haiku < sonnet < opus: a same-model worker runs at strictly lower effort,
-    a lower-model worker at up to `high`, so the lowest family at the lowest effort `--effort` accepts has none. An unknown model:
-    nothing is said."""
+    """The refusal text when the orchestrator pair `model`/`effort` could not dispatch some tier's worker under the repo's own dispatch
+    rule, else "". The rule is the guard's: with the model-optimization mapping on, each tier's first choice must be one for which
+    `worker_refusal` (the one `select` and the dispatch guard apply, read-only here) finds nothing against the lead pair. The lead is
+    `--model`, whether or not it is the mapping's recorded one. Where the mapping does not judge (off, no claude harness, does not
+    validate, or `--model` and the recorded lead cannot be ordered) the rule itself is applied, with the families haiku < sonnet <
+    opus < fable: a same-model worker runs at strictly lower effort, a lower-model worker at up to `high`, so the lowest family at
+    the lowest effort `--effort` accepts has none. An unknown model: nothing is said."""
     import dispatch_guard
     engine = dispatch_guard._engine()
     try:
@@ -357,21 +367,24 @@ def lead_without_worker(home: Path, model: str, effort: str) -> str:
         if not isinstance(mapping, dict):
             raise LookupError
         ceiling = mapping["choices"][mapping["ceiling"]]
-        if not dispatch_guard.same_model(model, ceiling["model"]):
+        if not (dispatch_guard.same_model(model, ceiling["model"]) or ordered_models(engine, model, ceiling["model"])):
             raise LookupError
         models = mapping["catalog"]["models"]
-        for choice in mapping["choices"].values():
-            if engine.worker_refusal(choice, model, effort, ceiling, engine.has_no_effort_levels(models.get(choice["model"]))) is None:
-                return ""
+        blocked = []                                      # what a dispatch of each tier uses: its first choice
+        for tier in engine.TIERS:
+            choice = mapping["choices"][engine.tier_choices(mapping, tier)[0]]
+            if engine.worker_refusal(choice, model, effort, ceiling, engine.has_no_effort_levels(models.get(choice["model"]))) is not None:
+                blocked.append(f"{tier} ({choice['model']}/{choice['effort']})")
+        if not blocked:
+            return ""
     except Exception:
         if model_family(model) == "haiku" and effort == EFFORTS[0]:
             return (f"--model {model} --effort {effort}: haiku is the lowest model family and {effort} the lowest effort, so the "
                     "lead has no worker pair (a worker on the lead's model must run at lower effort, a lower model does not exist) "
-                    "and every dispatch would be refused; raise --effort (medium or above), or use a higher model (sonnet, opus)")
+                    "and every dispatch would be refused; raise --effort (medium or above), or use a higher model (sonnet, opus, fable)")
         return ""
-    return (f"--model {model} --effort {effort} leaves the lead no worker pair strictly below it in this repo's model-optimization "
-            "mapping (a worker on the lead's model runs at lower effort, a lower model at any effort up to high): every dispatch "
-            "would be refused; raise --effort, or choose a model with a lower tier")
+    return (f"--model {model} --effort {effort} leaves the lead no worker pair for {', '.join(blocked)} in this repo's "  # the card
+            "model-optimization mapping, so those dispatches would be refused; raise --effort, or choose a stronger model")  # cuts at 300
 
 
 # ------------------------------------------------------------------------------------------------ preflight
@@ -420,9 +433,22 @@ def trust_problems(root: "Path | None", env, claude_json: "Path | None" = None) 
     return []
 
 
+def judged_as_lead(home: Path, model: str, ceiling: str) -> bool:
+    """Whether the dispatch rule can judge `--model` as the lead under this repo's mapping: the mapping loads and both models can be
+    ordered. Where it cannot, only the recorded lead's model is accepted, as before."""
+    import dispatch_guard
+    engine = dispatch_guard._engine()
+    try:
+        engine.load_config(Path(home))
+    except Exception:
+        return False
+    return ordered_models(engine, model, ceiling)
+
+
 def model_problems(args, home: Path, ceiling_check: bool = True) -> list:
-    """--autocompact against the model's window, --model against the repo's model-optimization ceiling, and a lead pair that could
-    dispatch no worker. `ceiling_check` False (a window that dispatches no worker, the assessor) keeps only the window check."""
+    """--autocompact against the model's window, and --model as the lead under the repo's dispatch rule: it need not be the mapping's
+    recorded lead, but it must have a worker below it. A model the rule cannot order against the recorded lead is refused.
+    `ceiling_check` False (a window that dispatches no worker, the assessor) keeps only the window check."""
     out = []
     window = model_window(args.model)
     if args.autocompact < MIN_WINDOW:
@@ -437,7 +463,7 @@ def model_problems(args, home: Path, ceiling_check: bool = True) -> list:
     except ValueError:                        # already refused above, with its file named
         ceiling = None
     try:
-        mismatch = bool(ceiling) and not same_model(args.model, ceiling)
+        mismatch = bool(ceiling) and not same_model(args.model, ceiling) and not judged_as_lead(home, args.model, ceiling)
     except Exception as e:                    # a model name the guard cannot read is a refusal, not a traceback
         out.append(f"the model-optimization ceiling {ceiling!r} could not be compared with --model ({e})")
         mismatch = False
@@ -693,19 +719,25 @@ def session_name(home: Path, label: str, mint: bool = True) -> str:
     return f"{id6}{getattr(canary, 'FAMILY_SEP', chr(0xB7))}{label}" if id6 else label
 
 
-def session_flags(name: "str | None") -> list:
+def session_flags(name: "str | None", ultracode: bool = False) -> list:
     """The launch flags every managed driver (assessor, orchestrator, a sprint) passes for its session's name and its inbox: `--name NAME`
-    and `--settings '{"crossSessionInbound":"accept"}'` (without it, delivery depends on the two sessions' permission classes). [] without a name."""
+    and `--settings '{"crossSessionInbound":"accept"}'` (without it, delivery depends on the two sessions' permission classes). [] without a name.
+    `ultracode` adds `"ultracode": true` to that one `--settings` object (and is then passed without a name too)."""
+    if ultracode:
+        inbound = json.loads(INBOUND_SETTINGS) if name else {}
+        return [*(["--name", name] if name else []), "--settings", json.dumps({**inbound, "ultracode": True}, separators=(",", ":"))]
     return ["--name", name, "--settings", INBOUND_SETTINGS] if name else []
 
 
 def build_command(claude: str, args, session_id: str, prompt: str, name: "str | None" = None, remote_control: bool = False) -> list:
     """The argument list (no shell). The prompt comes first so that the variadic --add-dir cannot swallow it. No permission mode
     is ever passed (the operator's own applies). With a `name`: the session name and the inbox setting (`session_flags`). With
-    `remote_control`: bare `--remote-control`, last, so its optional name argument can never swallow a following value."""
-    cmd = [claude, prompt,
+    `remote_control`: bare `--remote-control`, last, so its optional name argument can never swallow a following value. With
+    `args.ultracode`: the setting goes into `--settings` (`--effort` is left as it is) and the prompt states the worker rule."""
+    ultracode = getattr(args, "ultracode", False)
+    cmd = [claude, f"{prompt} {ULTRACODE_WORKER_RULE}" if ultracode else prompt,
            "--model", args.model, "--effort", args.effort,
-           "--autocompact", str(args.autocompact), "--session-id", session_id, *session_flags(name)]
+           "--autocompact", str(args.autocompact), "--session-id", session_id, *session_flags(name, ultracode)]
     for d in args.add_dir:
         cmd += ["--add-dir", str(d)]
     if remote_control:
@@ -1110,7 +1142,7 @@ MODEL_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:\[\]/-]{0,79}")
 SPRINT_MARKERS = (compact_restore.SPRINT_ID_ENV, compact_restore.SPRINT_PID_ENV, compact_restore.SPRINT_WORKTREE_ENV,
                   compact_restore.SPRINT_ORDERS_ENV, compact_restore.SPRINT_ENV, compact_restore.SPRINT_HOME_ENV)
 MANAGED_MARKERS = (compact_restore.MANAGED_ROLE_ENV, compact_restore.MANAGED_PID_ENV, compact_restore.MANAGED_MODE_ENV, compact_restore.WINDOW_ENV,
-                   compact_restore.DELEGATE_ENV)
+                   compact_restore.DELEGATE_ENV, compact_restore.STARTED_ENV)
 
 
 def managed_dir(home: Path) -> Path:
@@ -1210,12 +1242,15 @@ def read_defaults_doc(home: Path) -> "tuple[dict | None, str]":
 
 
 def row_values(row, name: str, role: str) -> "tuple[dict, str]":
-    """One row of the defaults file -> ({autocompact (tokens), effort, model} of those it sets, "") or ({}, why it is unusable). The
+    """One row of the defaults file -> ({autocompact (tokens), effort, model} of those it sets, "") or ({}, why it is unusable). Any
+    row may hold `ultracode: true`; an `effort` of `ultracode` reads as `xhigh` with it. The
     orchestrator row may also hold `delegate: "sprint"`, `remote_control: false` and `parallelism` (an integer 2..8), returned as is; any
     other value, or any of the keys on another role, is refused."""
     if not isinstance(row, dict):
         return {}, f"{name}: the {role} row is not an object"
     for key in row:
+        if key == ULTRACODE_KEY:
+            continue
         if key in (DELEGATE_KEY, REMOTE_CONTROL_KEY, PARALLELISM_KEY) and role != "orchestrator":
             return {}, f"{name}: the {role} row has {key}, which only the orchestrator row takes"
         if key not in MANAGED_DEFAULT_KEYS and key not in (DELEGATE_KEY, REMOTE_CONTROL_KEY, PARALLELISM_KEY):
@@ -1234,6 +1269,10 @@ def row_values(row, name: str, role: str) -> "tuple[dict, str]":
         if isinstance(n, bool) or not isinstance(n, int) or not 2 <= n <= 8:
             return {}, f"{name}: the {role} row has a bad {PARALLELISM_KEY} ({plain_line(n)[:40]}): an integer from 2 to 8"
         out[PARALLELISM_KEY] = n
+    if ULTRACODE_KEY in row:
+        if row[ULTRACODE_KEY] is not True:
+            return {}, f"{name}: the {role} row has a bad {ULTRACODE_KEY} ({plain_line(row[ULTRACODE_KEY])[:40]}): the only value is true"
+        out[ULTRACODE_KEY] = True
     for key in MANAGED_DEFAULT_KEYS:
         if key not in row:
             continue
@@ -1244,9 +1283,11 @@ def row_values(row, name: str, role: str) -> "tuple[dict, str]":
             if key == "autocompact":
                 out[key] = parse_tokens(value) if isinstance(value, str) else int(value)
             elif key == "effort":
-                if value not in EFFORTS:
+                if value not in EFFORT_WORDS:
                     raise ValueError
                 out[key] = value
+                if value == ULTRACODE_KEY:            # the shorthand is stored, shown and saved as the pair it stands for
+                    out[key], out[ULTRACODE_KEY] = "xhigh", True
             else:
                 if not MODEL_NAME_RE.fullmatch(value.strip()):
                     raise ValueError
@@ -1271,6 +1312,13 @@ def managed_defaults(home: Path, role: str, doc: "dict | None" = None) -> "tuple
     return row_values(doc[role], home_file(home, MANAGED_DEFAULTS_FILE), role)
 
 
+def split_ultracode(args, source: dict) -> None:
+    """The word `ultracode` given for the effort becomes `xhigh` with ultracode on, before anything ranks or passes the effort."""
+    if args.effort == ULTRACODE_KEY:
+        args.effort, args.ultracode = "xhigh", True
+        source[ULTRACODE_KEY] = source.get("effort", "flag")
+
+
 def apply_defaults(args, row: dict, options: tuple = LONG_OPTIONS) -> dict:
     """Put the defaults file's `row` under the flags: a value the command line gave stays, else the row's, else the built-in the parser
     set. -> {autocompact, effort, model, max_rotations: "flag" | "repo setting" | "built-in"} for the start line."""
@@ -1284,6 +1332,10 @@ def apply_defaults(args, row: dict, options: tuple = LONG_OPTIONS) -> dict:
             source[key] = SETTING_SOURCE
         else:
             source[key] = "built-in"
+    args.ultracode = bool(row.get(ULTRACODE_KEY))           # a switch beside the effort: set at every read, so a row that drops it turns it off
+    if args.ultracode:
+        source[ULTRACODE_KEY] = SETTING_SOURCE
+    split_ultracode(args, source)
     return source
 
 
@@ -1292,7 +1344,8 @@ def effective_text(args, sources: "dict | None") -> str:
     where it came from, as the first log line of a sprint or a managed window records it."""
     s = sources or {}
     where = lambda k: f" ({s[k]})" if k in s else ""  # noqa: E731
-    return (f"model={args.model}{where('model')} effort={args.effort}{where('effort')} window={tokens_text(args.autocompact)}"
+    ultracode = f" ultracode=on{where(ULTRACODE_KEY)}" if getattr(args, "ultracode", False) else ""
+    return (f"model={args.model}{where('model')} effort={args.effort}{where('effort')}{ultracode} window={tokens_text(args.autocompact)}"
             f"{where('autocompact')} max-rotations={args.max_rotations}{where('max_rotations')}")
 
 
@@ -1306,7 +1359,7 @@ def defaults_check(home: Path, role: str, row: "dict | None" = None) -> list:
 
 def defaults_text(row: dict) -> dict:
     """A row as the file holds it: autocompact as token text (`500k`), effort and model as given."""
-    return {k: (tokens_text(row[k]) if k == "autocompact" else row[k]) for k in (*MANAGED_DEFAULT_KEYS, DELEGATE_KEY, REMOTE_CONTROL_KEY, PARALLELISM_KEY) if k in row}
+    return {k: (tokens_text(row[k]) if k == "autocompact" else row[k]) for k in (*MANAGED_DEFAULT_KEYS, ULTRACODE_KEY, DELEGATE_KEY, REMOTE_CONTROL_KEY, PARALLELISM_KEY) if k in row}
 
 
 def defaults_status(home: Path) -> dict:
@@ -1360,7 +1413,12 @@ def defaults_merge(home: Path, change: dict) -> "tuple[dict | None, dict]":
             refused[role] = [f"the {role} row is not an object"]
         else:
             for key, value in edit.items():
-                if key not in (*MANAGED_DEFAULT_KEYS, DELEGATE_KEY, REMOTE_CONTROL_KEY):
+                if key == ULTRACODE_KEY:                      # `row_values` below judges the value
+                    if value is None:
+                        rows[role].pop(key, None)
+                    else:
+                        rows[role][key] = value
+                elif key not in (*MANAGED_DEFAULT_KEYS, DELEGATE_KEY, REMOTE_CONTROL_KEY):
                     refused[role] = [f"{plain_line(key)[:40]} is not a setting ({', '.join(MANAGED_DEFAULT_KEYS)})"]
                 elif value is None:
                     rows[role].pop(key, None)
@@ -1473,8 +1531,9 @@ class ManagedWindow:
 
     def __init__(self, args, root: Path, home: Path, env, ops: Ops, claude: str, *, role: str, prompt, sources: "dict | None" = None,
                  extra_env: "dict | None" = None, rotation_problems=None, prog: "str | None" = None, name: "str | None" = None,
-                 lock_info: "dict | None" = None, remote_control: "bool | None" = None):
+                 lock_info: "dict | None" = None, remote_control: "bool | None" = None, reload=None):
         self.args, self.root, self.home, self.env, self.ops, self.claude = args, root, home, env, ops, claude
+        self.reload = reload      # () -> (args, sources, remote_control, extra_env, problem): the driver's values as the saved settings stand now
         self.role, self.prompt, self.sources = role, prompt, sources or {}
         self.extra_env, self.rotation_problems = extra_env or {}, rotation_problems
         self.name, self.lock_info = name, lock_info
@@ -1503,9 +1562,28 @@ class ManagedWindow:
     def say(self, text: str) -> None:
         self.ops.say(f"{self.prog}: {text}")
 
+    def reread(self) -> None:
+        """At a rotation: take the saved settings as they are now (a flag still wins). Settings that cannot be read or do not pass the
+        preflight's model checks keep every value in use, and the log says why."""
+        if self.reload is None:
+            return
+        try:
+            args, sources, remote, extra, problem = self.reload()
+            bad = [problem] if problem else model_problems(args, self.home, ceiling_check=self.role != "assessor")
+        except Exception as e:  # noqa: BLE001 -- a setting must never be what ends a window
+            bad = [f"they could not be read ({type(e).__name__}: {e})"]
+        if bad:
+            self.log("error", "the saved settings were not taken, the values in use are kept: " + "; ".join(plain_line(b) for b in bad))
+            return
+        self.args, self.sources, self.remote_control, self.extra_env = args, sources, remote, extra or {}
+
     def session_env(self) -> dict:
         extra = {compact_restore.MANAGED_ROLE_ENV: self.role, compact_restore.MANAGED_PID_ENV: str(os.getpid()),
                  compact_restore.WINDOW_ENV: str(self.args.autocompact), **self.extra_env}
+        ultracode = getattr(self.args, "ultracode", False)
+        extra[compact_restore.STARTED_ENV] = f"{self.args.model} {self.args.effort}" + (f" {ULTRACODE_KEY}" if ultracode else "")
+        if ultracode:                                     # ultracode wins over `delegate`: builds run here, through workflows
+            extra.pop(compact_restore.DELEGATE_ENV, None)
         return child_env(self.env, extra, drop=(*SPRINT_MARKERS, *MANAGED_MARKERS))
 
     def transcript(self, sid: str) -> Path:
@@ -1528,6 +1606,17 @@ class ManagedWindow:
         if self.rotations:                        # a fresh window reads the checkpoint's background inventory first
             text += compact_restore.resume_inventory_text(self.home, self.gate.state, self.root)
             text += (" " + self.keeper_note) if self.keeper_note else ""
+        ultracode = getattr(self.args, "ultracode", False)
+        if ultracode and self.role == "orchestrator":
+            scripts = HERE.as_posix()
+            text += (" Ultracode is on: build each confirmed order through a workflow run from this session and start no sprint. Never edit "
+                     "code yourself: every agent that edits is a gitos-implementer (agentType) in its own worktree, which you make first with "
+                     f"python {scripts}/worktree.py new NNN and name in its brief, not with isolation worktree. If you have no Workflow tool, "
+                     "dispatch those implementers with the Agent tool in the same kind of worktree and say so. In a fresh session check "
+                     "RESUME.md and worktree.py status before starting a workflow, so no build runs twice.")
+        if self.rotations:
+            text += (f" This session was started with model {self.args.model}, effort {self.args.effort}"
+                     + (", ultracode on." if ultracode else "."))
         proc = self.ops.launch(build_command(self.claude, self.args, sid, text, self.name, bool(self.remote_control)), self.session_env())
         self.live = proc
         return proc, sid
@@ -1604,9 +1693,10 @@ class ManagedWindow:
                     bad = self.rotation_problems() if self.rotation_problems else []
                     if bad:
                         return self.end("error", "refused at a rotation: " + "; ".join(plain_line(b) for b in bad), 1)
+                    self.reread()
                     self.keeper_note = self.keeper_at_rotation()
                     proc, sid = self.launch()
-                    self.log("note", f"relaunched after rotation {self.rotations}: session {sid}", sid)
+                    self.log("note", f"relaunched after rotation {self.rotations}: session {sid} {effective_text(self.args, self.sources)}", sid)
                     self.say(f"rotation {self.rotations}: {plain_line(reason)[:100]}; fresh session {sid} resumes from the checkpoint")
                 elif proc.poll() is not None:
                     code = proc.returncode - (1 << 32) if proc.returncode > 0x7FFFFFFF else proc.returncode

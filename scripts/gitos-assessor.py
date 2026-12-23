@@ -32,7 +32,8 @@ in `gitos_supervisor.py`, the sprint driver's own core.
 
 Defaults: --autocompact 500k, --effort medium, --model fable, --max-rotations 20; a row `assessor` of `<home>/managed-defaults.json`
 (when that file exists) replaces the first three; the board's Managed windows card (`managed/side-settings.json`: `model`, `effort`) beats
-the row in both modes, and a flag beats both. They are read once per run and kept through every rotation.
+the row in both modes, and a flag beats both. The row and the card are read again at each rotation (values that no longer pass the preflight
+keep the ones in use and the log says so). The row's `ultracode: true` (or an effort of `ultracode`) turns the client's ultracode setting on.
 The assessor dispatches no worker of its own, so the repo's model-optimization ceiling is not checked against --model. Permission mode
 is never passed (the operator's own setting applies) and no permission-bypass flag is ever passed.
 Exit status: 0 the operator ended the session, 1 an error, an interruption, a refused rotation or the rotation cap, 2 nothing was launched.
@@ -183,12 +184,10 @@ def launch_window(args, root: Path, env) -> int:
                              options=LONG_OPTIONS, drop_env=(*sup.SPRINT_MARKERS, *sup.MANAGED_MARKERS), prog=PROG)
 
 
-def main(argv=None, env=None, ops_factory=None) -> int:
-    args = parse_args(argv)
-    env = dict(os.environ if env is None else env)
-    _start, home, root = resolve_target(args.repo)
-    claude = sup.find_claude(env) if home is not None else None
-    env = sup.claude_on_path(env, claude)
+def saved_settings(base, home: "Path | None") -> tuple:
+    """The run's values from the flags (`base`, left untouched) over the board's card and the `assessor` row as they stand now
+    -> (args, sources, problem). Read at launch and again at each rotation."""
+    args = argparse.Namespace(**vars(base))
     row, defaults_problem = sup.managed_defaults(home, ROLE) if home is not None else ({}, "")
     sources = sup.apply_defaults(args, row, LONG_OPTIONS)
     if home is not None:
@@ -197,6 +196,18 @@ def main(argv=None, env=None, ops_factory=None) -> int:
             if card.get(key) and sources.get(key) != "flag":
                 setattr(args, key, card[key])
                 sources[key] = "board setting"
+        if card.get(sup.ULTRACODE_KEY) and sources.get("effort") != "flag":
+            args.ultracode, sources[sup.ULTRACODE_KEY] = True, "board setting"
+    return args, sources, defaults_problem
+
+
+def main(argv=None, env=None, ops_factory=None) -> int:
+    base = parse_args(argv)
+    env = dict(os.environ if env is None else env)
+    _start, home, root = resolve_target(base.repo)
+    claude = sup.find_claude(env) if home is not None else None
+    env = sup.claude_on_path(env, claude)
+    args, sources, defaults_problem = saved_settings(base, home)
     advisory = sup.path_advisory_line()
     if advisory:
         print(f"{PROG}: {advisory}", file=sys.stderr)
@@ -213,9 +224,14 @@ def main(argv=None, env=None, ops_factory=None) -> int:
     if mode == MODE_SIDE:
         compact_restore.set_quiet(home, ROLE, True, "side assessor starts quiet")
     ops = (ops_factory or sup.Ops)(root, home, env, claude)
+
+    def reload() -> tuple:
+        fresh, fresh_sources, problem = saved_settings(base, home)
+        return fresh, fresh_sources, None, {compact_restore.MANAGED_MODE_ENV: mode}, problem
+
     return sup.ManagedWindow(args, root, home, env, ops, claude, role=ROLE, prompt=lambda n: prompt_for(n, args.assessment, name, home),
                              sources=sources, prog=PROG, name=name, lock_info={"mode": mode, "name": name},
-                             extra_env={compact_restore.MANAGED_MODE_ENV: mode},
+                             extra_env={compact_restore.MANAGED_MODE_ENV: mode}, reload=reload,
                              rotation_problems=(lambda: sup.sprint_problems(home, env)) if args.assessment else (lambda: sup.sprint_env_problems(env))).run()
 
 

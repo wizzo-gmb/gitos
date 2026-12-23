@@ -143,7 +143,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import NamedTuple
 
-BOARD_VERSION = 46
+BOARD_VERSION = 48
 DEFAULT_HOST = "127.0.0.1"
 PORT_LO, PORT_HI = 8800, 8999
 BASE_TABS = ("decisions",)
@@ -2293,6 +2293,8 @@ def settings_raw_of(section: str, rp: "Repo") -> tuple:
         raise SettingsRefused(503, f"the {section} script printed something that is not a JSON object")
     if section == "lenses" and data.get("error"):
         raise SettingsRefused(503, clean(data["error"])[:300])
+    if section == "models":     # what Claude Code last reported about the lead moves with every dispatch: it is no change of the setting
+        return data, _digest({k: v for k, v in data.items() if k != "claude_lead"})
     return data, hashlib.sha256(out.strip().encode("utf-8")).hexdigest()[:16]
 
 
@@ -2337,8 +2339,9 @@ def settings_raw_readonly(rp: "Repo") -> tuple:
         mod = engine("model_optimization.py")
         sess = mod.load_session(rp.home)
         cur = (sess or {}).get("current") or {}
-        parts["session"] = {"recorded": bool(sess), "harness": (sess or {}).get("harness"), "model": cur.get("model"), "effort": cur.get("effort"),
-                            "source": cur.get("model_source") or cur.get("source")}
+        model, effort = cur.get("model") or {}, cur.get("effort") or {}
+        parts["session"] = {"recorded": bool(sess), "harness": (sess or {}).get("harness"), "model": model.get("value"), "effort": effort.get("value"),
+                            "source": model.get("source") or effort.get("source")}
     except Exception as e:
         parts["session"] = {"recorded": False, "error": clean(f"{type(e).__name__}: {e}")[:200]}
     return parts, _digest(parts)
@@ -2559,7 +2562,10 @@ def settings_save_models(body: dict, client: dict, rp: "Repo") -> dict:
         with tempfile.TemporaryDirectory(prefix="gitos_board_models_") as tmp:
             f = Path(tmp) / "mapping.json"
             f.write_text(json.dumps(mapping), encoding="utf-8")
-            owner_run(rp, "model_optimization.py", ["configure", root, "--harness", harness, "--file", str(f)])
+            try:
+                owner_run(rp, "model_optimization.py", ["configure", root, "--harness", harness, "--file", str(f)])
+            except SettingsRefused as e:
+                raise SettingsRefused(e.code, e.msg.removeprefix("model_optimization: "))
     if enabled is not None and enabled != cur.get("enabled"):
         owner_run(rp, "model_optimization.py", ["enable" if enabled else "disable", root])
     new = settings_read("models", rp)
@@ -2932,6 +2938,13 @@ def settings_save_sessions(body: dict, client: dict, rp: "Repo") -> dict:
         if role not in SESSION_ROLES or not isinstance(edit, dict) or not edit:
             raise SettingsRefused(400, "a row is one of sprint, orchestrator, assessor, with the settings that changed")
         for key, value in edit.items():
+            if key == "ultracode":
+                if not (value is True or value is None):
+                    raise SettingsRefused(400, "ultracode is true or null (off)")
+                old = ((cur.get("rows") or {}).get(role) or {}).get(key)
+                change.setdefault(role, {})[key] = value
+                audit.append((f"sessions.{role}.{key}", "built-in" if old is None else old, "built-in" if value is None else value))
+                continue
             if key == "remote_control":
                 if role != "orchestrator" or not (value is None or value is False):
                     raise SettingsRefused(400, "remote_control is the orchestrator row's, and is false or null (the built-in, on)")

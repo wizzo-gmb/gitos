@@ -13,6 +13,8 @@ order (live processes not to touch, a budget, the pinned Option). The adjudicati
    A repo may set `"parallelism": N` (2..8) in the `orchestrator` row of `managed-defaults.json`
    (`references/managed.md`): a turn that ends with fewer than N implementers running while slices are
    `ready` (dependencies landed) is told once to dispatch them. The files being disjoint is yours to check; nothing computes it.
+   A window with ultracode on is not told: it builds through workflows (`references/managed.md`, *Ultracode*), whose agents the
+   dispatch guard does not see, so every agent call there names a model and effort by the same rule.
    Name the lenses that match the work-order in the dispatch brief; you match them yourself, always
    (`system_one.py lenses <home> --wo NNN` only lists the active set with each lens's domain and
    when-to-apply; it asks no model). The choice of model and effort is yours, by the standing rule in
@@ -43,7 +45,7 @@ order (live processes not to touch, a budget, the pinned Option). The adjudicati
    `branches`, `integration`, `archive`, every key optional): worktrees matching `roots` or `branches` are
    managed like `wo-NNN` ones (detached checkouts too), work merged into an `integration` branch counts as
    merged, and `archive` directories are copied to `<home>/worktree-archive/` before a reap. A reap also
-   unlinks any symlink or junction inside the worktree that points outside it, so it never deletes through one.
+   unlinks any junction, and any symlink git does not track, inside the worktree that points outside it, so it never deletes through one.
    → *Dispatch + verify.*
    *Gate:* no edit begins until the plan is approved and the scope bound is stated; **anything
    concurrent in one checkout touches disjoint files.**

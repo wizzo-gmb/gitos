@@ -120,6 +120,17 @@ class Lenses extends Section {
   }
 }
 
+/* A pick whose refused options stay listed, greyed, with the reason beside them. The chosen one stays bare: its row says why. */
+const pick = (options, value, onChange, label) => {
+  const s = h("select", { class: "select", "aria-label": label, onchange: () => onChange(s.value) },
+    options.map((o) => { const el = h("option", { value: o.value }, o.why && o.value !== value ? o.value + " (" + o.why + ")" : o.value); el.disabled = !!o.why; return el; }));
+  s.value = value;
+  return s;
+};
+
+const CLAUDE_MODELS = ["haiku", "sonnet", "opus", "fable"], LEVELS = ["low", "medium", "high", "xhigh", "max"], WORKER_LEVELS = ["low", "medium", "high"];
+const seenAt = (iso) => { const d = new Date(iso); return isNaN(d) ? iso : d.toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }); };
+
 const TIER_ORDER = ["light", "standard", "deep"];
 const TIER_USE = { light: "light work: bounded judgment with reliable checks", standard: "the default for workers", deep: "deep work: ambiguity only the work answers, or consequential choices" };
 
@@ -150,6 +161,34 @@ class Models extends Section {
     if (Object.keys(choices).length) { out.choices = choices; out.harness = this.harness; }
     return Object.keys(out).length ? out : null;
   }
+  /* The Claude lead as the script reports it (recorded, seen, and which worker pairs each possible lead refuses), else null. */
+  lead() { return this.harness === "claude" ? this.data.claude_lead || null : null; }
+  /* Model and effort of one row. For Claude the four models are always offered; a worker's options the lead rules out are
+     greyed with the reason, and the lead's own row (`refused` null) offers every level. */
+  pair(m, c, n, claude, refused) {
+    const names = Object.keys(m.catalog.models), models = claude ? [...CLAUDE_MODELS, ...names.filter((x) => !CLAUDE_MODELS.includes(x))] : names;
+    const levels = (model) => {
+      const listed = m.catalog.models[model]?.efforts || [c.effort];
+      if (!claude) return listed;
+      if (refused === null) return [...LEVELS];
+      return [...WORKER_LEVELS.filter((e) => CLAUDE_MODELS.includes(model) || listed.includes(e)), ...(listed.includes("default") ? ["default"] : [])];
+    };
+    const why = (model, effort) => refused?.[model + "/" + effort] || "";
+    /* A model is greyed only when every level of it is refused; its reason is then the one for its lowest level. */
+    const blocked = (model) => { const all = levels(model); return all.every((e) => why(model, e)) ? why(model, all[0]) : ""; };
+    const offered = levels(c.model), efforts = offered.includes(c.effort) ? offered : [...offered, c.effort];
+    const model = pick(models.map((x) => ({ value: x, why: blocked(x) })), c.model, (v) => {
+      c.model = v;
+      const next = levels(v), open = next.filter((e) => !why(v, e));
+      if (!next.includes(c.effort) || why(v, c.effort)) {
+        const at = LEVELS.indexOf(c.effort), under = open.filter((e) => LEVELS.indexOf(e) <= at);
+        c.effort = under[under.length - 1] || open[0] || next[0];
+      }
+      this.draw();
+    }, n + " model");
+    const effort = pick(efforts.map((e) => ({ value: e, why: why(c.model, e) })), c.effort, (v) => { c.effort = v; this.draw(); }, n + " effort");
+    return [model, effort];
+  }
   view() {
     const d = this.draft, m = this.data.harnesses[this.harness], kids = [row("Optimization on", "Off keeps the mapping but stops all routing.", sw(d.enabled, (v) => { d.enabled = v; this.draw(); }, "Optimization on"))];
     if (this.flags?.length || this.flagsError) kids.unshift(h("div", { class: "st-err" }, icon("alert"), h("span", null, h("b", null, "Re-check: "),
@@ -158,16 +197,40 @@ class Models extends Section {
       h("button", { class: "btn", type: "button", onclick: () => this.el.dispatchEvent(new CustomEvent("settings-open", { bubbles: true, detail: "sessions" })) }, "Open Managed sessions"))));
     if (!m) { kids.push(h("p", { class: "muted" }, "No harness is configured. Configure one with model_optimization.py configure.")); return h("div", null, kids); }
     if (this.harnesses().length > 1) kids.push(row("Harness", null, sel(this.harnesses(), this.harness, (v) => { this.harness = v; this.draft = this.fresh(); this.draw(); }, "Harness")));
-    const models = Object.keys(m.catalog.models), tiers = (n) => Object.entries(m.tiers || {}).filter(([, t]) => (Array.isArray(t) ? t : [t]).includes(n)).map(([k]) => k);
+    const tiers = (n) => Object.entries(m.tiers || {}).filter(([, t]) => (Array.isArray(t) ? t : [t]).includes(n)).map(([k]) => k);
+    /* Claude: the lead is the pair Claude Code reported, else the recorded one, which is edited here; the greyed options follow it. */
+    const info = this.lead(), seen = info?.seen, top = d.choices[m.ceiling];
+    const leadKey = !info ? "" : info.judged.reported ? info.judged.key : (info.families[top.model] || top.model) + "/" + top.effort;
+    const refused = info ? info.refused[leadKey] || {} : undefined;
+    if (info) kids.push(h("p", { class: "muted small" }, "A worker stays below the lead: a weaker model at up to high, or the lead's own model at a lower effort."));
     const table = h("table", { class: "st-table st-even" }, h("thead", null, h("tr", null, ["Choice", "Used for", "Model", "Effort"].map((t) => h("th", null, t)))),
-      h("tbody", null, Object.keys(d.choices).sort((a, b) => m.choices[a].rank - m.choices[b].rank).map((n) => {
-        const c = d.choices[n], efforts = m.catalog.models[c.model]?.efforts || [c.effort];
-        if (!efforts.includes(c.effort)) c.effort = efforts[0];
-        const lead = n === m.ceiling;                      // the lead is the session's own model: shown, never edited here
-        return h("tr", { "data-choice": n }, h("td", null, n, lead ? h("span", { class: "st-pill", title: "The top choice: the model the lead session itself runs. Read-only here." }, "read-only") : null), h("td", { class: "muted" }, tiers(n).map((x) => TIER_USE[x] || x).join("; ") || (lead ? "the lead session itself" : "no tier uses it"),
+      h("tbody", null, Object.keys(d.choices).sort((a, b) => (a === m.ceiling) - (b === m.ceiling) || m.choices[a].rank - m.choices[b].rank).map((n) => {
+        const c = d.choices[n];
+        const lead = n === m.ceiling;
+        const efforts = m.catalog.models[c.model]?.efforts || [c.effort];
+        if (!info && !efforts.includes(c.effort)) c.effort = efforts[0];
+        let tag = null, note = null, cells;
+        if (lead && info && seen) {
+          tag = h("span", { class: "st-pill", title: "Reported by Claude Code at " + seen.at + ". The lead changes when you change the model or effort in Claude Code." }, "seen");
+          note = "reported by Claude Code, " + seenAt(seen.at) + (info.judged.reported ? "" : "; not a model the rule knows, so it goes by the recorded " + info.recorded.model + "/" + info.recorded.effort);
+          cells = [h("span", { class: "st-fixed" }, seen.model), h("span", { class: "st-fixed" }, seen.effort || "not reported")];
+        } else if (lead && info) {
+          tag = h("span", { class: "st-pill off", title: "Written in this repo's file. Claude Code's own report replaces it after the next dispatch." }, "set by hand");
+          note = "Claude Code has not reported one yet";
+          cells = this.pair(m, c, n, true, null);
+        } else if (lead) {
+          tag = h("span", { class: "st-pill", title: "The top choice: the model the lead session itself runs. Read-only here." }, "read-only");
+          cells = [h("span", { class: "st-fixed" }, c.model), h("span", { class: "st-fixed" }, c.effort)];
+        } else if (info) {
+          note = refused[c.model + "/" + c.effort] ? "Not allowed with this lead: " + refused[c.model + "/" + c.effort] : null;
+          cells = this.pair(m, c, n, true, refused);
+        } else {
+          cells = this.pair(m, c, n, false);
+        }
+        const used = tiers(n).map((x) => TIER_USE[x] || x).join("; ") || (lead ? "the lead session itself" : "no tier uses it");
+        return h("tr", { "data-choice": n }, h("td", null, n, tag), h("td", { class: "muted" }, used, note ? h("small", { class: "st-why", style: { display: "block" } }, note) : null,
             tiers(n).map((x) => [x, this.localEndpoint(x)]).filter(([, e]) => e).map(([x, e]) => h("span", { class: "st-pill", "data-local-tier": x, title: "This repo's local mode is default-local: orders at the " + x + " tier run on the local model, on the first endpoint that takes the tier (a later one when that one is full or does not answer). Set on the Local model card." }, "→ local: " + e.model))),
-          h("td", null, lead ? h("span", { class: "st-fixed" }, c.model) : sel(models, c.model, (v) => { c.model = v; this.draw(); }, n + " model")),
-          h("td", null, lead ? h("span", { class: "st-fixed" }, c.effort) : sel(efforts, c.effort, (v) => { c.effort = v; this.draw(); }, n + " effort")));
+          h("td", null, cells[0]), h("td", null, cells[1]));
       })));
     kids.push(h("div", { class: "st-scroll" }, table));
     return h("div", null, kids);
@@ -597,9 +660,9 @@ class Local extends Section {
   async load() { await super.load(); await this.pollRuns(); this.drawLog(); }
 }
 
-/* Managed sessions: the default autocompact, effort and model of the sprint driver and the managed orchestrator and assessor. An empty
-   field is the built-in (shown as the placeholder). A flag on the command line always wins, and a run reads these once at launch and
-   keeps them through every rotation. A save goes to `gitos_supervisor.py defaults set`, which runs the drivers' own preflight on every
+/* Managed sessions: the default autocompact, effort and model of the sprint driver and the managed orchestrator and assessor, and the
+   ultracode tick beside each effort. An empty field is the built-in (shown as the placeholder). A flag on the command line always wins;
+   a managed window reads these at launch and again at each rotation, a sprint driver at its launch. A save goes to `gitos_supervisor.py defaults set`, which runs the drivers' own preflight on every
    row and refuses with the driver's sentence; it saves directly, with no approval card. */
 const ROLE_ROWS = [["sprint", "Sprint", "gitos-sprint.py"], ["orchestrator", "Orchestrator", "gitos-orchestrator.py"], ["assessor", "Assessor", "gitos-assessor.py"]];
 const ROLE_KEYS = ["autocompact", "model", "effort"];
@@ -623,13 +686,13 @@ function modelPick(draft, builtin, label, changed) {
 
 class Sessions extends Section {
   constructor() {
-    super("sessions", "managed-defaults.json · gitos_supervisor.py defaults", { title: "Managed sessions", hint: "Defaults when you launch with no flags. A command-line flag always wins. A run reads these once at launch and keeps them through every rotation, so an edit applies to the next run. An empty field is the built-in.", note: "A save is checked by the drivers' own preflight and refused with their sentence." });
-    this.reset = h("button", { class: "btn", type: "button", onclick: () => { for (const [r] of ROLE_ROWS) for (const k of ROLE_KEYS) this.draft[r][k] = ""; this.draft.orchestrator.delegate = false; this.draft.orchestrator.remote_control = true; this.draw(); } }, "Reset to built-in");
+    super("sessions", "managed-defaults.json · gitos_supervisor.py defaults", { title: "Managed sessions", hint: "Defaults when you launch with no flags. A command-line flag always wins. A running window takes a saved change at its next rotation; a sprint driver at its next run. An empty field is the built-in.", note: "A save is checked by the drivers' own preflight and refused with their sentence." });
+    this.reset = h("button", { class: "btn", type: "button", onclick: () => { for (const [r] of ROLE_ROWS) { for (const k of ROLE_KEYS) this.draft[r][k] = ""; this.draft[r].ultracode = false; } this.draft.orchestrator.delegate = false; this.draft.orchestrator.remote_control = true; this.draw(); } }, "Reset to built-in");
     this.el.querySelector(".st-actions").insertBefore(this.reset, this.revert);
   }
   fresh() {
     const rows = {};
-    for (const [r] of ROLE_ROWS) { const s = (this.data.rows || {})[r] || {}; rows[r] = { autocompact: s.autocompact || "", model: s.model || "", effort: s.effort || "", delegate: r === "orchestrator" && s.delegate === "sprint", remote_control: r !== "orchestrator" || s.remote_control !== false }; }
+    for (const [r] of ROLE_ROWS) { const s = (this.data.rows || {})[r] || {}; rows[r] = { autocompact: s.autocompact || "", model: s.model || "", effort: s.effort || "", ultracode: s.ultracode === true, delegate: r === "orchestrator" && s.delegate === "sprint", remote_control: r !== "orchestrator" || s.remote_control !== false }; }
     return rows;
   }
   diff() {
@@ -637,6 +700,7 @@ class Sessions extends Section {
     for (const [r] of ROLE_ROWS) {
       const ch = {};
       for (const k of ROLE_KEYS) { const v = (this.draft[r][k] || "").trim(); if (v !== base[r][k]) ch[k] = v || null; }
+      if (!!this.draft[r].ultracode !== base[r].ultracode) ch.ultracode = this.draft[r].ultracode ? true : null;
       if (r === "orchestrator" && !!this.draft[r].delegate !== base[r].delegate) ch.delegate = this.draft[r].delegate ? "sprint" : null;
       if (r === "orchestrator" && !!this.draft[r].remote_control !== base[r].remote_control) ch.remote_control = this.draft[r].remote_control ? null : false;
       if (Object.keys(ch).length) out[r] = ch;
@@ -645,26 +709,31 @@ class Sessions extends Section {
   }
   refresh() { const dirty = !!this.diff(); this.save.disabled = !dirty || this.busy; this.revert.disabled = !dirty || this.busy; }
   view() {
-    const d = this.data, f = this.draft, ring = d.ceiling ? "model-optimization ceiling: " + d.ceiling : "model optimization is off, so no ceiling check";
+    const d = this.data, f = this.draft, ring = d.ceiling ? "An orchestrator or sprint model passes when the model mapping has a worker below it" : "Model optimization is off, so the mapping is not checked";
     const rows = ROLE_ROWS.map(([r, label, script]) => {
       const b = d.builtin[r], c = d.checks[r], draft = f[r];
-      const ac = h("input", { class: "input", type: "text", size: 7, "aria-label": label + " autocompact", placeholder: b.autocompact, value: draft.autocompact, oninput: () => { draft.autocompact = ac.value; this.refresh(); } });
+      const ac = h("input", { class: "input st-ac", type: "text", size: 7, "aria-label": label + " autocompact", placeholder: b.autocompact, value: draft.autocompact, oninput: () => { draft.autocompact = ac.value; this.refresh(); } });
       const md = modelPick(draft, b.model, label, () => this.refresh());
       const ef = h("select", { class: "select", "aria-label": label + " effort", onchange: () => { draft.effort = ef.value; this.refresh(); } },
         [h("option", { value: "" }, "built-in (" + b.effort + ")"), ...d.efforts.map((e) => h("option", { value: e }, e))]);
       ef.value = draft.effort;
-      const check = c.ok ? h("span", { class: "st-pill" }, c.ceiling_checked ? "ok" : "ok · no ceiling check")
+      const uc = h("label", { class: "small st-nowrap" }, h("input", { type: "checkbox", "aria-label": label + " ultracode", checked: !!draft.ultracode,
+        onchange: (e) => { draft.ultracode = e.target.checked; this.refresh(); } }), " Ultracode");
+      const check = c.ok ? h("span", { class: "st-pill" }, c.ceiling_checked ? "ok" : "ok · no worker check")
         : h("div", { class: "st-check" }, h("span", { class: "st-tag", style: { color: "var(--c-held)" } }, "refused"), h("small", { class: "muted" }, c.problems.join(" ")));
-      const dg = r !== "orchestrator" ? null : h("div", null, h("label", { class: "small" }, h("input", { type: "checkbox", "aria-label": "Delegate builds to sprints", checked: !!draft.delegate,
+      const dg = r !== "orchestrator" ? null : h("div", { class: "st-notes" }, h("label", { class: "small" }, h("input", { type: "checkbox", "aria-label": "Delegate builds to sprints", checked: !!draft.delegate,
         onchange: (e) => { draft.delegate = e.target.checked; this.refresh(); } }), " Delegate builds to sprints"),
         h("small", { class: "muted" }, "Off unless ticked. A sprint self-accepts its verified landings."),
+        h("small", { class: "muted", "data-ultracode-note": "" }, "With Ultracode ticked, builds run in this window through workflows and Delegate is ignored."),
         h("label", { class: "small" }, h("input", { type: "checkbox", "aria-label": "Start with Remote Control", checked: !!draft.remote_control,
           onchange: (e) => { draft.remote_control = e.target.checked; this.refresh(); } }), " Start with Remote Control"),
         h("small", { class: "muted" }, "Lets other machines and orchestrators reach this window."));
-      return h("tr", null, h("td", null, h("b", null, label), h("br"), h("small", { class: "muted" }, script), dg), h("td", null, ac), h("td", null, md), h("td", null, ef), h("td", null, check));
+      return h("tr", null, h("td", null, h("b", null, label), h("br"), h("small", { class: "muted" }, script), dg), h("td", null, ac), h("td", null, md), h("td", null, ef, uc), h("td", null, check));
     });
-    return h("div", null, h("div", { class: "st-scroll" }, h("table", { class: "st-table" }, h("thead", null, h("tr", null, ["Session", "Autocompact", "Model", "Effort", "Saved values pass?"].map((t) => h("th", null, t)))), h("tbody", null, rows))),
-      h("p", { class: "muted small" }, "Built-in: autocompact " + d.builtin.sprint.autocompact + ", effort " + d.builtin.sprint.effort + ", model " + d.builtin.sprint.model + " (assessor " + d.builtin.assessor.model + "). " + ring + ". Each run's first log line names where every value came from: flag, repo setting or built-in."));
+    return h("div", null, h("div", { class: "st-scroll" }, h("table", { class: "st-table st-sessions" }, h("thead", null, h("tr", null, ["Session", "Autocompact", "Model", "Effort", "Saved values pass?"].map((t) => h("th", { class: t === "Autocompact" ? "st-nowrap" : null }, t)))), h("tbody", null, rows))),
+      h("p", { class: "muted small" }, "Built-in: autocompact " + d.builtin.sprint.autocompact + ", effort " + d.builtin.sprint.effort + ", model " + d.builtin.sprint.model + " (assessor " + d.builtin.assessor.model + "). " + ring + ". Each run's first log line names where every value came from: flag, repo setting or built-in."),
+      h("div", { class: "st-actions st-to-windows" }, h("span", { class: "muted small" }, "Rotate now waits for a running workflow until its restart row is written; rotate now typed in the window cuts it at once."),
+        h("button", { class: "btn", type: "button", "data-to-windows": "", onclick: () => this.el.dispatchEvent(new CustomEvent("settings-open", { bubbles: true, detail: "windows" })) }, "Rotate now (Managed windows)")));
   }
 }
 
@@ -698,7 +767,7 @@ class Windows extends Section {
   view() {
     const cards = WINDOW_ROWS.map(([role, label, script]) => {
       const w = this.data.windows[role], busy = this.busy;
-      const state = w.rotating ? "rotating now" : w.deferred ? "rotation deferred: live subagents" : w.pending ? "rotation pending: at the next turn end" + (w.why ? " (" + w.why + ")" : "") : w.running ? "running" : "not running";
+      const state = w.rotating ? "rotating now" : w.deferred ? "rotation deferred: live background work" : w.pending ? "rotation pending: at the next turn end" + (w.why ? " (" + w.why + ")" : "") : w.running ? "running" : "not running";
       const age = w.resume_at ? new Date(w.resume_at * 1000).toLocaleString() : "none yet";
       return h("div", { class: "card st-card", "data-window": role },
         h("h2", { class: "st-h" }, label, h("span", { class: "st-src" }, script)),

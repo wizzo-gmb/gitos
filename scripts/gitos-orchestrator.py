@@ -19,7 +19,9 @@ pid, is named `<family id>\u00b7orchestrator` and accepts messages from other lo
 discovery, the preflight, the launch, the close, the lock) are in `gitos_supervisor.py`, the sprint driver's own core.
 
 Defaults: --autocompact 500k, --effort medium, --model opus, --max-rotations 20; a row `orchestrator` of `<home>/managed-defaults.json`
-(when that file exists) replaces the first three, and a flag beats both; the row's `delegate: sprint` is given to the session as GITOS_DELEGATE. They are read once per run and kept through every rotation.
+(when that file exists) replaces the first three, and a flag beats both; the row's `delegate: sprint` is given to the session as GITOS_DELEGATE. The row is read again at each
+rotation (a row that no longer passes the preflight keeps the values in use and the log says so). The row's `ultracode: true` (or an effort of
+`ultracode`, on the command line or in the row) turns the client's ultracode setting on, and overrides `delegate`: builds then run in this window through workflows.
 Every session starts with Remote Control on (bare `--remote-control`, last on the command line); `--no-remote-control` or the row's `remote_control: false` turns it off.
 Permission mode is never passed (the operator's own setting applies) and no permission-bypass flag is ever passed.
 Exit status: 0 the operator ended the session, 1 an error, an interruption or the rotation cap, 2 nothing was launched.
@@ -119,15 +121,24 @@ def remote_control_choice(args, row: dict) -> "tuple[bool, str]":
     return True, "built-in"
 
 
-def main(argv=None, env=None, ops_factory=None) -> int:
-    args = parse_args(argv)
-    env = dict(os.environ if env is None else env)
-    _start, home, root = resolve_target(args.repo)
-    claude = sup.find_claude(env) if home is not None else None
-    env = sup.claude_on_path(env, claude)
-    row, defaults_problem = sup.managed_defaults(home, ROLE) if home is not None else ({}, "")
+def saved_settings(base, home: "Path | None") -> tuple:
+    """The run's values from the flags (`base`, left untouched) over the `orchestrator` row as the file holds it now
+    -> (args, sources, remote_control, extra_env, problem). Read at launch and again at each rotation."""
+    args = argparse.Namespace(**vars(base))
+    row, problem = sup.managed_defaults(home, ROLE) if home is not None else ({}, "")
     sources = sup.apply_defaults(args, row, LONG_OPTIONS)
     remote_control, sources[sup.REMOTE_CONTROL_KEY] = remote_control_choice(args, row)
+    extra_env = {compact_restore.DELEGATE_ENV: row[sup.DELEGATE_KEY]} if sup.DELEGATE_KEY in row else None
+    return args, sources, remote_control, extra_env, problem
+
+
+def main(argv=None, env=None, ops_factory=None) -> int:
+    base = parse_args(argv)
+    env = dict(os.environ if env is None else env)
+    _start, home, root = resolve_target(base.repo)
+    claude = sup.find_claude(env) if home is not None else None
+    env = sup.claude_on_path(env, claude)
+    args, sources, remote_control, extra_env, defaults_problem = saved_settings(base, home)
     advisory = sup.path_advisory_line()
     if advisory:
         print(f"{PROG}: {advisory}", file=sys.stderr)
@@ -143,7 +154,7 @@ def main(argv=None, env=None, ops_factory=None) -> int:
     name = sup.session_name(home, ROLE)
     return sup.ManagedWindow(args, root, home, env, ops, claude, role=ROLE, prompt=prompt_for, sources=sources, prog=PROG, name=name,
                              lock_info={"name": name}, remote_control=remote_control,
-                             extra_env={compact_restore.DELEGATE_ENV: row[sup.DELEGATE_KEY]} if sup.DELEGATE_KEY in row else None).run()
+                             extra_env=extra_env, reload=lambda: saved_settings(base, home)).run()
 
 
 if __name__ == "__main__":

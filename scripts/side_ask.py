@@ -147,16 +147,23 @@ def settings(home) -> "tuple[dict, list]":
 
 
 def _efforts() -> tuple:
-    """The efforts the drivers accept (`gitos_supervisor.EFFORTS`), imported on use: the supervisor reaches this module through compact_restore."""
+    """The effort words the drivers accept (`gitos_supervisor.EFFORT_WORDS`), imported on use: the supervisor reaches this module through compact_restore."""
     here = str(Path(__file__).resolve().parent)
     if here not in sys.path:                      # the board runs this script isolated (-I): its own folder is not on the path
         sys.path.insert(0, here)
-    from gitos_supervisor import EFFORTS
-    return tuple(EFFORTS)
+    from gitos_supervisor import EFFORT_WORDS
+    return tuple(EFFORT_WORDS)
+
+
+def _as_stored(doc: dict) -> None:
+    """The word `ultracode` as the effort is kept as what it stands for: `effort` `xhigh` with `ultracode` true."""
+    if str(doc.get("effort", "")).strip() == "ultracode":
+        doc["effort"], doc["ultracode"] = "xhigh", True
 
 
 def settings_full(home) -> "tuple[dict, list]":
-    """-> (the timings plus `auto_start` (default off: the sprint launcher starts a side assessor only when true), `model` and `effort`, problems)."""
+    """-> (the timings plus `auto_start` (default off: the sprint launcher starts a side assessor only when true), `model` and `effort`, problems).
+    `ultracode` is there, true, only when the effort word asked for it."""
     out, problems = settings(home)
     out.update(EXTRA_DEFAULTS)
     try:
@@ -164,6 +171,9 @@ def settings_full(home) -> "tuple[dict, list]":
     except (OSError, ValueError):
         return out, problems
     if isinstance(doc, dict):
+        _as_stored(doc)
+        if doc.get("ultracode") is True:
+            out["ultracode"] = True
         if doc.get("auto_start") is True:
             out["auto_start"] = True
         if isinstance(doc.get("model"), str) and MODEL_RE.fullmatch(doc["model"].strip()):
@@ -176,7 +186,8 @@ def settings_full(home) -> "tuple[dict, list]":
 def write_settings(home, change: dict) -> dict:
     """The board's writer for `side-settings.json`: merges `change` into the file (a value of None removes the key, so the default holds),
     refusing a key it does not know, a timing that is not a positive number, an `auto_start` that is not true/false, a `model` that is not
-    one word and an `effort` that is not one of `gitos_supervisor.EFFORTS`. Written whole in one replace. -> the settings in force after the write."""
+    one word and an `effort` that is not one of `gitos_supervisor.EFFORT_WORDS`. The effort `ultracode` is stored as `xhigh` with `ultracode`
+    true; any later effort, or its removal, drops that. Written whole in one replace. -> the settings in force after the write."""
     if not isinstance(change, dict) or not change:
         raise AskError("nothing to write: the change must be a non-empty JSON object")
     for key, v in change.items():
@@ -201,10 +212,13 @@ def write_settings(home, change: dict) -> dict:
     except (OSError, ValueError):
         doc = {}
     for key, v in change.items():
+        if key == "effort":
+            doc.pop("ultracode", None)
         if v is None:
             doc.pop(key, None)
         else:
             doc[key] = v.strip() if isinstance(v, str) else v
+    _as_stored(doc)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text(json.dumps(doc, indent=2, sort_keys=True) + "\n", encoding="utf-8", newline="\n")

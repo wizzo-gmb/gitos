@@ -96,10 +96,13 @@ unknown even if the previous current observation was known. `select` reports
 `changes.model`, `changes.effort`, and overall `change`: any known difference means
 `changed`; both known equal components mean `unchanged`; otherwise `unknown`.
 Unknown initial values can coexist with a valid known current pair. Missing or
-mismatched session state, or an unknown current pair, cannot be dispatch-ready.
-Every selection checks current evidence against the configured ceiling. If it
-changed, revalidate the mapping; once it matches, selection can proceed while the
-original baseline remains unchanged. Baseline drift alone is not a permanent block.
+mismatched session state cannot be dispatch-ready. Neither can an unknown current pair,
+except that for Claude, with neither a model nor an effort observed, the recorded
+ceiling's pair stands in.
+Every selection judges the worker rule against the lead's current pair: for Claude, the
+model the client reported for this session when there is one (*The lead the client
+reports*), else the pair supplied, else the recorded ceiling. The original baseline
+remains unchanged, and baseline drift alone is not a block.
 
 **Observation limits.** GitOS does not introspect hidden reasoning settings. In
 Codex, use session/turn metadata only when the active client exposes the actual
@@ -124,7 +127,7 @@ report and from a hook payload; so does the hook when it re-verifies a stale eff
 (a malformed `effort` stays ambiguous and is not overruled).
 The variable is re-read at each check, so an `/effort` change is picked up at the next
 check, not instantly. There is no `$CLAUDE_MODEL`: take the model from the system
-prompt's exact model ID as a self-report, or from a `PostModelSwitch` the hook recorded.
+prompt's exact model ID as a self-report, or from the pair the hook recorded.
 
 **Fallback.** When effort is unavailable (a model without effort, or another harness),
 ask with the interactive question UI (`AskUserQuestion` in Claude Code), offering the
@@ -184,23 +187,40 @@ Three properties of this are worth stating, because each one bounds a claim:
   change and creating it with one is. A file unreadable at the baseline is not
   recorded, and any file with no recorded digest still invalidates on its first
   announcement, as does a file unreadable when announced.
-- **Effort can close the loop; model cannot.** A dispatch announcement carries the
-  **session's own effort** at the top level, distinct from the effort the caller
-  requested for that dispatch, so an invalidated effort is re-verified on the next
-  dispatch as `harness` evidence with no operator question. **No announcement
-  carries the session's model.** That component is invalidate-only and comes back
-  solely from an operator report. Do not describe the pair as symmetric.
+- **A dispatch can close the loop.** A dispatch the main session makes carries the
+  **session's own** `model` (client v2.1.345 or later) and `effort.level` at the top
+  level, distinct from the pair the caller requested, so an invalidated component is
+  re-verified on the next dispatch as `harness` evidence with no operator question.
+  A call from inside a subagent carries `agent_id` and describes the subagent, so it
+  re-verifies nothing. An input without `model` leaves the model as it was.
 - **Granularity, and what is still unproven.** The dispatch alias set is coarser
   than a versioned operator control surface, where two versions of one alias can
   carry different effort pins; a switch between them can leave the mapped alias
   unchanged while changing the effort the lead runs at. Invalidation covers that
   because it compares nothing against the mapping. Model-change detection through
-  a dedicated switch event is **registered but unproven** — a model change need
-  not write a settings file, so until that event is observed, treat an
-  unannounced model change as undetected rather than covered, and say so rather
-  than claiming either way.
+  a dedicated switch event (`PostModelSwitch`, which names `to_model`) covers it where the
+  client fires it — a model change need
+  not write a settings file, so treat a change the client did not announce as
+  undetected until the next dispatch reports the pair.
 
-**The announcement is evidence of a change, never of a value.** Nothing in this
+**The lead the client reports.** On a dispatch by the main session, and on
+`PostModelSwitch` (`to_model`), the same hook records `seen` in the session record: the
+model, the effort when the client gives one, the time and the client's session id. It
+needs no baseline, changes no committed file, and creates the record only where git
+ignores it. `status --json` reports it under `claude_lead`, beside the recorded lead.
+The pair the rule is judged against is, in order:
+
+1. at the dispatch gate, the pair on the call itself; inside a subagent, the `seen`
+   pair of the same session;
+2. at `select`, the `seen` model of this session (`CLAUDE_CODE_SESSION_ID`), with the
+   effort supplied, else the pair supplied;
+3. at `configure` and on the board's card, the `seen` pair;
+4. otherwise the mapping's ceiling, which is a value set by hand.
+
+A model the order does not know (not haiku, sonnet, opus or fable) cannot be judged
+that way, so the recorded ceiling stands in for it at the gate.
+
+**A settings announcement is evidence of a change, never of a value.** Nothing in this
 path infers a pair from behaviour, reads a session transcript, or promotes a saved
 setting to evidence of the active pair. A hook that does not run leaves the
 baseline exactly as stale as it was before the hook existed; `select` refuses on
@@ -265,7 +285,16 @@ unavailable-model failure; no per-WO roster sweep or web research.
 
 This complete **illustrative** harness mapping is the shape accepted by `configure`.
 Replace its names and capabilities with actual harness evidence. The operator's
-configured ranks are policy, not measured provider facts:
+configured ranks are policy, not measured provider facts.
+
+**Claude: four models are built in.** `haiku`, `sonnet`, `opus` and `fable`, each with
+`low` to `max` (code.claude.com/docs/en/model-config), are added to a Claude catalog
+when it is read, so a file that lists fewer still offers all four; what a file lists
+beyond them stays, and no file needs migrating. A file that routes a model with effort
+`default` alone keeps doing so. For these the **rank follows the model** (haiku <
+sonnet < opus < fable, then effort on one model): a stored rank that disagrees is
+corrected on read and on save, tier order by rank is not required, and a mapping that
+names any other model keeps its own ranks and checks. The shape:
 
 ```json
 {
@@ -313,12 +342,13 @@ A catalog that lists `default` beside named levels is not this case; there the r
 above applies. Catalogs go stale: an alias can move to a newer model that does take
 effort, so refresh discovery when the alias target changes.
 
-Establish the **actual lead pair** from the harness/operator, then configure it as
-the ceiling. A worker never matches the lead's pair, and `fork` inherits that pair
-(see *The worker rule*). The lead's **model** must equal the ceiling's model; its
-effort may change without a revalidation, because the rule is judged against the
-lead's actual effort at every `select`. Unknown lead, or a changed lead model →
-revalidate before routing. Fable or any other supported lead is permitted, never required. If more
+The **ceiling** records a lead pair by hand; it is the fallback for when the client has
+reported none. A worker never matches the lead's pair, and `fork` inherits that pair
+(see *The worker rule*). The rule is judged against the pair the lead is really running,
+so a changed Claude model or effort needs no change to the ceiling, though a tier that
+lead cannot dispatch is refused until the lead or the mapping changes; in Codex, or for a model
+outside the four families, a lead that is not the ceiling's model → revalidate before
+routing. Fable or any other supported lead is permitted, never required. If more
 capability is needed, propose a lead change to the operator; never switch the main
 model automatically. No advisor, gateway, billing/fast/service-tier changes, or
 deliberately weak-model experiments are part of this feature.
@@ -355,14 +385,17 @@ The `CLAUDE.md` anchor carries this rule, generated from the next paragraph by `
 
 **What enforces it.** The order is `low` < `medium` < `high` < `xhigh` < `max`, for
 those five documented levels only; any other word is unknown and refused, never
-guessed. `select` refuses, and so does `configure`, with a reason naming both pairs
-and the clause that failed; a same-model refusal also names the lead effort that
-would be needed. There is no silent fallback to another tier or effort. `configure`
-judges each tier against the ceiling as the recorded lead pair; `select` judges it
-against the lead's actual effort. Rank (clause 1) is the repo's own policy: a worker
-on any other model needs a rank strictly below the ceiling's, and no model name is
-built in. A model with no effort levels has no effort to compare and is judged on
-rank alone. `default` beside named levels is not a level, so a routed dispatch names
+guessed. `select`, the dispatch gate and `configure` refuse with a reason naming the
+pair; `select` and the gate name the clause that failed, and a same-model refusal there
+also names the lead effort that would be needed. There is no silent fallback to another
+tier or effort. All of them judge the lead that is really running (*The lead the client
+reports*). A Claude file is not made unreadable by who leads: on read only the cap and
+the level names are checked, `configure` judges what a save changes, and the rest is
+judged at `select` and dispatch. Clause 1 between two Claude families is the model
+order, so `deep` set to Fable under an Opus lead is refused whatever its stored rank;
+for any other pair of models it is the repo's ranks: a worker needs a rank strictly
+below the ceiling's. A model with no effort levels has no effort to compare and is
+judged on the model alone. `default` beside named levels is not a level, so a routed dispatch names
 one; omitting effort inherits the lead's own, which can never be lower. For the same
 reason a `fork`, which inherits the lead's pair, can never satisfy the rule: routed
 work may not use one, and `select` refuses a fork context. <!-- rule:fork-never-satisfies -->
@@ -468,7 +501,7 @@ unverifiable assertions spawned a read-only sweep with neither component set.
 
 **Where the gate does not run.** Claude Code loads project hooks from the folder the session is rooted at. A session opened at a parent folder never loads this repo's `.claude/settings.json`, so the gate is silent there. Open Claude Code with the repo root as its folder; the canary's advisory `unrouted-dispatch` is the backstop that counts the dispatches that slipped through.
 
-**The mapping floor.** With optimization enabled, the guard also refuses, with no receipt and no opt-in, a pair that no choice of the repo's Claude mapping uses, and a worker that is not legitimate under the mapping's ceiling (lead) pair, by the same `worker_refusal` rule `select` applies. It judges against the recorded ceiling, not the live lead, which it cannot observe. With optimization off, or no Claude mapping, only the presence floor above applies.
+**The mapping floor.** With optimization enabled, the guard also refuses, with no receipt and no opt-in, a pair that no choice of the repo's Claude mapping uses, and a worker that is not legitimate under the lead's pair, by the same `worker_refusal` rule `select` applies. The lead's pair is the one the client reports on the call; inside a subagent, the one recorded for that session; with neither, the mapping's recorded ceiling. With optimization off, or no Claude mapping, only the presence floor above applies.
 
 **Precedence is honoured, not fought.** A per-invocation `model`/`effort` argument
 beats a definition's frontmatter, and `CLAUDE_CODE_EFFORT_LEVEL` beats it too. That

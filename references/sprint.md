@@ -14,7 +14,8 @@ Ask the orchestrator in a normal window: "run a sprint on WO-253 and WO-254". It
 window (working directory the repo root, Claude's install folder on its PATH even when the orchestrator's own PATH lacked it) and
 reports the line the driver printed. The orchestrator launches a sprint only when you asked for one in that window, unless the
 repo opts in with `"delegate": "sprint"` in the `orchestrator` row of `managed-defaults.json` (`references/managed.md`): a managed
-orchestrator then launches a named sprint for each order you confirmed, without asking again. The sprint self-accepts its verified
+orchestrator then launches a named sprint for each order you confirmed, without asking again (not with ultracode on: that window
+builds through workflows and ignores `delegate`). The sprint self-accepts its verified
 landings as it always does, so your acceptance is the order's confirmation before launch plus whatever the sprint stops on.
 A sprint the orchestrator launches passes no model or effort flag, so it runs on the `sprint` row's pair (else the built-in) unless you named a pair for that launch.
 
@@ -35,7 +36,7 @@ folders (the npm global folder under `%APPDATA%`, and `.local/bin` under `%USERP
 | Flag | Default | Meaning |
 |---|---|---|
 | `--autocompact` | `500k` | the session's auto-compact window in tokens (`500k`, `1M`, `200000`); at least 200k and not above the model's context |
-| `--effort` | `medium` | `low`, `medium`, `high`, `xhigh` or `max` |
+| `--effort` | `medium` | `low`, `medium`, `high`, `xhigh` or `max`; `ultracode` is `xhigh` with ultracode on (`references/managed.md`, *Ultracode*) |
 | `--model` | `opus` | the orchestrator's model; the default is the current Opus, which runs a 1M window natively (a 500k window needs one) |
 | `--add-dir` | none | an extra directory the session may use (repeatable) |
 | `--max-rotations` | `20` | rotations allowed before the sprint ends |
@@ -151,7 +152,8 @@ Each refusal is one sentence on the screen, nothing is launched, and the exit st
   start it again with `--resume NAME`);
 - `--autocompact` below 200k, or above the model's context window (a window that small makes the session compact again and
   again);
-- a `--model` that is not the ceiling model of the repo's model-optimization mapping (checked only when that mapping is on);
+- a `--model` the dispatch rule cannot order against the mapping's recorded lead (checked only when that mapping is on; a
+  Claude model is judged as the lead instead);
 - an `--orders` entry that is not an open work-order (resolved, parked or missing), named in the sentence;
 - an `--orders` entry marked `sprint: no`, named in the sentence; and, with no `--orders`, a repo with no open order marked
   `sprint: ready` (prepare orders in a normal orchestrator window, or pass `--orders`);
@@ -159,8 +161,8 @@ Each refusal is one sentence on the screen, nothing is launched, and the exit st
   landed is refused, one line naming the order and the first blocker (`WO-N is refused: no slice is ready to dispatch (S3 proposed,
   Scope to be written)`); without `--orders` such a marked order is skipped with `skipped WO-N: <the same reason>`, the sprint takes
   the rest, and it is refused when none is left. A single-file order is unaffected;
-- a `--model` and `--effort` that leave the lead no worker below it under the repo's dispatch rule (a worker on the lead's
-  model runs at lower effort, a lower model at up to `high`), for example haiku at low: the lead could dispatch nothing. Raise
+- a `--model` and `--effort` that leave a tier of the mapping (its first choice) no worker below the lead under the repo's dispatch
+  rule (a worker on the lead's model runs at lower effort, a lower model at up to `high`), for example haiku at low. Raise
   `--effort` or use a higher model;
 - a `GITOS_SPRINT_HOME` that is not a gitos home (no `INDEX.md` beside `work-orders/` or `sprint/`), so a log is never written
   into a repo root;
@@ -227,7 +229,7 @@ worked is still a stop (`outward-action`, `operator-decision`).
 
 The orchestrator checkpoints and writes `<home>/sprint/ROTATE` when the context rule fires (75 % of the window after the second compaction, `references/orchestrator/checkpoint.md` trigger 5; the hook
 tells it so in a sprint), or when the turn-end hook finds the context past 110 % of the window (`GITOS_WINDOW_TOKENS`, the driver's
-`--autocompact`) and asks, at most 3 times. A rotation never cuts off a live subagent (`references/managed.md`, *Rotation*, the same signal and rules):
+`--autocompact`) and asks, at most 3 times. A rotation never cuts off a live subagent or a running workflow (`references/managed.md`, *Rotation*, the same signal and rules):
 the `ROTATE` of a session whose last turn end listed a subagent still running, or whose `STATE.md` has no complete row in its
 `## Background inventory` for each live item, is removed by the turn-end hook and again by the driver after its settle wait (a sprint log
 `note`: `rotation deferred: N agent(s) in flight (<orders>)`, then `rotation refused (defer)`); the session is told to wait for the

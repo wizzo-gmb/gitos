@@ -127,8 +127,13 @@ to `<home>/worktree-archive/<name>/<dir>` before a removal. A malformed file is 
 
 THE LINK GUARD. Before any removal, every symlink or Windows junction inside the worktree whose target
 is outside it is unlinked (the link, never its target; links are never traversed); one that cannot be
-unlinked refuses the removal. Ignored folders do not make git refuse, so without this a removal could
-reach through a link into another checkout.
+unlinked refuses the removal. A symlink git tracks (index mode 120000) is left alone: git removes it as a link
+without following it, and unlinking it would read as a deleted file and refuse the removal. A junction is
+never left, tracked path or not. `git worktree remove` deletes through a Windows junction (git 2.51: an ignored
+one with or without `--force`, an untracked one with it), so without this a removal reaches into another
+checkout. `guard_links` is the guard as a call, for every other remover of a worktree (the sprint driver).
+A locked worktree, or one that read as changed or unreadable, is never handed to git at all: nothing in it
+was checked, and git might find it clean a moment later.
 
 THE CLASSES, one per branch or worktree (`classify`):
   dirty      uncommitted or untracked files in the worktree.
@@ -1042,12 +1047,19 @@ def _unlink(path):
     return False
 
 
+def _tracked_links(worktree):
+    """The symlinks git tracks in `worktree` (index mode 120000), as normalised paths relative to it; none when git cannot say,
+    so that every link is then unlinked."""
+    out = git_ok(worktree, "ls-files", "-s", "-z") or ""
+    return {os.path.normcase(rec.split("\t", 1)[1]) for rec in out.split("\0") if rec.startswith("120000 ") and "\t" in rec}
+
+
 def link_guard(worktree):
-    """Unlink every link inside `worktree` whose target resolves outside it.
+    """Unlink every link inside `worktree` whose target resolves outside it, except a symlink git tracks.
     -> (unlinked paths, paths that could not be unlinked). Raises UnreadableDir, before anything is
     unlinked, when a directory in it cannot be listed."""
     base = os.path.normcase(os.path.realpath(worktree))
-    done, failed = [], []
+    done, failed, tracked = [], [], None
     for link in _walk_links(worktree):
         target = os.path.normcase(_plain(os.path.realpath(_ext(link))))
         try:
@@ -1056,8 +1068,26 @@ def link_guard(worktree):
             outside = True
         if not outside:
             continue
+        if os.path.islink(_ext(link)):         # false for a junction, which git deletes through whatever the index says
+            tracked = _tracked_links(worktree) if tracked is None else tracked
+            if os.path.normcase(os.path.relpath(link, str(worktree))) in tracked:
+                continue
         (done if _unlink(link) else failed).append(link)
     return done, failed
+
+
+def guard_links(worktree):
+    """THE LINK GUARD for a caller about to remove `worktree`: -> (how many links were unlinked, "") or (0, why it must not be
+    removed)."""
+    try:
+        gone, stuck = link_guard(worktree)
+    except UnreadableDir as e:
+        return 0, (f"cannot read the directory {posix(e.path)} under it, so a link in it could not be checked -> make it readable "
+                   f"(or remove it by hand), then retry")
+    if stuck:
+        return 0, (f"cannot unlink {posix(stuck[0])}, a link that points outside the worktree -> remove that link by hand, "
+                   f"then retry")
+    return len(gone), ""
 
 
 def _archive(root, home, it, archive_home=None):
@@ -1190,7 +1220,8 @@ def _reap_one(root, it, current, home=None, by_order=False, archive_home=None):
         n = "an unknown number of" if it["ahead"] is None else str(it["ahead"])
         return False, [f"worktree: {name} NOT reaped: {n} commit(s) are not merged into "
                        f"{current or 'HEAD'}. Merge it, or if it is abandoned remove it by hand "
-                       f"(`git worktree remove`, `git branch -D` are yours to run, not this tool's)"]
+                       f"(`git worktree remove`, `git branch -D` are yours to run, not this tool's; remove any junction in "
+                       f"it first: git deletes through one)"]
     if by_order and _is_slice(it) and it["fresh"] and it["wo"] == "open":
         return False, [f"worktree: {name} NOT reaped: it has no commits of its own yet and WO-{it['nnn']} is open (a worker "
                        f"may be about to start in it) -> `worktree.py reap {name}` names it and removes it anyway"]
@@ -1199,30 +1230,28 @@ def _reap_one(root, it, current, home=None, by_order=False, archive_home=None):
                        f"it. `cd` to {posix(root)} and run it again"]
     msgs = []
     if it["registered"] and it["path"]:
-        if not it["dirty"] and not it["locked"]:
-            # before the removal; a dirty or locked tree is left to git's own refusal, untouched
-            if home is not None:
-                copied, bad = _archive(root, home, it, archive_home)
-                if bad:
-                    return False, [f"worktree: {name} NOT reaped: {bad}"]
-                if copied:
-                    msgs.append(f"archived {', '.join(copied)} to {posix(Path(archive_home or home) / ARCHIVE_DIR)}")
-            try:
-                gone, stuck = link_guard(it["path"])
-            except UnreadableDir as e:
-                return False, [f"worktree: {name} NOT reaped: cannot read the directory {posix(e.path)}"
-                               f" under it, so a link in it could not be checked -> make it readable "
-                               f"(or remove it by hand), then retry"]
-            if stuck:
-                return False, [f"worktree: {name} NOT reaped: cannot unlink {posix(stuck[0])}, a link "
-                               f"that points outside the worktree -> remove that link by hand, then retry"]
-            if gone:
-                msgs.append(f"unlinked {len(gone)} link(s) pointing outside it")
+        # git is never handed a tree the guard did not check (see THE LINK GUARD); the guard leaves these two untouched
+        if it["locked"]:
+            why = f" ({it['lock_reason']})" if it.get("lock_reason") else ""
+            return False, [f"worktree: {name} NOT reaped: it is locked{why}",
+                           "          -> whoever locked it decides (`git worktree unlock`, then retry)"]
+        if it["dirty"]:
+            return False, [f"worktree: {name} NOT reaped: it has modified or untracked files, or its state could not be read",
+                           "          -> commit or discard what is in it, then retry"]
+        if home is not None:
+            copied, bad = _archive(root, home, it, archive_home)
+            if bad:
+                return False, [f"worktree: {name} NOT reaped: {bad}"]
+            if copied:
+                msgs.append(f"archived {', '.join(copied)} to {posix(Path(archive_home or home) / ARCHIVE_DIR)}")
+        gone, why = guard_links(it["path"])
+        if why:
+            return False, [f"worktree: {name} NOT reaped: {why}"]
+        if gone:
+            msgs.append(f"unlinked {gone} link(s) pointing outside it")
         ok, done, err = _remove_worktree(root, it)
         if not ok:
-            hint = ("it is locked: whoever locked it decides (`git worktree unlock`, then retry)"
-                    if it["locked"] else
-                    "remove what is left of it by hand, then run `git worktree prune` and reap again"
+            hint = ("remove what is left of it by hand, then run `git worktree prune` and reap again"
                     if "leftover directory" in err else
                     "commit or discard what is in it, then retry")
             return False, [f"worktree: {name} NOT reaped: git refused: {err.strip()}",

@@ -47,7 +47,8 @@ A named sprint runs in its own git worktree, `<repo>.worktrees/sprint-<id>` on b
 (`main`, else `master`, else the branch the checkout is on); its session starts there and its order merges land on that branch. The
 claims, `sprint/<id>/`, the log, the page and the board stay in the main checkout's home (the session gets it as GITOS_SPRINT_HOME).
 When the sprint ends the worktree and branch are removed if the branch is in the main branch and the worktree is clean, else both are
-left and STATE.md says so. The exclusive sprint runs in the main checkout, as always.
+left and STATE.md says so. Every removal of a sprint worktree (that one, and the clean-up of a failed creation) first unlinks the
+links in it that point outside it (`remove_guarded`, `worktree.py`'s link guard). The exclusive sprint runs in the main checkout, as always.
 A driver that exits on any path it controls (a signal, an error, a Ctrl-C) ends its session's process tree first; one killed hard cannot,
 so the session's own hooks (`compact_restore.py`, `slice_guard.py`) notice the driver pid is gone and end the session at their next run.
 A named sprint's clean end (STOP id `no-open-order` or `stop-card`, the guard passed, nothing left over, no driver note in STATE.md) moves
@@ -484,26 +485,53 @@ def land_via(root: Path, home: Path) -> tuple:
 def add_worktree(root: Path, path: Path, branch: str, base: str) -> None:
     """Create the worktree: `git worktree add -b <branch> <path> <base>`. Another sprint's `worktree add` or `remove` at the same moment can
     make git refuse (a lock file, a worktree not yet whole): it is tried again (`run_git`), after `clear_partial` has taken away
-    what the refused attempt left. RuntimeError with git's own words when it still fails."""
+    what the refused attempt left. RuntimeError with git's own words when it still fails (and, first, why that was not cleared)."""
+    kept: list = []
     rc, _, err = run_git(root, "worktree", "add", "-b", branch, str(path), base, timeout=GIT_LONG,
-                         between=lambda: clear_partial(root, path, branch))
+                         between=lambda: kept.append(clear_partial(root, path, branch)))
     if rc != 0:
-        raise RuntimeError(f"git worktree add {path} failed ({plain_line(err)[:200] or 'no output'})")
+        said = f"git worktree add {path} failed ({plain_line(err)[:200] or 'no output'})"
+        if kept and kept[-1]:
+            said = f"what a refused `git worktree add` left was not cleared: {kept[-1]}; {said}"
+        raise RuntimeError(said)
 
 
-def clear_partial(root: Path, path: Path, branch: str) -> None:
+def remove_guarded(root: Path, path: Path, *flags: str) -> str:
+    """The only way this driver removes a worktree: the links in it that point outside it are unlinked first (`worktree.py`'s link
+    guard, the one `reap` runs), because `git worktree remove` deletes through a Windows junction. A locked worktree, or a folder
+    git does not list as one, is not touched at all. -> "" when it is gone, else why it is still there."""
+    import worktree
+    rc, out, err = run_git(root, "worktree", "list", "--porcelain")
+    if rc != 0:
+        return f"git could not list the worktrees ({plain_line(err)[:120]})"
+    blocks = [b.splitlines() for b in out.split("\n\n")]
+    mine = next((b for b in blocks if b and b[0].startswith("worktree ") and same_path(b[0][9:], path)), None)
+    if mine is None:
+        return f"git does not list {path} as a worktree, so nothing in it was touched"
+    if any(line == "locked" or line.startswith("locked ") for line in mine):
+        return "the worktree is locked: whoever locked it decides (`git worktree unlock`, then remove it)"
+    _, why = worktree.guard_links(path)
+    if why:
+        return why
+    rc, _, err = run_git(root, "worktree", "remove", *flags, str(path), timeout=GIT_LONG)
+    return "" if rc == 0 else f"git worktree remove failed ({plain_line(err)[:160] or 'no output'})"
+
+
+def clear_partial(root: Path, path: Path, branch: str) -> str:
     """What a refused `worktree add` of ours may have left: a half-made worktree folder and its new branch (neither existed when the add
-    began: `worktree_state` said fresh, and a sprint id runs once)."""
-    if Path(path).exists():
-        run_git(root, "worktree", "remove", "--force", str(path), timeout=GIT_LONG)
+    began: `worktree_state` said fresh, and a sprint id runs once). -> "" or why the folder is still there."""
+    why = remove_guarded(root, path, "--force") if Path(path).exists() else ""
     if run_git(root, "rev-parse", "--verify", "-q", f"refs/heads/{branch}")[0] == 0:
+        run_git(root, "branch", "-D", branch)                  # git itself refuses while a worktree left in place holds it
+    return why
+
+
+def discard_worktree(root: Path, path: Path, branch: str) -> str:
+    """Undo `add_worktree` of a worktree no session has touched. -> "" or why the worktree and branch are still there."""
+    why = remove_guarded(root, path, "--force")
+    if not why:
         run_git(root, "branch", "-D", branch)
-
-
-def discard_worktree(root: Path, path: Path, branch: str) -> None:
-    """Undo `add_worktree` of a worktree no session has touched."""
-    run_git(root, "worktree", "remove", "--force", str(path), timeout=GIT_LONG)
-    run_git(root, "branch", "-D", branch)
+    return why
 
 
 def keep_worktree_archive(root: Path, path: Path, home: Path) -> str:
@@ -556,9 +584,9 @@ def remove_worktree(root: Path, path: Path, branch: str, home: "Path | None" = N
         why = keep_worktree_archive(root, path, home)
         if why:
             return why
-    rc, _, err = run_git(root, "worktree", "remove", str(path), timeout=GIT_LONG)
-    if rc != 0:
-        return f"git worktree remove failed ({plain_line(err)[:160] or 'no output'})"
+    why = remove_guarded(root, path)
+    if why:
+        return why
     rc, _, err = run_git(root, "branch", "-D", branch)
     return "" if rc == 0 else f"the worktree is gone but the branch could not be deleted ({plain_line(err)[:160]})"
 
@@ -2044,8 +2072,8 @@ class Sprint:
             marks = slog.open_order_marks(self.work_home)
             missing = [ref for ref in self.listed if int(ref[3:]) not in marks]
             if missing:
-                discard_worktree(self.root, path, branch)
-                self.worktree = None
+                if not discard_worktree(self.root, path, branch):
+                    self.worktree = None             # one left in place stays named: `finish_worktree` says why
                 raise RuntimeError(f"--orders {', '.join(missing)} is not an open work-order at the tip of {base}: a sprint worktree is "
                                    f"made from that tip, so commit the order there first")
 
@@ -2092,7 +2120,8 @@ class Sprint:
             except OSError:
                 pass
             put_note(self.home, WORKTREE_LEFT_MARK, f"{WORKTREE_LEFT_MARK}\n- **Sprint worktree left:** {plain_line(msg)}. Land what it holds "
-                     "(worktree.py land) or discard it, then remove the worktree and the branch.\n", msg, self.sid)
+                     "(worktree.py land) or discard it, then remove the worktree and the branch (remove any junction in it "
+                     "first: git deletes through one).\n", msg, self.sid)
             self.ops.say(f"sprint: {msg}")
         else:
             self.worktree = None

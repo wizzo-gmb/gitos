@@ -47,7 +47,8 @@ asked for the sprint, the sprint launched by you in a visible PowerShell window.
    opens a visible PowerShell window with Claude's install folder on its PATH and prints one line naming the window and the sprint id:
    report that line. Do not hand the command to the operator, and launch only when the operator asked for a sprint in this window,
    never on your own initiative; in a managed window whose repo sets `"delegate": "sprint"` (`references/managed.md`) the operator's
-   confirmation of an order is that ask, and you launch a named sprint (`--id`, `--orders`) for it instead of building it yourself. Without `--orders` it takes exactly the orders marked ready that have something to dispatch (it
+   confirmation of an order is that ask, and you launch a named sprint (`--id`, `--orders`) for it instead of building it yourself,
+   unless ultracode is on: that window builds through workflows and starts no sprint (`references/managed.md`, *Ultracode*). Without `--orders` it takes exactly the orders marked ready that have something to dispatch (it
    prints `sprint: skipped WO-N: <why>` for one that has not, and refuses when none is left). The repo root itself must be trusted: open Claude Code once in it and accept the trust
    dialog (a trusted parent folder is not enough), or the script refuses. Pass no `--model` or `--effort`: the driver then takes the `sprint` row of
    `managed-defaults.json`, else the built-in. Pass one only when the operator named a model or effort for this launch, and then only a pair that

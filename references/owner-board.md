@@ -176,7 +176,10 @@ width, and everything is reachable from the keyboard.
   address, `#/settings/<tab>` (`lenses`, `models`, `sessions`, `windows`, `cleanup`, `federation`, `harness`, `readonly`; an
   unknown name is the first tab), so a link opens it. Sections: Lenses (a global lens saves
   through `select`/`deselect`, a repo lens through `repo-on`/`repo-off`, and a global lens's **Use in this repo** copies it
-  into the repo's agents folder as `lenses.py import` does, never over a repo lens of that name), Model optimization, Managed sessions (sprint,
+  into the repo's agents folder as `lenses.py import` does, never over a repo lens of that name), Model optimization (the lead row
+  shows the model and effort Claude Code last reported and when, or, until it reports one, the recorded pair, editable and marked
+  set by hand; each worker offers Haiku, Sonnet, Opus and Fable at `low` to `high`, and an option the lead rules out is greyed with
+  the reason), Managed sessions (sprint,
   orchestrator and assessor rows of autocompact, effort and model, checked by the drivers' preflight; the row is
   `<home>/managed-defaults.json`, a flag still wins and a run reads it once), Context cleanup, Federation, Harness.
   The **Read-only** tab shows what is edited elsewhere: the model catalog, the federation `id`, the board host and port, the

@@ -299,6 +299,8 @@
   .st-table th { text-align: left; color: var(--ink-3); font-size: var(--t-xs); font-weight: 600; padding: var(--s-2); }
   .st-table td { padding: var(--s-2); border-top: 1px solid var(--line); vertical-align: middle; }
   .st-table .select { width: auto; } .st-table td > .select { width: 100%; min-width: 9.5rem; } .st-table .st-pill { white-space: nowrap; }
+  .st-table .st-nowrap { white-space: nowrap; overflow-wrap: normal; } .st-table .st-ac { min-width: 6.5rem; }
+  .st-sessions td:first-child { min-width: 11rem; } .st-notes > * { display: block; } .st-to-windows .muted { min-width: 14rem; }
   .st-even { table-layout: fixed; } .st-even th:nth-child(1) { width: 18%; } .st-even th:nth-child(2) { width: 34%; } .st-even th:nth-child(3), .st-even th:nth-child(4) { width: 24%; } .st-even td > .select { min-width: 0; }
   .st-pill { margin-left: var(--s-2); font-size: var(--t-2xs); border: 1px solid currentColor; border-radius: var(--r-pill); padding: 1px var(--s-2); color: var(--c-implemented); }
   .st-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr)); gap: var(--s-4); }
@@ -372,6 +374,12 @@
   .st-fold-body .st-row > .input { width: 18rem; min-width: 0; max-width: 100%; }
   @media (max-width: 760px) { .st-row { grid-template-columns: minmax(0, 1fr); } .st-row > :last-child, .st-groups { justify-self: start; align-items: flex-start; } .st-chips, .st-groups-add { justify-content: flex-start; } }
   @media (max-width: 640px) { .st-table { display: block; overflow-x: auto; } .st-actions { flex-wrap: wrap; } }
+  /* The model table on a phone: the two picks sit side by side under the row's name and use, wide enough to read. */
+  @media (max-width: 640px) {
+    .st-even.st-table, .st-even tbody { display: block; } .st-even thead { display: none; }
+    .st-even tr { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--s-1) var(--s-2); padding: var(--s-3) 0; border-top: 1px solid var(--line); }
+    .st-even td { padding: 0; border: 0; min-width: 0; } .st-even td:nth-child(-n+2) { grid-column: 1 / -1; }
+  }
 
   /* ---------------------------------------------------------------- phone shell */
   @media (max-width: 900px) {

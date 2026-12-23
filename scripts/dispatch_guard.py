@@ -32,8 +32,9 @@ TYPED, not that it matches the tier the work-order derives. So:
     effort levels, routed with effort `default`, is complete with the model alone.
   * THE MAPPING FLOOR, on whenever optimization is enabled and the repo has a claude mapping,
     with no receipt and no opt-in: the pair must be one the mapping uses, and must be a legitimate
-    worker under the mapping's lead (ceiling) pair by `worker_refusal`. Optimization off, or no
-    claude mapping, is exactly the presence floor above.
+    worker under the lead's pair by `worker_refusal`: the pair the client reports, else the
+    mapping's recorded lead (ceiling). Optimization off, or no claude mapping, is exactly the
+    presence floor above.
   * THE TIER BINDING, on only where an operator DELIBERATELY ASKED for it (see BINDING_KEY) AND
     the repo has a tier to bind to (optimization enabled): the pair must match a routing
     RECEIPT that `select` authorized. A receipt is single-use and short-lived, because a stale
@@ -305,15 +306,43 @@ def effort_not_applicable(model, root, engine):
         return False
 
 
-def mapping_refusal(config, engine, model, effort):
+def reported_lead(payload, engine, home):
+    """The pair the client reports for the lead of the session making this call, or None.
+
+    A call the main session makes carries the session's own `model` and `effort`. A call from inside a
+    subagent carries the subagent's, so the lead is then what the currency hook last recorded for this
+    same session; a main-session call with no `model` lays its own effort over that pair. Anything else
+    is no report, and the recorded ceiling stands in. Only the five effort levels count.
+    """
+    if not isinstance(payload, dict):
+        return None
+    model = payload.get("model")
+    main_session = not payload.get("agent_id")
+    effort = None
+    if main_session:
+        effort = engine.announced_session_effort(payload)
+        if effort is None and "effort" not in payload:
+            effort = engine.harness_env_effort()
+        effort = effort if effort in engine.EFFORT_LEVELS else None
+        if isinstance(model, str) and model.strip():
+            return {"model": model.strip(), "effort": effort}
+    seen = engine.load_seen(home)
+    session = payload.get("session_id")
+    if not (seen and session and seen.get("session") == session):
+        return None
+    return {**seen, "effort": effort} if effort else seen
+
+
+def mapping_refusal(config, engine, model, effort, payload=None, home=None):
     """The mapping floor. -> None, or the reason a pair is refused, once optimization is enabled.
 
     Needs no receipt and no opt-in: the repo's own mapping already says which pairs are routable.
     (a) A pair no choice of the claude mapping uses was not derived from any tier. (b) A pair
     that the mapping does use is still refused when it is not a legitimate worker under the
-    mapping's lead pair (its ceiling), by the same `worker_refusal` rule `select` applies; the
-    recorded ceiling stands in for the lead's actual pair, which this boundary cannot observe.
-    No claude mapping means no opinion: there is nothing to judge against.
+    lead's pair, by the same `worker_refusal` rule `select` applies. The lead's pair is the one the
+    client reports (`reported_lead`); the recorded ceiling stands in only where there is none, or
+    where its model is not one the order knows. No claude mapping means no opinion: there is
+    nothing to judge against.
     """
     mapping = (config.get("harnesses") or {}).get("claude")
     if not isinstance(mapping, dict):
@@ -327,12 +356,20 @@ def mapping_refusal(config, engine, model, effort):
                 f"mapping uses (mapped pairs: {pairs}), so it was not derived from any tier. "
                 f"{ADVICE}")
     ceiling = choices[mapping["ceiling"]]
+    seen = None
+    if home is not None:
+        try:
+            seen = reported_lead(payload, engine, home)
+        except Exception:
+            seen = None                     # no report is today's judgement, never a crash
+    lead_model, lead_effort, reported = engine.judged_lead(seen, ceiling)
     refusal = engine.worker_refusal(
-        choice, ceiling["model"], ceiling["effort"], ceiling,
+        choice, lead_model, lead_effort, ceiling,
         engine.has_no_effort_levels(mapping["catalog"]["models"].get(choice["model"])))
     if refusal is not None:
+        how = "the pair Claude Code reports" if reported else "the mapping's recorded lead"
         return (f"this dispatch requests {model}/{effort}, which is not a legitimate worker under "
-                f"the mapping's lead pair: {refusal}. Dispatch a tier below the lead.")
+                f"the lead {lead_model}/{lead_effort or 'effort not reported'} ({how}): {refusal}. Dispatch a tier below the lead.")
     return None
 
 
@@ -396,7 +433,8 @@ def decide(payload, engine=None, now=None):
         config = engine.load_config(home)
         if config.get("enabled") is True:
             reason = mapping_refusal(config, engine, tool_input["model"].strip(),
-                                     "default" if effortless else tool_input["effort"].strip())
+                                     "default" if effortless else tool_input["effort"].strip(),
+                                     payload, home)
             if reason is not None:
                 return deny(reason)
         if not binding_requested(config):

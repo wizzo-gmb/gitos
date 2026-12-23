@@ -22,6 +22,16 @@ version exists in the range `(min_compatible_engine, target_version]`.
 
 ---
 
+## v1.08 — 2026-12-22
+breaking: no
+
+- A resume read-back no longer leaves an untracked file: a rotation folder ignores its own contents (WO-264)
+- A sprint's worktree is removed through the link guard: a junction in it is unlinked first, a locked one is left (WO-265)
+- Model optimization judges the lead Claude Code reports and offers every Claude model and effort, Fable included (WO-266)
+- A managed window follows its settings: an ultracode tick, the real window as yardstick, the row re-read at rotation; a running workflow holds a rotation until its restart row is written (WO-267)
+
+---
+
 ## v1.07 — 2026-12-22
 breaking: no
 

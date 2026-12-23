@@ -7,11 +7,13 @@ from __future__ import annotations
 
 import argparse
 import copy
+from datetime import datetime, timezone
 import hashlib
 import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import sys
 import tempfile
@@ -21,6 +23,11 @@ HARNESSES = ("codex", "claude")
 HOMES = (".gitos", "outputs/debug", ".pipeline", "docs/agents")
 FILENAME = "model-optimization.json"
 SESSION_FILENAME = "model-optimization-session.json"
+# The Claude aliases the Agent tool accepts, weakest first. Each supports every documented effort level
+# (code.claude.com/docs/en/model-config, read 2026-12-22). Built into every Claude catalog, so a file
+# that lists fewer still offers all four; what a file lists beyond them stays.
+CLAUDE_ORDER = ("haiku", "sonnet", "opus", "fable")
+CLAUDE_CAPABILITIES = ("text", "image", "tools")
 
 
 class Invalid(ValueError):
@@ -120,7 +127,77 @@ def tier_choices(mapping, tier):
     return list(names)
 
 
-def validate_mapping(mapping):
+def model_family(name):
+    """`opus`, `opus[1m]`, `claude-opus-5-5` -> `opus`; a name that is none of the Claude families -> None."""
+    if not isinstance(name, str):
+        return None
+    parts = re.sub(r"\[[^\]]*\]$", "", name.strip().lower()).strip().split("-")
+    if parts[0] == "claude" and len(parts) > 1:
+        return parts[1] if parts[1] in CLAUDE_ORDER else None
+    return parts[0] if len(parts) == 1 and parts[0] in CLAUDE_ORDER else None
+
+
+def correct_ranks(mapping):
+    """For Claude the rank follows the model: haiku < sonnet < opus < fable, then effort on one model. Stored
+    ranks that agree are kept; if any disagrees, every rank is rewritten from that order. A mapping that
+    names a model outside the four families keeps its ranks: there is no order to correct them by."""
+    choices = list(mapping["choices"].values())
+    if not all(isinstance(c, dict) and model_family(c.get("model")) and isinstance(c.get("effort"), str)
+               and type(c.get("rank")) is int and c["rank"] >= 0 for c in choices):
+        return
+
+    def place(choice):
+        effort = choice["effort"]
+        return (CLAUDE_ORDER.index(model_family(choice["model"])),
+                EFFORT_LEVELS.index(effort) if effort in EFFORT_LEVELS else -1)
+
+    def disagrees(a, b):
+        (fa, ea), (fb, eb) = place(a), place(b)
+        if fa != fb:
+            return fa < fb and a["rank"] >= b["rank"]
+        if not same_model(a["model"], b["model"]):
+            return False
+        if a["effort"] == b["effort"]:
+            return a["rank"] != b["rank"]
+        return 0 <= ea < eb and a["rank"] > b["rank"]
+
+    if any(disagrees(a, b) for a in choices for b in choices):
+        for choice in choices:
+            family, effort = place(choice)
+            choice["rank"] = (family + 1) * 10 + effort + 1
+
+
+def normalize_claude(mapping):
+    """A Claude mapping as the engine reads it, changed in place: the built-in models and levels added to its
+    catalog, and ranks that follow the model. Anything malformed is left for `validate_mapping` to name."""
+    if not isinstance(mapping, dict):
+        return mapping
+    catalog, choices = mapping.get("catalog"), mapping.get("choices")
+    models = catalog.get("models") if isinstance(catalog, dict) else None
+    if not isinstance(models, dict) or not models or not isinstance(choices, dict):
+        return mapping
+    for alias in CLAUDE_ORDER:
+        spec = models.get(alias)
+        if spec is None:
+            models[alias] = {"efforts": list(EFFORT_LEVELS), "capabilities": list(CLAUDE_CAPABILITIES)}
+            continue
+        efforts = spec.get("efforts") if isinstance(spec, dict) else None
+        if not (efforts and strings(efforts)):
+            continue
+        used = [str(c.get("effort")) for c in choices.values() if isinstance(c, dict) and c.get("model") == alias]
+        # A file that routes a model with no effort (`default` alone) keeps doing so until it names a level for it.
+        if efforts == ["default"] and "default" in used and not set(used) & set(EFFORT_LEVELS):
+            continue
+        spec["efforts"] = [*EFFORT_LEVELS, *(e for e in efforts if e not in EFFORT_LEVELS)]
+    correct_ranks(mapping)
+    return mapping
+
+
+def validate_mapping(mapping, lead="ceiling", harness=None):
+    """`lead` is the pair the worker rule is judged against: "ceiling" (the recorded choice), an explicit
+    (model, effort), or None. None is how a Claude file is READ: who the lead is can change from session to
+    session, so what depends on it is judged at the save, at `select` and at dispatch, and a file is not
+    made unreadable by it (an unreadable file is one the dispatch gate cannot judge at all)."""
     require(isinstance(mapping, dict), "Harness mapping must be an object")
     validate_catalog(mapping.get("catalog"))
     choices = mapping.get("choices")
@@ -142,6 +219,8 @@ def validate_mapping(mapping):
     tiers = mapping.get("tiers")
     require(isinstance(tiers, dict) and set(tiers) == set(TIERS), "tiers must contain light, standard, deep")
     seen = {}
+    top = choices[ceiling]
+    models_in_order = harness == "claude"
     for tier in TIERS:
         names = tier_choices(mapping, tier)
         for name in names:
@@ -150,19 +229,29 @@ def validate_mapping(mapping):
             prior = seen.setdefault(name, tier)
             require(prior == tier or not (isinstance(tiers[tier], list) or isinstance(tiers[prior], list)),
                     f"{name}: a choice in a tier's list may sit in only one tier")
-            # The rule, judged against the ceiling as the recorded lead pair. `select` judges the same
-            # rule again against the lead's ACTUAL effort, which may differ from the recorded one.
-            refusal = worker_refusal(choices[name], choices[ceiling]["model"], choices[ceiling]["effort"],
-                                     choices[ceiling],
-                                     has_no_effort_levels(mapping["catalog"]["models"][choices[name]["model"]]))
+            # The rule, judged against the ceiling as the recorded lead pair. `select` and the dispatch
+            # gate judge the same rule again against the pair the lead is really running.
+            choice = choices[name]
+            effortless = has_no_effort_levels(mapping["catalog"]["models"][choice["model"]])
+            follows = harness == "claude" and bool(model_family(choice["model"]) and model_family(top["model"]))
+            models_in_order = models_in_order and follows
+            if follows and lead is None:
+                refusal = effort_refusal(choice, effortless, f"worker {choice['model']}/{choice['effort']} against "
+                                                             f"lead {top['model']}/{top['effort']}")
+            else:
+                pair = (top["model"], top["effort"]) if lead in (None, "ceiling") else lead
+                refusal = worker_refusal(choice, *pair, top, effortless)
             require(refusal is None, f"{tier}: {refusal}")
-            require(choices[name]["rank"] <= choices[ceiling]["rank"], f"{tier}: choice exceeds ceiling")
-    ranks = [choices[tier_choices(mapping, t)[0]]["rank"] for t in TIERS]
-    require(ranks == sorted(ranks), "Tier ranks must be nondecreasing (judged on each tier's first choice); equal ranks are allowed")
+            require(follows or choice["rank"] <= top["rank"], f"{tier}: choice exceeds ceiling")
+    # Where the model order is known it, not a tier's place, says what may be dispatched: any model below
+    # the lead may serve any tier.
+    if not models_in_order:
+        ranks = [choices[tier_choices(mapping, t)[0]]["rank"] for t in TIERS]
+        require(ranks == sorted(ranks), "Tier ranks must be nondecreasing (judged on each tier's first choice); equal ranks are allowed")
     return mapping
 
 
-def validate_config(config):
+def validate_config(config, lead="ceiling"):
     require(isinstance(config, dict), "Configuration must be an object")
     require(type(config.get("schema_version")) is int and config["schema_version"] == 1,
             "Unsupported schema_version")
@@ -172,7 +261,10 @@ def validate_config(config):
     require(isinstance(config.get("harnesses"), dict), "harnesses must be an object")
     for name, mapping in config["harnesses"].items():
         require(name in HARNESSES, f"Unsupported harness: {name}")
-        validate_mapping(mapping)
+        if name == "claude":
+            validate_mapping(normalize_claude(mapping), lead, name)
+        else:
+            validate_mapping(mapping, "ceiling", name)
     return config
 
 
@@ -181,11 +273,11 @@ def load_config(home):
     if not path.exists():
         return empty_config()
     return checked(FILENAME, "repair the file, or delete it to start from `unasked`",
-                   lambda: validate_config(read_json(path)))
+                   lambda: validate_config(read_json(path), None))
 
 
 def save_config(home, config):
-    validate_config(config)
+    validate_config(config, None)          # `configure` judges the lead; switching the feature on or off never does
     save_json(home, FILENAME, config)
 
 
@@ -336,7 +428,9 @@ SESSION_REQUIRED = frozenset({"schema_version", "session_id", "harness", "initia
 # Written only by the currency mechanism below, and absent from a record that never needed it:
 # `stale` names the components an announced operator change invalidated and why; the digests
 # say whether a later announcement about the same file actually moved anything.
-SESSION_OPTIONAL = frozenset({"stale", "config_fingerprints"})
+# `seen` is the pair the client itself last reported for a lead session (see `note_seen`). A record that
+# holds only it is not a baseline.
+SESSION_OPTIONAL = frozenset({"stale", "config_fingerprints", "seen"})
 
 
 def validate_session(state):
@@ -372,12 +466,78 @@ def validate_session(state):
     return state
 
 
-def load_session(home):
+def validate_record(value):
+    """The session file: a baseline, or only the pair the client reported (no baseline yet)."""
+    if isinstance(value, dict) and set(value) == {"schema_version", "seen"} and value["schema_version"] == 1:
+        return value
+    return validate_session(value)
+
+
+def read_record(home):
     path = home / SESSION_FILENAME
     if not path.exists():
         return None
     return checked(SESSION_FILENAME, "delete the file and run `session-init` to start a new baseline",
-                   lambda: validate_session(read_json(path)))
+                   lambda: validate_record(read_json(path)))
+
+
+def load_session(home):
+    record = read_record(home)
+    return record if record and "session_id" in record else None
+
+
+def load_seen(home):
+    """{model, effort, at, session} as the client last reported it for a lead session here, or None. Never
+    raises: a record that cannot be read, or holds no usable pair, is simply not evidence."""
+    try:
+        seen = (read_record(Path(home)) or {}).get("seen")
+    except (Invalid, OSError):
+        return None
+    if not isinstance(seen, dict) or not isinstance(seen.get("model"), str) or not seen["model"].strip() \
+            or not isinstance(seen.get("at"), str):
+        return None
+    effort, session = seen.get("effort"), seen.get("session")
+    return {"model": seen["model"].strip(), "effort": effort if effort in EFFORT_LEVELS else None,
+            "at": seen["at"], "session": session if isinstance(session, str) else None}
+
+
+def record_may_be_created(root, home):
+    """Whether creating the session file here leaves nothing untracked for git to show."""
+    if not any((p / ".git").exists() for p in (Path(root).resolve(), *Path(root).resolve().parents)):
+        return True
+    pattern = ignore_pattern(root, home)
+    try:
+        lines = (Path(root) / ".gitignore").read_text(encoding="utf-8").splitlines()
+    except (OSError, ValueError):
+        return False
+    return pattern in {ln.strip().lstrip("/") for ln in lines}
+
+
+def note_seen(home, payload):
+    """Record the pair the client says the LEAD is running, and when, in the untracked session record.
+    A subagent's own call (`agent_id`) says nothing about the lead, and an input without a model records
+    nothing. -> the pair recorded, or None."""
+    if payload.get("agent_id"):
+        return None
+    switched = payload.get("hook_event_name") == "PostModelSwitch"
+    model = payload.get("to_model" if switched else "model")
+    if not isinstance(model, str) or not model.strip():
+        return None
+    effort = announced_session_effort(payload)
+    if effort is None and "effort" not in payload and not switched:
+        effort = harness_env_effort()
+    record = read_record(home)
+    if record is None:
+        cwd = payload.get("cwd")
+        if not record_may_be_created(cwd if isinstance(cwd, str) and cwd else home.parent, home):
+            return None
+        record = {"schema_version": 1}
+    session = payload.get("session_id")
+    seen = {"model": model.strip(), "effort": effort if effort in EFFORT_LEVELS else None,
+            "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "session": session if isinstance(session, str) else None}
+    save_json(home, SESSION_FILENAME, {**record, "seen": seen})
+    return seen
 
 
 # --------------------------------------------------------------------------- currency
@@ -574,27 +734,41 @@ def same_model(a, b):
         return a == b
 
 
+def effort_refusal(choice, effortless, both):
+    """The part of the worker rule that does not depend on who the lead is: a named level, at most the cap."""
+    if effortless:
+        return None
+    effort = choice["effort"]
+    if effort not in EFFORT_LEVELS:
+        return (f"Unknown worker effort ({both}): {outside_order(effort)}, so it is never "
+                f"routable for a worker and is refused, not guessed. A routed dispatch names a level")
+    if EFFORT_LEVELS.index(effort) > EFFORT_LEVELS.index(WORKER_EFFORT_CAP):
+        return f"Clause 4 (workers cap at {WORKER_EFFORT_CAP}) refuses {both}"
+    return None
+
+
 def worker_refusal(choice, lead_model, lead_effort, ceiling, effortless):
     """The orchestrator outranks every worker. -> None when `choice` may be dispatched, else the
     refusal, which names both pairs and the clause that failed.
 
-    1. No worker's model ranks at or above the orchestrator's (ranks are the repo's policy; no
-       model name is built in). 2. A worker on the lead's own model runs at strictly lower
+    1. No worker's model ranks at or above the orchestrator's. Between two Claude families the order is
+       haiku < sonnet < opus < fable; for any other pair of models it is the repo's ranks, against the
+       ceiling's. 2. A worker on the lead's own model runs at strictly lower
        effort than the lead's. 3. A worker on any other model may use any effort up to the cap,
        whatever the lead's effort. 4. Workers cap at `high`. Effort is compared only on the
        same model, because the scale is calibrated per model. A model with no effort levels has
        no effort to compare and is judged on rank alone.
     """
     worker = f"{choice['model']}/{choice['effort']}"
-    both = f"worker {worker} against lead {lead_model}/{lead_effort}"
+    both = f"worker {worker} against lead {lead_model}/{lead_effort or 'effort not reported'}"
+    refusal = effort_refusal(choice, effortless, both)
+    if refusal is not None:
+        return refusal
+    family, leading = model_family(choice["model"]), model_family(lead_model)
+    own = same_model(choice["model"], lead_model) or bool(family and family == leading)   # two versions of a family too
     if not effortless:
         effort = choice["effort"]
-        if effort not in EFFORT_LEVELS:
-            return (f"Unknown worker effort ({both}): {outside_order(effort)}, so it is never "
-                    f"routable for a worker and is refused, not guessed. A routed dispatch names a level")
-        if EFFORT_LEVELS.index(effort) > EFFORT_LEVELS.index(WORKER_EFFORT_CAP):
-            return f"Clause 4 (workers cap at {WORKER_EFFORT_CAP}) refuses {both}"
-        if same_model(choice["model"], lead_model):
+        if own:
             if lead_effort not in EFFORT_LEVELS:
                 return (f"Unknown lead effort ({both}): {outside_order(lead_effort)}, so a "
                         f"same-model worker cannot be compared with it. A worker on a lower model "
@@ -605,10 +779,109 @@ def worker_refusal(choice, lead_model, lead_effort, ceiling, effortless):
                         f"refuses {both}. This worker needs the lead at {EFFORT_LEVELS[at + 1]} or "
                         f"above, or a worker below {lead_effort}")
             return None
+    if family and leading:
+        if family != leading:
+            if CLAUDE_ORDER.index(family) < CLAUDE_ORDER.index(leading):
+                return None
+            return (f"Clause 1 (no worker's model ranks at or above the orchestrator's) refuses {both}: "
+                    f"{family} is above {leading}")
+        if effortless and own:
+            return (f"Clause 1 (no worker's model ranks at or above the orchestrator's) refuses {both}: "
+                    f"it is the lead's own model, with no effort to run below it")
     if choice["rank"] >= ceiling["rank"]:
         return (f"Clause 1 (no worker's model ranks at or above the orchestrator's) refuses {both}: "
                 f"rank {choice['rank']} is not below the ceiling's {ceiling['rank']}")
     return None
+
+
+def short_reason(model, effort, lead_model, lead_effort):
+    """Why a pair the rule refused is refused, in the few plain words a menu shows."""
+    if effort not in EFFORT_LEVELS and effort != "default":
+        return "is not an effort level"
+    if effort in EFFORT_LEVELS and EFFORT_LEVELS.index(effort) > EFFORT_LEVELS.index(WORKER_EFFORT_CAP):
+        return f"is above what a worker may use ({WORKER_EFFORT_CAP})"
+    family, leading = model_family(model), model_family(lead_model)
+    if family and leading and family != leading:
+        return f"needs {'an' if family == 'opus' else 'a'} {family.title()} lead"
+    if effort == "default":
+        return "needs an effort level"
+    return "needs higher lead effort" if lead_effort in EFFORT_LEVELS else "needs a known lead effort"
+
+
+def judged_lead(seen, ceiling):
+    """The pair the rule is judged against -> (model, effort, reported). The client's report when there is one
+    whose model can be ordered; else the recorded ceiling. An effort the client did not report is the
+    recorded one for the recorded model, and otherwise none, which refuses only a worker on the lead's own model."""
+    model = (seen or {}).get("model")
+    if model and model_family(model) and model_family(ceiling["model"]):
+        effort = seen.get("effort") or (ceiling["effort"] if same_model(model, ceiling["model"]) else None)
+        return model, effort, True
+    return ceiling["model"], ceiling["effort"], False
+
+
+def lead_report(home, mapping):
+    """What `status` tells the board about the Claude lead: the recorded pair, the pair the client reported,
+    the one the rule judges, and for every lead the card can show, the worker pairs it refuses and why."""
+    ceiling = mapping["choices"][mapping["ceiling"]]
+    models = mapping["catalog"]["models"]
+    seen = load_seen(home)
+    model, effort, reported = judged_lead(seen, ceiling)
+
+    def key(name, level):
+        return f"{model_family(name) or name}/{level}"
+
+    leads = {key(f, e): (f, e) for f in CLAUDE_ORDER for e in EFFORT_LEVELS}
+    for pair in ((ceiling["model"], ceiling["effort"]), (model, effort)):
+        leads[key(*pair)] = pair
+    refused = {}
+    for name, (lead_model, lead_effort) in leads.items():
+        if not model_family(lead_model):
+            continue
+        table = {}
+        for worker, spec in models.items():
+            # An alias is offered at every level, also where its file lists `default` alone.
+            listed = [*spec["efforts"], *(e for e in EFFORT_LEVELS if worker in CLAUDE_ORDER and e not in spec["efforts"])]
+            for level in listed:
+                if not model_family(worker) or level not in (*EFFORT_LEVELS, "default"):
+                    continue
+                effortless = level == "default" and has_no_effort_levels(spec)
+                if worker_refusal({"model": worker, "effort": level, "rank": 0}, lead_model, lead_effort,
+                                  ceiling, effortless):
+                    table[f"{worker}/{level}"] = short_reason(worker, level, lead_model, lead_effort)
+        refused[name] = table
+    return {"recorded": {"model": ceiling["model"], "effort": ceiling["effort"]},
+            "seen": seen and {"model": seen["model"], "effort": seen["effort"], "at": seen["at"]},
+            "judged": {"key": key(model, effort), "model": model, "effort": effort, "reported": reported},
+            "families": {name: model_family(name) for name in models if model_family(name)},
+            "refused": refused}
+
+
+def check_save(home, before, after):
+    """A save is judged against the lead that is really running: what it changes must be a pair that lead can
+    dispatch. What it leaves alone is judged at dispatch, so an unrelated row never blocks a save."""
+    choices = after["choices"]
+    ceiling = choices[after["ceiling"]]
+    model, effort, reported = judged_lead(load_seen(home), ceiling)
+
+    def pair(mapping, name):
+        choice = mapping["choices"].get(name) if mapping else None
+        return (choice["model"], choice["effort"]) if choice else None
+
+    def tiered(mapping):
+        return {name: tier for tier in TIERS for name in tier_choices(mapping, tier)} if mapping else {}
+
+    lead_moved = not reported and (not before or pair(before, before["ceiling"]) != pair(after, after["ceiling"]))
+    was, now = tiered(before), tiered(after)
+    for name, choice in choices.items():
+        changed = lead_moved or pair(before, name) != pair(after, name) or (name in now and name not in was)
+        if (name == after["ceiling"] and name not in now) or not changed or (name not in now and not before) \
+                or not (model_family(choice["model"]) and model_family(ceiling["model"])):
+            continue
+        spec = after["catalog"]["models"][choice["model"]]
+        if worker_refusal(choice, model, effort, ceiling, has_no_effort_levels(spec)):
+            raise Invalid(f"Not saved: {now.get(name, name)} = {choice['model']}/{choice['effort']} "
+                          f"{short_reason(choice['model'], choice['effort'], model, effort)}. The lead is "
+                          f"{model}/{effort or 'effort not reported'} ({'reported by Claude Code' if reported else 'set by hand'}).")
 
 
 def announced_session_effort(payload):
@@ -680,26 +953,38 @@ def apply_event(home, payload):
     if not isinstance(payload, dict):
         return "ignored", "the announcement is not an object"
     event = payload.get("hook_event_name")
+    noted = note_seen(home, payload) if event in ("PreToolUse", "PostModelSwitch") else None
     session = load_session(home)
     if session is None:
+        if noted:
+            return "recorded", f"lead seen as {noted['model']}/{noted['effort'] or 'unknown'}"
         return "no-baseline", "no session baseline in this home; nothing to keep current"
 
     if event == "PreToolUse":
-        # The CLOSING half: a client that hands over the session's own effort re-verifies that
-        # component with no operator question at all. It only ever CLEARS staleness, so it is
-        # not a second source of truth competing with the operator's report.
+        # The CLOSING half: a client that hands over the session's own pair re-verifies the stale
+        # components with no operator question at all. It only ever CLEARS staleness, so it is
+        # not a second source of truth competing with the operator's report. Inside a subagent the
+        # payload describes the subagent, so it says nothing about the session.
+        if payload.get("agent_id"):
+            return "ignored", "a subagent's own call; its model and effort are not the lead's"
+        stale = session.get("stale") or {}
         level, source = announced_session_effort(payload), "harness"
         if level is None and "effort" not in payload:
             # No effort key at all: the hook process's own `$CLAUDE_EFFORT` is the same level.
             # A key that IS present but malformed stays ambiguous, so it is never overruled here.
             level, source = harness_env_effort(), ENV_SOURCE
-        if level is None:
-            return "ignored", "no session effort in the one accepted shape; the component stands"
-        if not (session.get("stale") or {}).get("effort"):
-            return "ignored", f"effort is not stale; the client reports {level}"
-        save_json(home, SESSION_FILENAME,
-                  reestablish(session, effort=level, effort_source=source))
-        return "re-verified", f"effort={level}, from {source} evidence the client supplied"
+        back = {}
+        if level is not None and "effort" in stale:
+            back.update(effort=level, effort_source=source)
+        model = payload.get("model")
+        if isinstance(model, str) and model.strip() and "model" in stale:
+            back.update(model=model.strip(), model_source="harness")
+        if not back:
+            if level is None:
+                return "ignored", "no session effort in the one accepted shape; the component stands"
+            return "ignored", f"nothing stale that the client reports; effort {level}"
+        save_json(home, SESSION_FILENAME, reestablish(session, **back))
+        return "re-verified", ", ".join(f"{k}={back[k]}" for k in ("model", "effort") if k in back)
 
     if event == "PostModelSwitch":
         # Switching model can also change the effort the lead runs at, because an effort pin is
@@ -979,7 +1264,7 @@ def hook_command(stream):
 
 
 def initialize_session(home, config, harness, session_id, initial, new_session=False, root=None):
-    validate_config(config)
+    validate_config(config, None)
     if not config["enabled"]:
         return {"status": "disabled", "reason": "Optimization is off; no session state accessed"}
     proposed = validate_session({"schema_version": 1, "session_id": session_id, "harness": harness,
@@ -994,6 +1279,9 @@ def initialize_session(home, config, harness, session_id, initial, new_session=F
             return {"status": "session-ready", "session": previous}
         require(new_session and previous["session_id"] != session_id,
                 "Session identity/harness mismatch; deliberately initialize a distinct --new-session")
+    seen = load_seen(home)
+    if seen:
+        proposed["seen"] = seen
     save_json(home, SESSION_FILENAME, proposed)
     return {"status": "session-ready", "session": proposed}
 
@@ -1010,9 +1298,11 @@ def compare_observations(initial, current):
 
 
 def select(config, harness, tier="standard", lead=None, lead_effort=None, runtime=None, required=(),
-           session=None, session_id=None, model_source=None, effort_source=None, choice_name=None):
-    """Validate a proposed dispatch. Does not observe execution or select task tier."""
-    validate_config(config)
+           session=None, session_id=None, model_source=None, effort_source=None, choice_name=None,
+           seen=None):
+    """Validate a proposed dispatch. Does not observe execution or select task tier. `seen` is the pair the
+    client reported for THIS session, when there is one; it comes before what the caller says the model is."""
+    validate_config(config, None)
     result = {"status": "disabled", "reason": "Optimization is off; use existing dispatch behavior"}
     if not config["enabled"]:
         return result
@@ -1039,6 +1329,10 @@ def select(config, harness, tier="standard", lead=None, lead_effort=None, runtim
         return stop(f"Session baseline invalidated by an announced operator change - {named}. "
                     f"Re-establish the affected component(s) with `reaffirm` from harness or "
                     f"operator evidence; do not re-report the pre-change pair")
+    if harness == "claude" and seen and model_family(seen.get("model")):
+        lead, model_source = seen["model"], "harness"
+        if lead_effort is None and seen.get("effort"):
+            lead_effort, effort_source = seen["effort"], "harness"
     current = observation(lead, lead_effort, model_source, effort_source)
     result["session"] = {**session, "current": current}
     result.update(compare_observations(session["initial"], current))
@@ -1046,11 +1340,14 @@ def select(config, harness, tier="standard", lead=None, lead_effort=None, runtim
     if mapping is None:
         return stop("Configure this harness after discovery; no cross-harness fallback")
     ceiling = mapping["choices"][mapping["ceiling"]]
+    if harness == "claude" and lead is None and lead_effort is None:
+        lead, lead_effort = ceiling["model"], ceiling["effort"]     # nothing observed: the recorded pair
     if lead is None or lead_effort is None:
         return stop("Actual lead model/effort unknown; establish the ceiling before routing")
-    # The lead's MODEL must be the ceiling's; its effort may move without a revalidation, because
-    # the rule below is judged against the lead's actual effort every time.
-    if not same_model(lead, ceiling["model"]):
+    # The rule below is judged against the lead's actual pair every time. Another Claude family can be
+    # ordered against the workers; any other model is one the recorded ceiling cannot stand in for.
+    ordered = harness == "claude" and model_family(lead) and model_family(ceiling["model"])
+    if not ordered and not same_model(lead, ceiling["model"]):
         return stop("Lead changed; revalidate the mapping and ceiling")
     listed = tier_choices(mapping, tier)
     if choice_name is not None and choice_name not in listed:
@@ -1163,8 +1460,13 @@ def main(argv=None):
                 output = config
             elif args.command == "configure":
                 require(args.harness and args.file, "configure requires --harness and --file")
+                claude = args.harness == "claude"
+                prepare = normalize_claude if claude else (lambda m: m)
                 mapping = checked(f"--file {args.file}", "fix the mapping file, then re-run `configure`",
-                                  lambda: validate_mapping(read_json(args.file)))
+                                  lambda: validate_mapping(prepare(read_json(args.file)),
+                                                           None if claude else "ceiling", args.harness))
+                if claude:
+                    check_save(home, config["harnesses"].get("claude"), mapping)
                 # Replace routing fields while preserving unrelated per-harness settings.
                 merged = copy.deepcopy(config["harnesses"].get(args.harness, {}))
                 merged.update(mapping)
@@ -1211,12 +1513,19 @@ def main(argv=None):
                 # A disabled invocation reads no runtime/discovery input, even if supplied.
                 runtime = read_json(args.runtime) if config["enabled"] and args.runtime else None
                 session = load_session(home) if config["enabled"] else None
+                # The client's report counts only when it is this session's: another window's says nothing here.
+                seen = load_seen(home) if config["enabled"] and args.harness == "claude" else None
+                if seen and seen["session"] != (os.environ.get("CLAUDE_CODE_SESSION_ID") or ""):
+                    seen = None
                 output = select(config, args.harness, args.tier, args.lead, args.lead_effort, runtime, args.required,
-                                session, args.session, args.model_source, args.effort_source, args.choice)
+                                session, args.session, args.model_source, args.effort_source, args.choice, seen)
                 if "session" in output:
                     save_json(home, SESSION_FILENAME, output["session"])
             else:
                 output = config
+                mapping = config["harnesses"].get("claude")
+                if mapping:
+                    output = {**config, "claude_lead": lead_report(home, mapping)}
         print(json.dumps(output) if args.json and args.command == "status"
               else json.dumps(output, indent=2, ensure_ascii=False))
         return 3 if output.get("status") in ("blocked", "recommendation-only") else 0

@@ -1,14 +1,16 @@
-"""A rotation never cuts off a live subagent (WO-200): the signal, the deferral, the inventory and the re-dispatch plan.
+"""A rotation never cuts off a live subagent (WO-200) or a running workflow: the signal, the deferral, the inventory and the plan.
 
 SIGNAL. The client's own `Stop` payload carries `background_tasks`, the list of work still running when a turn ends: one
 entry per background subagent (`type` "subagent", with `agent_type`, `description`, `id`) and per background shell (`type`
-"shell", with the `command`). It was probed on the installed client (the evidence is in WO-200's notes): a subagent is listed
+"shell", with the `command`), and one per running workflow (`type` "workflow", with `name` and `description`, no command; its own
+agents are not listed). It was probed on the installed client (the evidence is in WO-200's notes): a subagent is listed
 while it runs and gone from the next turn's payload once it handed back, and a shell the subagent started is listed apart. That
 list, read at every turn end and kept as a snapshot, is the one signal this module uses: no extra hook event, no transcript
 parsing. A payload with no `background_tasks` key (an older client) gives no signal, and nothing is then deferred or required.
 
-THREE KINDS. `subagent` holds a rotation; a `watcher` (a background shell) does not; a `run` (a background shell whose command is
-the sprint driver or the local dispatcher) does not and is never restarted. All three are rows of the inventory the checkpoint
+FOUR KINDS. `subagent` holds a rotation up to a cap; a `workflow` holds it with no cap, since ending one loses its work (only
+`rotate now` typed in the window cuts it); a `watcher` (a background shell) does not; a `run` (a background shell whose command is
+the sprint driver or the local dispatcher) does not and is never restarted. All four are rows of the inventory the checkpoint
 carries (`## Background inventory`), so the next window can re-dispatch, restart or follow them.
 
 Pure helpers over paths and text: the hook (`compact_restore.py`) and the two drivers call them. Nothing here launches anything.
@@ -25,10 +27,12 @@ import time
 
 INVENTORY_HEADING = "## Background inventory"
 COLUMNS = ("kind", "order", "worktree", "branch", "last commit", "model", "effort", "still valid if", "command")
-KINDS = ("subagent", "watcher", "run")
+KINDS = ("subagent", "workflow", "watcher", "run")
 NEEDS = {"subagent": ("order", "worktree", "branch", "last commit", "model", "effort", "still valid if"),
+         "workflow": ("order", "still valid if", "command"),
          "watcher": ("order", "still valid if", "command"),
          "run": ("order", "still valid if", "command")}
+OVER = ("completed", "failed", "stopped", "killed", "cancelled", "canceled", "error")   # a workflow in any other state (running, paused) is not over
 EMPTY_CELLS = ("", "-", "--", "?", "tbd", "todo", "n/a", "none")
 DEFER_MAX_ENV = "GITOS_ROTATE_DEFER_MAX_S"       # the longest a rotation is held back for live subagents, in seconds
 DEFER_MAX_DEFAULT = 7200.0
@@ -49,10 +53,14 @@ def tasks_of(payload) -> "list | None":
         return None
     out = []
     for t in raw:
-        if not isinstance(t, dict) or str(t.get("status", "running")).lower() not in ("running", "pending", "started"):
+        if not isinstance(t, dict):
             continue
-        typ, command = str(t.get("type", "")).lower(), str(t.get("command") or "")
-        kind = "subagent" if typ == "subagent" else ("run" if RUN_RE.search(command) else "watcher")
+        typ, status, command = str(t.get("type", "")).lower(), str(t.get("status", "running")).lower(), str(t.get("command") or "")
+        if (status in OVER) if "workflow" in typ else status not in ("running", "pending", "started"):
+            continue
+        kind = "subagent" if typ == "subagent" else ("workflow" if "workflow" in typ else ("run" if RUN_RE.search(command) else "watcher"))
+        if kind == "workflow" and not command:
+            command = f"workflow {t.get('name') or t.get('description') or t.get('id')}"
         out.append({"id": str(t.get("id") or ""), "kind": kind, "description": " ".join(str(t.get("description") or "").split())[:160],
                     "command": command[:240], "agent_type": str(t.get("agent_type") or "")})
     return out
@@ -95,26 +103,52 @@ def defer_max() -> float:
 
 
 # ---------------------------------------------------------------------------------------------------------------- the deferral
-def hold(path, tasks: list, now: float, override: bool, cap: float) -> "tuple[bool, list]":
-    """Whether live subagents hold a rotation now, and the log lines this check adds. `path` is the deferral record (the time the
-    hold began and the agents it named). The operator's `rotate now` (`override`) and the cap end it; so does the last hand-back.
-    -> (held, [log line]). The first line of a hold is `rotation deferred: N agent(s) in flight (<orders>)`."""
+def rowed(text: str, tasks: list) -> bool:
+    """Whether every running workflow has its inventory row: complete, naming it, and with a `command` that says more than the
+    signal's own (the script, the run id and how to restart what is left)."""
+    flows = [t for t in tasks if t["kind"] == "workflow"]
+    rows = [r for r in parse_inventory(text)[1] if r.get("kind", "").lower() == "workflow" and not _missing(r)]
+    return bool(flows) and len(rows) >= len(flows) and all(
+        any(t["command"].removeprefix("workflow ") in " ".join(r.values()) and r.get("command") != t["command"] for r in rows) for t in flows)
+
+
+def hold(path, tasks: list, now: float, override: bool, cap: float, cut: bool = False, ready: bool = False) -> "tuple[bool, list]":
+    """Whether live subagents or workflows hold a rotation now, and the log lines this check adds. `path` is the deferral record (the
+    time the hold began and what it named). The operator's `rotate now` (`override`) and the cap end a subagents' hold; so does the
+    last hand-back. A running workflow holds with no cap until each has its inventory row (`ready`, `rowed`); without one only the word
+    typed in the window (`cut`, with `override`) rotates over it. -> (held, [log line]). The first line of a hold is `rotation deferred: N agent(s) in flight (<orders>)`."""
     path = Path(path)
-    subs = [t for t in tasks if t["kind"] == "subagent"]
+    live = [t for t in tasks if t["kind"] in ("subagent", "workflow")]
+    subs, flows = [t for t in live if t["kind"] == "subagent"], [t for t in live if t["kind"] == "workflow"]
     state = _json(path)
-    if not subs:
+    if not live:
         if state:
             _drop(path)
-            return False, ["rotation deferral over: the agent(s) handed back"]
+            return False, [f"rotation deferral over: the {'workflow returned' if state.get('flowed') else 'agent(s) handed back'}"]
         return False, []
-    ids = sorted(t["id"] for t in subs)
+    ids = sorted(t["id"] for t in live)
     what = f"{len(subs)} agent(s) in flight ({orders_text(subs)})"
+    running = ", ".join(t["command"] for t in flows)
+    if flows:
+        what = f"workflow(s) running ({running})" + (f" and {what}" if subs else "")
+    override = override and (cut or not flows)
     if override:
         _drop(path)
-        return False, [f"rotation deferral overridden by rotate now: {what}"]
+        return False, [f"rotation deferral overridden by rotate now: {what}" + (f"; running {running} is cut and cannot be resumed" if flows else "")]
+    if flows and ready:                 # the rows say how to bring them back: only the subagents beside them still hold
+        if not subs:
+            _drop(path)
+            return False, [f"rotation goes ahead over {running}: its inventory row says how to restart it"] if state else []
+        flows, what = [], f"{len(subs)} agent(s) in flight ({orders_text(subs)})"
+    if flows:
+        _put(path, {**state, "first": state.get("first", now), "since": now, "ids": ids, "capped": False, "flowed": True})
+        return True, [] if ids == state.get("ids") else [f"rotation deferred: {what}; no cap while a workflow runs"]
     if not state:
         _put(path, {"since": now, "ids": ids, "capped": False})
         return True, [f"rotation deferred: {what}; cap {cap:g} s ({DEFER_MAX_ENV})"]
+    if state.get("flowed"):             # the cap's clock starts at the first check that sees subagents alone
+        _put(path, {**state, "ids": ids, "since": now, "capped": False, "flowed": False})
+        return True, [f"rotation still deferred: {what}; cap {cap:g} s from now ({DEFER_MAX_ENV})"]
     if state.get("capped"):
         return False, []
     if now - float(state.get("since", now)) >= cap:
@@ -270,6 +304,11 @@ def inventory_problems(text: str, tasks: "list | None") -> list:
         else:
             have = {k: sum(1 for r in rows if r.get("kind", "").lower() == k) for k in KINDS}
             out.extend(f"{live[k]} live {k}(s) but {have[k]} {k} row(s)" for k in KINDS if live[k] > have[k])
+    if tasks is not None:             # a finished run's workflow row would read as cut in the fresh window
+        named = sum(1 for r in rows if r.get("kind", "").lower() == "workflow")
+        running = sum(1 for t in tasks if t["kind"] == "workflow")
+        if named > running:
+            out.append(f"{named} workflow row(s) but {running} running: remove the finished run's row")
     return out
 
 
@@ -322,7 +361,7 @@ def _pid_alive(pid: int, alive) -> bool:
 
 def plan(text: str, home, root, open_orders, notes_waiting, alive=None) -> list:
     """The fresh window's first reading of the inventory: one verdict per row, [{verdict, row, why}], verdict in `redispatch`,
-    `stale`, `restart`, `skip`, `follow`, `check`. A subagent row is `redispatch` when its order is open, its worktree holds no
+    `stale`, `restart`, `skip`, `follow`, `check`, `cut` (a workflow row: it ended with the session and is never restarted as it was). A subagent row is `redispatch` when its order is open, its worktree holds no
     hand-back (`notes_waiting(worktree)` -> the orders whose notes are filled there) and its branch is unmerged; otherwise `stale`.
     A watcher restarts only when its target still runs (`pid:N`, `order:WO-N`, `branch:NAME`); a run is followed, never restarted.
     `open_orders(home)` -> the open order refs; `alive(pid)` -> bool."""
@@ -361,6 +400,8 @@ def plan(text: str, home, root, open_orders, notes_waiting, alive=None) -> list:
                   val.split("/")[0].replace("WO-", "").lstrip("0") in opens if what == "order" else
                   _git(root, "rev-parse", "--verify", "-q", f"refs/heads/{val}") is not None if what == "branch" else False)
             out.append({"verdict": "restart" if ok else "skip", "row": row, "why": f"{what}:{val} {'still runs' if ok else 'is gone'}"})
+        elif kind == "workflow":
+            out.append({"verdict": "cut", "row": row, "why": "a workflow running at the checkpoint ended with the session"})
         elif kind == "run":
             out.append({"verdict": "follow", "row": row, "why": "a self-contained run: follow it, never restart it"})
     return out
@@ -382,6 +423,11 @@ def plan_text(verdicts: list) -> str:
             lines.append(f"restart watcher {r.get('order')}: {v['why']}; command {r.get('command')}")
         elif v["verdict"] == "skip":
             lines.append(f"drop watcher {r.get('order')}: {v['why']}; do not restart it")
+        elif v["verdict"] == "cut":
+            lines.append(f"workflow {r.get('order')} ({r.get('command')}) was running at the checkpoint and was cut by the rotation. Do not assume "
+                         "it can resume (never by run id from another session): restart what is left as the row says, and report a row "
+                         "that cannot be restarted; its result is not received unless the checkpoint records it. Check git log and status in its worktrees, "
+                         "then decide on a new run.")
         elif v["verdict"] == "follow":
             lines.append(f"follow run {r.get('order')}: {r.get('command')} ({v['why']})")
         else:
