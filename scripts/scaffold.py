@@ -101,8 +101,8 @@ ROLE_SUMMARIES = {
         "choice that passes the write test. May authorize edits."
     ),
     "diagnostic": (
-        "Read-only finder. Builds the log/output vocabulary, scans the nine anomaly "
-        "families, and writes evidence-first work-orders into the INDEX. Never edits "
+        "Read-only finder. Scans the nine anomaly families and writes "
+        "evidence-first work-orders into the INDEX. Never edits "
         "production code. Invoked by the orchestrator for evidence, or directly by the "
         "operator ('audit this')."
     ),
@@ -787,9 +787,6 @@ def main() -> int:
     # ---- work side --------------------------------------------------------
     report(write_if_missing(home / "INDEX.md",
                             render(read_template("INDEX.md.tmpl"), **tokens)), home / "INDEX.md", root)
-    report(write_if_missing(home / "log_vocabulary.md",
-                            render(read_template("log_vocabulary.md.tmpl"), **tokens)),
-           home / "log_vocabulary.md", root)
     gitkeep(home / "work-orders" / "resolved")
     print("OK   work-orders/resolved/")
 

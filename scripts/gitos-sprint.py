@@ -1446,6 +1446,20 @@ class Sprint:
             return {}
         return {i: r for i, r in side_ask.read_ledger(self.home).items() if r.get("from") == self.name and r.get("state") in states}
 
+    def asks_with_owner(self) -> tuple:
+        """This sprint's `carded` asks -> (the ids whose card still needs an answer, the ids whose card or board cannot be read). The ledger
+        keeps `carded` after the owner answers and the session name is the same in every run, so the board decides. It is asked with
+        `summary`, which only reads: `answer-for` and `list` would lock an answer the owner may still change."""
+        carded = sorted(self.own_asks(("carded",)))
+        if not carded:
+            return (), ()
+        try:
+            needs = {c["id"] for c in json.loads(self.ops.board("summary", "--tab", CARD_TAB).stdout)["needs"]}
+        except (ValueError, TypeError, KeyError, OSError, subprocess.SubprocessError):
+            return (), tuple(carded)
+        cards = {i: read_text_or(self.sprint_dir / f"ask-card-{i}.id").strip() for i in carded}
+        return tuple(i for i in carded if cards[i] in needs), tuple(i for i in carded if not cards[i])
+
     def card_ask(self, rec: dict, why: str, unruled: bool = False) -> None:
         """Hand one ask to the owner as a sprint-tab card (its id is kept in `ask-card-<ask id>.id` beside the Stop card's) and mark it
         `carded`. `unruled`: the ask waited its whole time, so it is then marked `ruled` with the word UNRULED, which tells the session to
@@ -1512,8 +1526,11 @@ class Sprint:
             quiet_since = max(idle, self.ops.mtime(self.transcript(sid)) or 0)
             if self.ops.now() - quiet_since < minutes * 60:
                 return
-            ids = ", ".join(sorted(self.own_asks())) or "none open"
-            text = f"operator-decision: idle {minutes:g} min with only orders waiting on side asks left ({ids})"[:200]
+            ids = ", ".join(sorted(self.own_asks()))
+            waiting, unsure = ((), ()) if ids else self.asks_with_owner()
+            text = (f"operator-decision: idle {minutes:g} min " + (f"with only orders waiting on side asks left ({ids})" if ids else
+                    "with no side ask open" + (f"; waiting on the owner's answer: {', '.join(waiting)}" if waiting else "")
+                    + (f"; carded earlier, answer not known: {', '.join(unsure)}" if unsure else "")))[:200]
             self.stop_file.write_text(text + "\n", encoding="utf-8")
             self.log("note", text)
         except Exception as e:
@@ -1529,14 +1546,26 @@ class Sprint:
             pass
         self.close_card(outcome)
 
+    def still_open(self) -> tuple:
+        """The listed orders a new start still takes: open in the main home and not marked `sprint: no` (`input_problems` refuses the others).
+        All of them when the ledger cannot be read."""
+        try:
+            nums = {n for n, _, mark in slog.sprint_mark_values(self.home) if mark.lower() != "no"}
+        except Exception:
+            return self.listed
+        return tuple(r for r in self.listed if int(r[3:]) in nums)
+
     def resume_command(self) -> str:
-        """The command that starts this sprint again: `--resume <id> --orders ...` for a named sprint (the exclusive one has no state to
-        resume: its STATE.md is folded in a normal window, then it is started as before)."""
+        """The command that starts this sprint again with its orders that are still open: `--resume <id> --orders ...` for a named sprint (the
+        exclusive one has no state to resume: its STATE.md is folded in a normal window, then it is started as before)."""
         script = Path(__file__).resolve().as_posix()
         quote = lambda t: f'"{t}"' if " " in t else t                                  # noqa: E731
+        orders = ",".join(self.still_open())
+        if self.listed and not orders:
+            return "there is nothing to start, each of its orders is finished, parked or marked `sprint: no`"
         if not self.sid:
-            return f"python {quote(script)} {quote(Path(self.root).as_posix())}" + (f" --orders {','.join(self.listed)}" if self.listed else "")
-        return f"python {quote(script)} {quote(Path(self.root).as_posix())} --resume {self.sid} --orders {','.join(self.listed)}"
+            return f"python {quote(script)} {quote(Path(self.root).as_posix())}" + (f" --orders {orders}" if orders else "")
+        return f"python {quote(script)} {quote(Path(self.root).as_posix())} --resume {self.sid} --orders {orders}"
 
     def card_unexpected_end(self, why: str) -> None:
         """An end the owner has not been told of (a crash, a guard that failed, a stuck or capped sprint, a malformed file, a STOP with an
@@ -1799,6 +1828,9 @@ class Sprint:
             self.card_unexpected_end(f"{msg}; then the guard failed: {guard}")
         elif ident not in CLEAN_STOPS and ident not in SESSION_CARDED_STOPS:
             self.card_unexpected_end(msg)
+        left = self.still_open()
+        if self.sid and left and (guard or ident not in CLEAN_STOPS):       # flags only: a log line is cut at `sprint_log.MSG_MAX`
+            self.log("note", f"to start it again: --resume {self.sid} --orders {','.join(r[3:] for r in left)}")
         self.ops.say(f"\nsprint ended: {msg}. Log: {self.log_path}")
         return 0
 

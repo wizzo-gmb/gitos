@@ -137,9 +137,8 @@ Direct the running orchestrator to:
 - **re-read the canonical brief** (`SKILL.md` + `references/roles/orchestrator.md` +
   `references/agent-system.md`) and adopt any new behaviors — for example, the
   **implementer-notes accept/reject loop** (have each implementer fill the work-order's
-  `## Implementer notes` on completion; on landing, harvest and adjudicate them: ACCEPT —
-  route durable facts to the brain, lessons into dispatch, follow-ups into new
-  work-orders — DEFER to the loose-ends list, or REJECT with a one-line reason) and the **per-reply canary marker**
+  `## Implementer notes` on completion; on landing, adjudicate them as
+  `references/orchestrator/resolve.md` step 5 says) and the **per-reply canary marker**
   (open every reply with `[gitos · <role> · <focus>]` — SKILL.md → *Canary*);
 - **re-point any stale role pointers** — if a role pointer or the memory pointer still
   names an old skill path or the legacy `project_flow_role_brief.md`, repoint it to
@@ -371,6 +370,11 @@ Family prefix: sessions of one repo are named `<id6>·<role>`. The id is `federa
 `<home>/family.json` once (git-tracked, never in a linked worktree); the canary's report opens with the family line. Managed
 windows now launch with `--name <id6>·<role>` and `crossSessionInbound: accept`, so cross-session messages are delivered; a
 hand-started window should match the name, or be replaced by the managed one.
+
+**4y. The diagnostic's log catalog is retired.**
+The log vocabulary file at the home's root is no longer laid or read: the diagnostic records what expected output looks like in
+the evidence of the order it writes. Nothing here deletes an existing one; it may be removed by hand (`git rm` when tracked).
+Move anything a repo wrote into it to a brain page first.
 
 **4t. Follow-ups on orders.**
 An order takes no `## Carried loose ends` boxes any more (v57). `drain accept ID --work-order NNN --slice NAME` writes

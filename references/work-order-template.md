@@ -280,6 +280,9 @@ command. Include the home's gates verbatim, e.g.
 
 Stated once; both forms use them unchanged.
 
+**Before the scope:** if the order changes or retires a rule, name or command, `git grep` for the old one and list each
+hit as changed or deliberately kept.
+
 ### Severity
 
 One of `critical | high | medium | low | unconfirmed`, with a line of justification. Calibration

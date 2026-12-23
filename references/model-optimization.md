@@ -777,10 +777,8 @@ optimized dispatch: disclose the limitation and use the established lead/inherit
 workflow only if its pair is known within the ceiling; otherwise pause routing for
 configuration. Missing/unsupported choices never trigger an automatic higher route.
 
-Apply the checked pair through the native dispatcher and record one compact WO note:
-
-> Model: standard; requested worker-model / medium; effective unknown (not exposed).
-> Outcome: accepted after one revision; no model-selection adjustment supported.
+Apply the checked pair through the native dispatcher and record one compact WO note, the model entry of the template's
+*Adjudication* section (`references/work-order-template.md`); unobserved settings read `unknown`.
 
 Replace unknown with observed settings only when runtime evidence supports them.
 Capture native reroutes if exposed, revalidate their ceiling, and report conflicts;

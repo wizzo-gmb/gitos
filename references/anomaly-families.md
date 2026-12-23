@@ -1,6 +1,6 @@
 # Anomaly families — the nine prioritized categories
 
-These are the nine families to scan systematically in Phase 2. They're ordered
+These are the nine families to scan systematically in Phase 1. They're ordered
 roughly by blast radius (1 highest, 9 lowest), but a system's domain may
 reorder them. The structure is universal; the specifics adapt.
 

@@ -5,10 +5,21 @@ Read this when a landing is verified and you adjudicate its notes (work-loop ste
 
 ## Adjudicate the notes (work-loop step 5)
 
-5. **Adjudicate the notes.** Read the Implementer notes; ACCEPT each (→ brain / follow-up work-order),
-   DEFER it (→ a new or parked work-order; a loose end last) or REJECT it (one-line reason), and **write it down** as
-   a `### Adjudication` block under the notes: one line per point, ending in exactly one of `→ WO-NNN`, `→ WO-NNN/SN`,
-   `→ brain: <page>`, `→ rejected: <reason>`, `→ L<n>` (`references/work-order-template.md` → *Adjudication*).
+5. **Adjudicate the notes.** A landing shows itself; the operator does not have to tell you: the `Stop` hook reports an
+   order that has landed but is still open and, in one line, an open order or slice whose notes are filled and not
+   adjudicated, and `worktree.py status` lists its merged worktree. After you verify the diff, read the Implementer notes;
+   ACCEPT each, DEFER it (→ a new or parked work-order; a loose end last) or REJECT it (one-line reason: already known,
+   not durable, incorrect or out of scope), and **write it down** as a `### Adjudication` block under the notes: one
+   line per point, ending in exactly one of `→ WO-NNN`, `→ WO-NNN/SN`, `→ brain: <page>`, `→ rejected: <reason>`,
+   `→ L<n>` (`references/work-order-template.md` → *Adjudication*). One block covers the whole notes area, wherever it
+   sits in it. The canary flags a resolved order (engine v44 or later) with notes and no block; only a "nothing
+   notable" answer needs none, and orders resolved before v44 are not backfilled.
+   An accepted note goes by its kind: a *durable fact* where step 7 sorts it (write test: `references/brain-schema.md`
+   §1); a *process lesson* into how you dispatch and sequence (a brain decision too when it changes the workflow for
+   good); a *follow-up* into a new work-order. A note is a claim until you accept it, and this is the main way what
+   implementers learn becomes durable memory.
+   With model optimization enabled, you may also upsert a model-selection lesson into the brain
+   (`references/model-optimization.md` → *Normal closeout → next selection*); none is required.
    An in-scope fix the implementer listed under Deviations is reviewed like scope; **an unlisted out-of-scope edit is
    a defect → revert.** → *Dispatch + verify.*
    *Gate:* every note is routed, in writing, before you continue. **Deferral rule (finish what you find,
@@ -32,35 +43,6 @@ Read this when a landing is verified and you adjudicate its notes (work-loop ste
    parked orders + loose ends) and whether it went down since the last checkpoint; a count that rises across two
    checkpoints is said to the operator in one line, with the cause.
 
-## Harvest + adjudicate the implementer notes
-
-- **Harvest + adjudicate the implementer notes.** When a work-order lands (you detect it:
-  the `Stop` hook reports an order that has landed but is still open and, in one line, an open order or slice whose
-  notes are filled and not adjudicated, and `worktree.py status` lists its merged worktree; the operator does not have to tell you), after you verify the diff, READ its **Implementer notes** section and
-  decide each note **ACCEPT**, **DEFER** or **REJECT**:
-  - **ACCEPT** → route it: a *durable fact* → a code comment where the fact lives, the tool's reference doc, or a brain
-    page only when it passes the write test (`references/brain-schema.md` §1); a *process lesson* → fold into how
-    you dispatch/sequence (and record a brain decision if it is a lasting workflow change);
-    a *follow-up* → open a new work-order.
-  - **DEFER** → only with its out-of-scope reason (without it: REJECT, back into the order as a revision): a new
-    work-order (`→ WO-NNN`), a parked work-order when a restart trigger is named (`→ WO-NNN`), or, last, a loose
-    end (`→ L<n>`) that passes the five tests.
-  - **REJECT** → discard with a one-line reason (already known / not durable / incorrect /
-    out of scope) and note the rejection in the work-order so the channel stays honest.
-  Record every decision in a `### Adjudication` block under the notes, one line per point ending
-  in exactly one destination (`→ WO-NNN`, `→ WO-NNN/SN`, `→ brain: <page>`, `→ rejected: <reason>`,
-  `→ L<n>`). One `### Adjudication` covers the whole notes area, wherever it sits in it.
-  The canary flags a resolved order (v44 or later) with notes and no block; only a "nothing notable"
-  answer needs none. Work-orders resolved before engine v44 are exempt and are not backfilled.
-  You adjudicate because you own the brain's truth — an implementer's note is a *claim*, not
-  a fact, until you accept it (the same trust-but-verify posture you apply to the landing
-  itself). This harvest is the main way implementer experience becomes durable memory; it
-  is part of the brain maintenance loop below (upsert → reconcile).
-- **Enabled model optimization only:** during this same adjudication, optionally
-  upsert a reusable model-selection lesson into the existing repo brain, per
-  `references/model-optimization.md` → *Normal closeout → next selection*. No lesson
-  is required; this adds no general handoff-improvement duty or review stage.
-
 ## Commit (work-loop step 6)
 
 6. **Commit.** Commit the verified work; record the sha. **A commit is scoped to one work-order, the
@@ -75,7 +57,12 @@ Read this when a landing is verified and you adjudicate its notes (work-loop ste
    story — and a sweep you hid is a boundary failure with the evidence deleted. **A worktree
    landing:** merge the `wo-NNN` branch, verify on the merged result, then run
    `worktree.py reap NNN` *before* step 7 resolves the order, so the canary run that closes resolution
-   sees no leftover. Never stage a worktree path. On the merged result run `python <skill>/scripts/upkeep.py merge-check --base <main> --record` (`worktree.py land` does it for a sprint): a key both sides minted with different text refuses the merge, and a lesson whose tests or files the diff touches is flagged for an independent review. For a single-file order, add `landed: <sha>` (the merge commit) to its front matter at the merge, so the board shows it as awaiting accept.
+   sees no leftover. Never stage a worktree path. On the merged result run `python <skill>/scripts/upkeep.py merge-check --base <sha> --record`
+   (`worktree.py land` does it for a sprint). `<sha>` is the main branch's commit from before the merge (`git rev-parse HEAD`,
+   taken before you merge); named as `<main>` while on main, the comparison is empty. A key `<sha>` does not hold, minted twice
+   with different text, refuses the merge, and a lesson whose tests or files the diff touches is flagged for an independent review. For a
+   single-file order, add `landed: <sha>` (the merge commit) to its front matter at the merge, so the board shows it as
+   awaiting accept.
    *Gate:* **nothing is committed before steps 4–5 pass** — no commit of an unverified or
    un-adjudicated landing — and **the staged set matches this work-order's scope.**
    **A land on the main branch.** In a named sprint (`GITOS_SPRINT_ID` is set) you work in your own worktree on branch
@@ -105,6 +92,10 @@ Read this when a landing is verified and you adjudicate its notes (work-loop ste
    Write a decision page on a non-trivial choice only when it passes the write test and the order does not already record the why,
    **update `<home>/RESUME.md` in place** (retire the order's `## Owed` record), regenerate the brain index and run `brain_lint` + `canary.py`,
    reflection-pass the forward-positive invariant.
+   **Cut what is settled.** Once every note in an order or slice has its line and a commit holds the file, delete worker
+   notes (keep *Durable facts*, the model/outcome entry and `### Adjudication`), pasted output and superseded revisions;
+   write `Full text: <sha>`. First file any operator words that bind later work on the standing rules or a topic page.
+   Stage the `resolved/` path by name; after the commit `git status --porcelain <home>` lists nothing of this order's.
    → *INDEX lifecycle · Brain stewardship.*
    *Gate:* the board is regenerated, `brain_lint` is clean, and **the canary is green** before you move
    on — no work-order is resolved while the canary is red (fix the finding first — normal work;

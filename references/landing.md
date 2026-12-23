@@ -94,7 +94,13 @@ own, not the merge lock. The merge lock serialises lands; it was never a machine
 
 **(iii) A canary refusal guards the home's state, not the code.** Decide in the repo, not by default, whether
 the canary blocks a code land: the home's state may be stale while the code is fine, and the canary gates at
-resolution either way.
+resolution either way. `worktree.py land` prints, and does not refuse on, a finding the main checkout already has.
+It reads that checkout as it stands on disk, uncommitted edits included: a fault there is already the operator's own to
+clear, so refusing the branch for it would hold good work back and clear nothing.
+
+**(iv) A fresh worktree has no ignored folders** such as installed dependencies, so the gate command or the lander
+installs what it needs. Never link to the main checkout's copy: a removal can delete through a link, and a gate
+that writes there changes the operator's own tree.
 
 ## 6. Hand the land over
 
@@ -154,6 +160,17 @@ turned four timing tests red, so measure one stage both ways before moving a gat
 code that asks the OS for a canonical path (Rust canonicalize, Python realpath — a virtual disk file on it
 works); and `git bundle` leaves out a ref whose commit the receiver already has, so fetch by pattern, then
 name refs by commit id.
+
+What its first day after the cut taught:
+
+- Cut over in one commit and delete the old path. A session that still has the old instruction in its context is
+  corrected by the refusing `command` and a session hook that names the new one.
+- Restart sprints after the cut and re-read their open orders first: an order written for the old method can edit
+  the gate itself.
+- Send a second machine work only when the desk's own part is longer than the helper's; otherwise the gate takes
+  longer than on the desk alone.
+- One gate at a time is still a queue: a scoped gate of about 100 minutes held the desk while nine sprints waited.
+  The method removes wasted and repeated gates; it does not shorten the tests.
 
 Its record-file list, in the home's own terms: the names directly under the home that stay out of the code
 key — work-orders, assessments, RESUME.md, INDEX.md, PARKED.md, HANDOFF.md, brain, loose-ends.md, plans,

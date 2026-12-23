@@ -37,11 +37,10 @@ The persistent coordinator. Each session it:
 
 ### 3. Diagnostic (read-only finder — called by the Orchestrator or directly)
 
-Investigates without editing. Three phases:
+Investigates without editing. Two phases:
 
-1. Build the **vocabulary** — catalogue what logs/outputs exist before scanning them.
-2. **Scan** across the anomaly families (`references/anomaly-families.md`).
-3. Write evidence-first **work-orders** in the bug form (`references/work-order-template.md` holds
+1. **Scan** across the anomaly families (`references/anomaly-families.md`).
+2. Write evidence-first **work-orders** in the bug form (`references/work-order-template.md` holds
    both forms and the file convention), one per distinct finding, and append each to `INDEX.md`.
 
 The Diagnostic never edits source code or configuration. All fixes flow through

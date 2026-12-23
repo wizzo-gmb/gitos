@@ -51,7 +51,7 @@ Owed: 0
      run. A subagent holds a rotation; a ROTATE written over a live item with no complete row is
      refused (`references/orchestrator/checkpoint.md`, `compact_restore.py inventory check`).
      worktree is the worktree's name or path; either resolves.
-     kind is `subagent`, `watcher` or `run`; a watcher or a run also names its `command`.
+     kind is `subagent`, `workflow`, `watcher` or `run` (a sprint is a run); all but a subagent also name their `command`.
      No rows means no background work, and an empty table is valid. -->
 
 | kind | order/slice | worktree | branch | last commit | model | effort | still valid if | command |

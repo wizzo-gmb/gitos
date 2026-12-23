@@ -16,9 +16,9 @@ turn end, and that `hookSpecificOutput.additionalContext` from a `Stop` hook con
 (https://code.claude.com/docs/en/hooks, Stop).
 
 A managed window (the driver sets GITOS_MANAGED_ROLE and GITOS_MANAGED_PID; `gitos-orchestrator.py`, `gitos-assessor.py`) is an interactive session the operator
-works in: once it has compacted twice and its context reaches ROTATE_PERCENT of the window (WO-215), the `Stop` hook marks a rotation pending
-(`<home>/managed/ROTATE-PENDING-<role>`), and at that turn end (the turn is over, the session idle) the hook asks once for a notice line, the resume checkpoint and `<home>/managed/ROTATE-<role>`; the
-driver then closes the idle session and starts a fresh one. That check runs before the `Stop` hook's orchestrator-marker gate.
+works in: once it has compacted twice and its context reaches ROTATE_PERCENT of the window (WO-215), or at its third compaction whatever the size, the `Stop` hook marks a rotation pending
+(`<home>/managed/ROTATE-PENDING-<role>`), and at every turn end while it is pending and not held (the turn is over, the session idle) the hook asks for a notice line, the resume checkpoint and `<home>/managed/ROTATE-<role>`; the
+driver then closes the idle session and starts a fresh one. That check runs before the `Stop` hook's orchestrator-marker gate. While a rotation is due, every turn end of a managed or plain window also shows the operator one status line (`status_line`, the `Stop` output's `systemMessage`).
 Its restore prints the role's own resume file (`MANAGED_RESUME`), never another role's.
 The driver also sets GITOS_MANAGED_MODE (`side` or `assessment` for the assessor): in a side-assessor window every start, compaction and
 clear also prints the open asks of `managed/side-asks.jsonl` (`side_ask.py`) and points at `assessments/RESUME.md`. Every start, compaction and
@@ -45,7 +45,8 @@ conversation, so it prints that one line and nothing else: no marker, RESUME or 
 
 WHAT IT NEVER DOES. It does not trigger compaction. It counts the compactions a session has had (the times IT ran for it); the
 `Stop` entry reads the context size from the end of the transcript the payload names (`transcript_context`), and after the second
-compaction, at ROTATE_PERCENT of the window, tells the window to rotate (`context_backstop`, `plain_notice`).
+compaction, at ROTATE_PERCENT of the window, or at the third compaction outside a sprint, tells the window to rotate (`context_backstop`, `plain_notice`).
+A plain window's size comes from `plain_window`; when it cannot be known no percentage is given.
 
 ALWAYS EXITS 0 AND FAILS SILENT. Output is plain stdout and nothing else. No home, a malformed
 payload, an unreadable file or a crash all print nothing, and the session proceeds. The entry is
@@ -53,7 +54,8 @@ registered without `onFailure: "block"`.
 
 CAPPED. The client caps a hook's plain stdout at 10,000 characters and replaces anything over
 that with a file path and a short preview, which would defeat the purpose. The total is held
-under OUTPUT_CAP, and the live resume is the one part that is truncated to fit.
+under OUTPUT_CAP, and the live resume is the one part made to fit: without its HTML comments, and then in whole
+items, the most important first, naming every item it leaves out (`resume_section`).
 
 DEFEATABLE BY CONFIGURATION. `disableAllHooks` in any settings file, and `allowManagedHooksOnly`
 in a managed organization, switch hooks off. Claude Code only: a Codex session never runs this.
@@ -98,8 +100,9 @@ REOPENED_PREFIX = "gitos-stop-reopened-"
 OPEN_WO_CAP = 10
 WORKTREE_CAP = 8
 ROTATE_AT = 2
+ROTATE_DUE_AT = 3                           # compactions at which a managed or plain window is due to rotate whatever its size (never a sprint)
 ROTATE_PERCENT = 75                         # after ROTATE_AT compactions, the share of the window at which the window rotates (WO-215)
-DEFAULT_WINDOW = 400_000                    # the window when nothing gives one
+DEFAULT_WINDOW = 400_000                    # a managed or sprint window when nothing gives one (a plain window has no guess: `plain_window`)
 HARNESS_WINDOW_ENV = "CLAUDE_CODE_AUTO_COMPACT_WINDOW"   # the client's documented auto-compact window variable (a hook inherits the parent environment)
 SETTINGS_REL = "upkeep.json"                # the home config file whose `rotation.window_tokens` gives the window
 SEAM_RE = re.compile(r"\b(WO-\d+)\b[^\n]{0,120}(?<!not )(?<!nothing )\bresolved\b|(?<!not )(?<!nothing )\bresolved\b[^\n]{0,120}\b(WO-\d+)\b", re.IGNORECASE)
@@ -124,7 +127,7 @@ SIDE_MODE = "side"
 ASK_CAP = 8                                  # open asks a side-assessor restore names
 MANAGED_DIR = "managed"                     # `<home>/managed/`: the managed drivers' lock, rotation and (later) quiet files
 MANAGED_RESUME = {"orchestrator": RESUME_FILENAME, "assessor": "assessments/RESUME.md"}     # role -> its resume file, relative to the home
-MANAGED_ASK_MAX = 3                         # times a pending rotation is asked for (one per `Stop`) before the hook stops asking
+MANAGED_ASK_MAX = 3                         # times a sprint session is asked to rotate before the hook stops; a managed window is asked at every turn end, and its board mark ends at this count
 WINDOW_ENV = "GITOS_WINDOW_TOKENS"          # the auto-compact window, in tokens, the driver launched a managed or sprint session with: the first yardstick of the window
 STARTED_ENV = "GITOS_STARTED_PAIR"           # `<model> <effort>[ ultracode]` a managed driver started its session with: what a change made in the session is told against
 COMPACT_MARGIN = 33_000                      # an automatic compaction runs about this far under the compaction window (WO-204 probe)
@@ -211,6 +214,90 @@ def window_tokens(home):
     section = _file_json(Path(home) / SETTINGS_REL).get("rotation")
     n = _tokens(section.get("window_tokens", "")) if isinstance(section, dict) else 0
     return (n, f"{SETTINGS_REL} rotation.window_tokens") if n else (DEFAULT_WINDOW, "the default")
+
+
+def plain_model(name):
+    """A model id as `modelSettings` keys it: without a `[1m]` suffix, a provider prefix, a date or a version tail."""
+    n = re.sub(r"\[[^\]]*\]$", "", str(name).strip().lower())
+    return re.sub(r"[-@]\d{8}|-v\d+(?::\d+)?$", "", re.sub(r"^.*anthropic\.", "", n))
+
+
+def transcript_model(path):
+    """The model of the newest assistant row in the transcript's end (for a client whose `Stop` payload names none), else ""."""
+    try:
+        with open(path, "rb") as fh:
+            fh.seek(max(0, os.path.getsize(path) - CONTEXT_TAIL_BYTES[0]))
+            lines = fh.read().splitlines()
+    except (OSError, TypeError, ValueError):
+        return ""
+    for raw in reversed(lines):
+        if b'"model"' not in raw:
+            continue
+        try:
+            row = json.loads(raw)
+        except ValueError:
+            continue
+        if isinstance(row, dict) and row.get("type") == "assistant" and not row.get("isSidechain") and isinstance(row.get("message"), dict):
+            model = row["message"].get("model")
+            if isinstance(model, str) and model and not model.startswith("<"):
+                return model
+    return ""
+
+
+def saved_window(model):
+    """The `autoCompactWindow` the client saved for `model` in its settings folder (`CLAUDE_CONFIG_DIR`, else `~/.claude`): the model's
+    `modelSettings` entry, else the top-level key. 0 for `auto`, nothing saved or an unreadable file."""
+    try:
+        rec = _file_json(Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "settings.json")
+    except (OSError, RuntimeError):
+        return 0
+    entries = rec.get("modelSettings")
+    for key, entry in (entries.items() if model and isinstance(entries, dict) else ()):
+        if plain_model(key) == plain_model(model) and isinstance(entry, dict) and "autoCompactWindow" in entry:
+            return _tokens(entry["autoCompactWindow"])
+    return _tokens(rec.get("autoCompactWindow"))
+
+
+def plain_window(home, payload):
+    """-> (the compaction window of a plain window in tokens, where it came from), (0, "") when it cannot be known: `window_tokens`
+    without its default, else the client's saved setting for the running model; an automatic compaction above that shows a larger
+    window, and nothing saved leaves the last automatic compaction. Never above the model's window when the payload names it."""
+    path = payload.get("transcript_path")
+    path = path if isinstance(path, str) else ""
+    window, source = window_tokens(home)
+    if source == "the default":
+        model = payload.get("model")
+        window = saved_window(model if isinstance(model, str) and model else transcript_model(path))
+        source = "the saved autoCompactWindow" if window else ""
+    pre = last_auto_compaction(path)[0]
+    if pre > window:
+        window, source = pre + COMPACT_MARGIN, "the last automatic compaction"
+    cw = payload.get("context_window")
+    size = cw.get("context_window_size") if isinstance(cw, dict) else None
+    if isinstance(size, int) and 0 < size < window:
+        window = size                                  # the client caps a saved window at the model's
+    return window, source
+
+
+def plain_measure(payload, home, root):
+    """What a plain window's rotation is judged on -> (compactions, context tokens or None, window or 0, its source, due). Nothing is
+    read before ROTATE_AT compactions; due at ROTATE_PERCENT of a known window after that, and from ROTATE_DUE_AT compactions on."""
+    session = payload.get("session_id")
+    count = compactions(root, session if isinstance(session, str) else "")
+    if count < ROTATE_AT:
+        return count, None, 0, "", False
+    path = payload.get("transcript_path")
+    tokens = transcript_context(path) if isinstance(path, str) and path else None
+    window, source = plain_window(home, payload)
+    over = bool(window) and tokens is not None and tokens * 100 >= window * ROTATE_PERCENT
+    return count, tokens, window, source, over or count >= ROTATE_DUE_AT
+
+
+def size_text(tokens, window, source):
+    """How full a plain window is, in words; no percentage, and said as unknown when it is."""
+    if tokens is None:
+        return "context size unreadable"
+    return f"context {tokens} of {window} tokens ({source})" if window else f"context {tokens} tokens, window size unknown"
 
 
 def _git(root, *args):
@@ -436,7 +523,7 @@ def refreshed_value(text):
 
 def freshness_lines(root, resume_path, text, cleared=False):
     """RESUME freshness from git. -> a list of lines (one or two)."""
-    stamp = refreshed_value(text)
+    stamp = re.sub(r"\s*<!--.*?-->", "", refreshed_value(text) or "")        # the template's comment trails the value
     head = f"RESUME freshness: Refreshed: {stamp if stamp else 'not stated'}."
     status = _git(root, "status", "--porcelain", "--", str(resume_path))
     last = _git(root, "log", "-1", "--format=%H", "--", str(resume_path))
@@ -669,6 +756,21 @@ def ledger_findings(home, state):
     return [i["finding"] for i in items] + ([why] if why else [])
 
 
+def owed_problems(home, state):
+    """canary's gating findings on the `## Owed` list of one resume file (`resume-owed-shape`) -> (findings, "") or ([], why the check
+    could not run). Never raises."""
+    canary = _canary()
+    try:
+        try:
+            label = Path(state).resolve().relative_to(Path(home).resolve()).as_posix()
+        except ValueError:
+            label = Path(state).name
+        items = canary.resume_owed_items(Path(state).read_text(encoding="utf-8-sig", errors="replace"), label)
+        return [i["finding"] for i in items if not i.get("advisory")], ""
+    except Exception as e:  # noqa: BLE001 -- a read-back must never be lost to a check
+        return [], f"the owed-list check could not run ({e.__class__.__name__}); the read-back is recorded without it"
+
+
 def read_back_ask(home, state, who):
     """The step before a rotation signal (WO-261): read the whole file back and correct it, then record that. `who` is the command's
     argument (`orchestrator`, `assessor`, `sprint [ID]`). Names what the ledger already contradicts."""
@@ -680,23 +782,25 @@ def read_back_ask(home, state, who):
             f"--home \"{home}\"`, which prints the file and records that read-back (run it again after any later edit).{listed}")
 
 
-def managed_rotation_text(home, role, why="", live=None):
+def managed_rotation_text(home, role, why="", live=None, card=True):
     """What a managed session is told at the turn end of a pending rotation (references/managed.md). `why` is ROTATE_WHY_NOW for a rotation
-    the operator asked for, ROTATE_WHY_CONTEXT for one the context backstop marked, "" for the second compaction. `live` are the background items the turn end saw."""
+    the operator asked for, ROTATE_WHY_CONTEXT for one the context backstop marked, "" for the third compaction. `live` are the background
+    items the turn end saw; `card` is False once a quiet window has been asked for its board card."""
     resume = Path(home) / MANAGED_RESUME[role]
     now, ctx = why == ROTATE_WHY_NOW, why == ROTATE_WHY_CONTEXT
-    reason = "operator asked to rotate now" if now else ROTATE_WHY_CONTEXT if ctx else "second compaction"
+    reason = "operator asked to rotate now" if now else ROTATE_WHY_CONTEXT if ctx else "third compaction"
     if is_quiet(home, role):
         notice = (f"(1) the window is quiet, so no chat line: put the notice on the owner board as one card (`python <home>/board/board.py "
                   f"add-decision \"{role} window rotating\" \"{reason.capitalize()}: the window restarts and resumes from {resume.name}.\" seen=Seen`) "
-                  f"and append the same sentence to {Path(home) / MANAGED_DIR / f'log-{role}.jsonl'}, then reply with your marker line only; ")
+                  f"and append the same sentence to {Path(home) / MANAGED_DIR / f'log-{role}.jsonl'}, then reply with your marker line only; ") if card else (
+                  "(1) the window is quiet and its board card was already asked for, so no chat line and no further card: reply with your marker line only; ")
     else:
         notice = (f"(1) say one line to the operator, `[gitos \u00b7 {role} \u00b7 rotating] "
                   f"{'This window restarts now, as you asked,' if now else 'This window is full: it restarts now'} and the fresh one resumes from {resume.name}.`; ")
     cut = "; ".join(t.get("command") or t.get("id") or "a workflow" for t in live or [] if t["kind"] == "workflow")
     cut = f"; this cuts {cut}; " + ("record it as cut" if now else "keep its workflow row") if cut else ""      # typed, or its row is written
     lead = ("was asked to rotate now, so it rotates" if now else
-            "has grown past its context budget, so it rotates now" if ctx else "has compacted twice, so it rotates now")
+            "has grown past its context budget, so it rotates now" if ctx else "has reached its third compaction, so it rotates now")
     return (f"gitos compact_restore: this {role} window {lead}, at the end of this turn and not in the middle of "
             f"one. Do exactly this, in order, and nothing else: {notice}(2) checkpoint {resume} (edit its records and sections in place; {inventory_ask(live)}{cut}); "
             f"(3) {read_back_ask(home, resume, role)} {'This rotation is not refused without it.' if now else 'The rotation is refused without it.'} "
@@ -705,9 +809,9 @@ def managed_rotation_text(home, role, why="", live=None):
 
 
 def managed_rotation_output(payload):
-    """The `Stop` JSON asking a managed session to rotate, or None. A rotation is pending (the second compaction wrote
-    `ROTATE-PENDING-<role>` for this session), no ROTATE is written yet and the driver is alive; the ask is recorded before it is printed and
-    is made at most MANAGED_ASK_MAX times, so a failing file can never turn into a nag. Runs before the orchestrator-marker gate: a managed
+    """The `Stop` JSON asking a managed session to rotate, or None. A rotation is pending (`ROTATE-PENDING-<role>` for this session), no
+    ROTATE is written yet and the driver is alive; the ask is made at every such turn end until the session rotates, and is counted and
+    logged before it is printed, so a record that cannot be written asks nothing. Runs before the orchestrator-marker gate: a managed
     window rotates whether or not its last reply carried a marker."""
     role = managed_role()
     if not role or in_sprint() or not managed_driver_alive():
@@ -736,19 +840,58 @@ def managed_rotation_output(payload):
         return None
     live = list(tasks or [])
     asked = rec.get("asked") if isinstance(rec.get("asked"), int) and not isinstance(rec.get("asked"), bool) else 0
-    if asked >= MANAGED_ASK_MAX:
-        return None
     rec["asked"] = asked + 1
+    card = not rec.get("carded")             # a flag of its own: a refused signal resets `asked`, and must not ask for a second card
+    if is_quiet(home, role):
+        rec["carded"] = True
     try:
         pending.write_text(json.dumps(rec) + "\n", encoding="utf-8")
     except OSError:
         return None
+    managed_note(home, role, "note", f"the session is asked to rotate (ask {rec['asked']})")
+    why = rec.get("why") if rec.get("why") in (ROTATE_WHY_NOW, ROTATE_WHY_CONTEXT) else ""
     return json.dumps({"hookSpecificOutput": {"hookEventName": STOP_EVENT,
-                                              "additionalContext": managed_rotation_text(home, role, rec.get("why") if rec.get("why") in (ROTATE_WHY_NOW, ROTATE_WHY_CONTEXT) else "", live)}}, ensure_ascii=False)
+                                              "additionalContext": managed_rotation_text(home, role, why, live, card)}}, ensure_ascii=False)
+
+
+def status_line(payload):
+    """The one line the operator is shown at a turn end (the `Stop` output's `systemMessage`) while a rotation is due, or while a plain
+    window's size cannot be judged after ROTATE_AT compactions; else None. Read only, continuation turn ends too, no role-marker gate;
+    never in a sprint or a linked worktree. Never raises."""
+    try:
+        if not isinstance(payload, dict) or in_sprint():
+            return None
+        found = locate(payload)
+        if found is None:
+            return None
+        home, root = found
+        role = managed_role()
+        if role:
+            pending = managed_file(home, "ROTATE-PENDING", role)
+            if not pending.is_file() or managed_file(home, "ROTATE", role).exists() or not managed_driver_alive():
+                return None
+            rec, session = _file_json(pending), payload.get("session_id")
+            if isinstance(session, str) and isinstance(rec.get("session"), str) and rec["session"] != session:
+                return None
+            waiting = RotationGate.managed(home, role).waits(payload)
+            asked = rec.get("asked") if isinstance(rec.get("asked"), int) else 0
+            state = ("waiting for running or uncommitted work" if waiting else
+                     f"asked {asked} time{'' if asked == 1 else 's'}" if asked else "not yet asked")
+            return f"gitos: a rotation of this {role} window is due, {state}."
+        count, tokens, window, source, due = plain_measure(payload, home, root)
+        if due:
+            return (f"gitos: a rotation is due ({count} compactions; {size_text(tokens, window, source)}). "
+                    "Checkpoint, then open a fresh window.")
+        if count >= ROTATE_AT and (not window or tokens is None):
+            return (f"gitos: {count} compactions; {size_text(tokens, window, source)}, so it cannot be judged by size; "
+                    f"a rotation is due at compaction {ROTATE_DUE_AT}.")
+        return None
+    except Exception:
+        return None
 
 
 def note_managed_rotation(home, role, session, why=""):
-    """The second compaction of a managed window (a manual `/compact` counts like an automatic one), or with `why` the context backstop,
+    """The third compaction of a managed window (a manual `/compact` counts like an automatic one), or with `why` the context backstop,
     marks the rotation pending (once per session); the next `Stop` acts on it. -> True when a pending record is there for this session."""
     pending = managed_file(home, "ROTATE-PENDING", role)
     try:
@@ -785,7 +928,7 @@ def _file_json(path):
 
 def window_status(home, role):
     """What the board shows of one managed window, read from its files only: whether its driver runs, whether it is quiet, whether a rotation
-    is pending (asked of the session, `asked` of at most MANAGED_ASK_MAX times) or under way (ROTATE written), its resume file's age and how
+    is pending (marked until the session has been asked MANAGED_ASK_MAX times; the hook goes on asking) or under way (ROTATE written), its resume file's age and how
     many rotations its driver has made."""
     lock = window_running(home, role)
     pending = managed_file(home, "ROTATE-PENDING", role)
@@ -801,7 +944,7 @@ def window_status(home, role):
         pass
     return {"role": role, "running": lock is not None, "pid": lock.get("pid") if lock else None, "since": str(lock.get("since", ""))[:30] if lock else "",
             "mode": lock.get("mode") if lock else None, "name": lock.get("name") if lock else None, "quiet": is_quiet(home, role), "pending": rec is not None and int(rec.get("asked") or 0) < MANAGED_ASK_MAX,
-            "why": "" if rec is None else (rec["why"] if rec.get("why") in (ROTATE_WHY_NOW, ROTATE_WHY_CONTEXT) else "second compaction"),
+            "why": "" if rec is None else (rec["why"] if rec.get("why") in (ROTATE_WHY_NOW, ROTATE_WHY_CONTEXT) else "third compaction"),
             "context": context_status(RotationGate.managed(home, role).ctx),
             "rotating": managed_file(home, "ROTATE", role).exists(), "deferred": managed_file(home, "DEFER", role).is_file(), "rotations": rotations, "resume": MANAGED_RESUME[role],
             "resume_at": int(resume.stat().st_mtime) if resume.is_file() else 0}
@@ -1069,6 +1212,32 @@ class RotationGate:
                       "The hold stays until the builder commits and hands back, or you type `rotate now`.")
         return items if held else None
 
+    def waits(self, payload):
+        """For the status line (read only): whether running or uncommitted work holds this rotation now. A hold's record is dropped only
+        when a ROTATE or a task list is next judged, so it can outlive the work: uncommitted work is read from the tree again, and a
+        deferral stands only while the list in `payload` (with none, a checkpoint row or a workflow last seen) names a subagent or a
+        workflow that `rotation_gate.hold` would still hold for."""
+        rot = rotation()
+        if rot is None:
+            return False
+        if self.dirty.is_file() and not self.override() and rot.dirty_worktrees(None, self.home, self.sid):
+            return True
+        if not self.defer.is_file() or _file_json(self.defer).get("capped"):
+            return False
+        live = rot.tasks_of(payload)
+        if live is None:
+            live = self.row_tasks() + [t for t in self.tasks() or [] if t["kind"] == "workflow"]
+        live = [t for t in live if t["kind"] in ("subagent", "workflow")]
+        flows = any(t["kind"] == "workflow" for t in live)
+        if self.override() and (self.cut() or not flows):
+            return False
+        try:
+            if flows and rot.rowed(self.state.read_text(encoding="utf-8-sig", errors="replace"), live):
+                return any(t["kind"] == "subagent" for t in live)       # a workflow with its restart row holds nothing
+        except OSError:
+            pass
+        return bool(live)
+
     def refuse(self, why, text):
         """Remove the rotation signal, log it, and -> how many times the session has now been sent back for this (the hook nudges at most
         NUDGE_MAX times)."""
@@ -1323,12 +1492,18 @@ def note_context(gate, session, tokens, window, bad="", mark=""):
     return rec
 
 
+def pending_stands(pending, session):
+    """Whether a pending record is not to be written over: this session's, or one with no session (the board's `rotate now`)."""
+    return pending.is_file() and _file_json(pending).get("session") in (None, session)
+
+
 def context_backstop(payload):
     """WO-204. At the turn end of a managed window or a sprint session: read the context size from the transcript the `Stop` payload names,
     keep it (`note_context`), and past ROTATE_PERCENT of the window (`window_tokens`, in a managed window `session_window`) once the session has compacted ROTATE_AT times, or past
     BACKSTOP_PERCENT of it whatever the count (the safety net), start the rotation (WO-215): a managed window is marked pending (`managed_rotation_output` asks for it in this same turn end, held for a live
     subagent as ever), a sprint session is asked directly (at most MANAGED_ASK_MAX times, held for a live subagent). It needs no compaction to
-    have happened. -> the `Stop` JSON for a sprint session's ask, else None. Never raises."""
+    have happened. From ROTATE_DUE_AT compactions a managed window is marked whatever the size, also when it cannot be read.
+    -> the `Stop` JSON for a sprint session's ask, else None. Never raises."""
     try:
         gate, session = stop_gate(payload), payload.get("session_id")
         found = locate(payload)
@@ -1338,6 +1513,9 @@ def context_backstop(payload):
         launch, size, mark = window, 0, ""
         old = _file_json(gate.ctx)
         old = old if old.get("session") == session else {}
+        if (not in_sprint() and compactions(found[1], session) >= ROTATE_DUE_AT and not gate.signal.exists()
+                and not pending_stands(gate.pending, session) and note_managed_rotation(found[0], managed_role(), session)):
+            gate.log("note", f"{ROTATE_DUE_AT} compactions: rotation marked pending, whatever the context size")
         pct = ROTATE_PERCENT if compactions(found[1], session) >= ROTATE_AT else BACKSTOP_PERCENT
         path = payload.get("transcript_path")
         tokens = transcript_context(path) if isinstance(path, str) and path else None
@@ -1363,7 +1541,7 @@ def context_backstop(payload):
                + (f", after {ROTATE_AT} compactions)" if pct == ROTATE_PERCENT else ")"))
         if not in_sprint():
             pending = gate.pending
-            if not (pending.is_file() and _file_json(pending).get("session") == session) and note_managed_rotation(found[0], managed_role(), session, ROTATE_WHY_CONTEXT):
+            if not pending_stands(pending, session) and note_managed_rotation(found[0], managed_role(), session, ROTATE_WHY_CONTEXT):
                 gate.log("note", f"{why}: rotation marked pending")
             return None
         sid = sprint_id()
@@ -1559,6 +1737,16 @@ def read_back_command(argv):
     print("The ledger checks:" + ("" if found else " nothing they can see; they cannot tell whether a line is true."))
     for finding in found:
         print(f"- {finding}")
+    if rest[0] == "orchestrator":                 # a broken owed list is not signed off as read (WO-276)
+        broken, why = owed_problems(home, gate.state)
+        if why:
+            print(why)
+        if broken:
+            print("The owed list check:")
+            for finding in broken:
+                print(f"- {finding}")
+            print("gitos compact_restore: nothing was recorded: `## Owed` is malformed. Correct it, then run this again.")
+            return 1
     if not gate.record_read_back():
         print(f"gitos compact_restore: the read-back could not be recorded in {gate.readback}", file=sys.stderr)
         return 1
@@ -1921,6 +2109,252 @@ def clip_section(name, body, budget, path):
     return f"--- {name} ---\n{body}\n--- end {name} ---"
 
 
+# The printed copy of a resume file (WO-276): no HTML comments and, when it does not fit, whole items only. Where a line could be read
+# two ways it is ordinary text: the splitter errs towards printing, never towards dropping.
+RESUME_FENCE_RE = re.compile(r"^\s*(?:(`{3,})[^`]*|(~{3,}).*)$")        # backticks: none may follow on the line
+RESUME_HEADING_RE = re.compile(r"^ {0,3}(#{1,6})\s+(\S.*)$")
+RESUME_BULLET_ITEM_RE = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
+RESUME_ORDERED_RE = re.compile(r"^\s*(\d+)[.)]\s+")
+RESUME_DIVIDER_RE = re.compile(r"^\s*([-*_])(?:\s*\1){2,}\s*$")
+RESUME_TABLE_RULE_RE = re.compile(r"^\s*\|?[\s:|-]*-[\s:|-]*\|?\s*$")
+RESUME_OWED_ID_RE = re.compile(r"^-\s+\[([^\]\s][^\]]*)\]\s")
+# the sections a trimmed restore prints first, in this order; the preamble is 0 and any other section comes last
+RESUME_PRIORITY = tuple(re.compile(p + r"\b", re.IGNORECASE)
+                        for p in ("owed", "notes", "in flight", "background inventory", "serving"))
+
+
+def _is_refreshed(line):
+    return line.strip().lstrip("*_> ").lower().startswith("refreshed:")
+
+
+def _fence_end(lines, i, indent=-1):
+    """The index past the fenced block that opens at `lines[i]`; 0 when that line opens none, and is ordinary text: it is no fence line,
+    or no line closes it (inside a bullet indented `indent`, none before the next line indented that little)."""
+    opener = RESUME_FENCE_RE.match(lines[i])
+    if not opener:
+        return 0
+    mark = opener.group(1) or opener.group(2)
+    closer = re.compile(r"^\s*" + mark[0] + "{%d,}\\s*$" % len(mark))
+    for j in range(i + 1, len(lines)):
+        if lines[j].strip() and len(lines[j]) - len(lines[j].lstrip()) <= indent:
+            break
+        if closer.match(lines[j]):
+            return j + 1
+    return 0
+
+
+def _comment_end(lines, i):
+    """(index of the line closing the comment that opens at `lines[i]`, what follows the `-->` there), or None: the `<!--` is ordinary
+    text. It closes on its own line, or on a later line that ENDS with `-->`, with no heading and no second opener in between (so an
+    arrow in prose closes nothing)."""
+    at = lines[i].find("-->", lines[i].find("<!--") + 4)
+    if at >= 0:
+        return i, lines[i][at + 3:].strip()
+    for j in range(i + 1, len(lines)):
+        if RESUME_HEADING_RE.match(lines[j]) or lines[j].lstrip().startswith("<!--"):
+            break
+        if "-->" in lines[j]:
+            return (j, "") if lines[j].rstrip().endswith("-->") else None
+    return None
+
+
+def resume_shown_lines(text):
+    """[(file line number, line)] of a resume as a restore prints it: an HTML comment that opens at the start of a line is removed
+    (`_comment_end`), and so is the one trailing the `Refreshed:` value. A `<!--` inside a sentence or in a fenced block is text."""
+    lines = text.splitlines()
+    out, dropped, i = [], False, 0
+    while i < len(lines):
+        line = lines[i]
+        comment = _comment_end(lines, i) if line.lstrip().startswith("<!--") else None
+        if comment:
+            end, rest = comment
+            dropped = True
+            if rest:                                        # what follows the comment on its line stays
+                lines[end] = line[:len(line) - len(line.lstrip())] + rest
+            i = end if rest else end + 1
+            continue
+        fence = _fence_end(lines, i)
+        if fence:
+            out.extend((n + 1, lines[n]) for n in range(i, fence))
+            dropped, i = False, fence
+            continue
+        if _is_refreshed(line):
+            line = re.sub(r"\s*<!--.*?-->", "", line, count=1)
+        if line.strip():
+            dropped = False
+            out.append((i + 1, line))
+        elif not (dropped and (not out or not out[-1][1].strip())):    # no double blank where a comment was
+            out.append((i + 1, line))
+        i += 1
+    return out
+
+
+def _starts_block(lines, j, sibling=None):
+    """True when `lines[j]` ends a paragraph, or a bullet's unindented continuation, that runs into it. A number starts a new item there
+    only as `1.` / `1)`, or as `sibling`, the next number of the ordered item it follows: a wrapped sentence may start with any other.
+    A `|` line does only as a table's header."""
+    line = lines[j]
+    ordered = RESUME_ORDERED_RE.match(line)
+    if ordered:
+        return int(ordered.group(1)) in (1, sibling)
+    if line.lstrip().startswith("|"):
+        return j + 1 < len(lines) and bool(RESUME_TABLE_RULE_RE.match(lines[j + 1]))
+    return (not line.strip() or _is_refreshed(line) or bool(_fence_end(lines, j))
+            or any(r.match(line) for r in (RESUME_HEADING_RE, RESUME_BULLET_ITEM_RE, RESUME_DIVIDER_RE)))
+
+
+def _bullet_end(lines, i, records):
+    """The index past the bullet that starts at `lines[i]`: its indented lines (a blank one included when indented text follows) and the
+    plain lines that run straight on from it. In `## Owed` (`records`) a record starts its own item, however far it is indented."""
+    indent = len(lines[i]) - len(lines[i].lstrip())
+    number = RESUME_ORDERED_RE.match(lines[i])
+    sibling = int(number.group(1)) + 1 if number else None
+    j = i + 1
+    while j < len(lines):
+        k = j
+        while k < len(lines) and not lines[k].strip():
+            k += 1
+        if k == len(lines) or records and RESUME_OWED_ID_RE.match(lines[k].strip()):
+            break
+        if len(lines[k]) - len(lines[k].lstrip()) > indent:
+            j = _fence_end(lines, k, indent) or k + 1
+        elif k == j and not _starts_block(lines, j, sibling):
+            j += 1
+        else:
+            break
+    return j
+
+
+def resume_items(shown):
+    """The items of a printed resume, in file order. An item is a bullet with its indented lines, a table row, a fenced block, a
+    paragraph, or a heading with nothing under it -> [{"lines": [(n, line)], "gap": blank before it, "rank": its section's place in a
+    trimmed restore, "leads": the headings and table header printed with the first item under them, "owed": the record's id or None}]."""
+    lines = [line for _n, line in shown]
+    items, headings, rank, gap, i = [], [], 0, False, 0
+
+    def block(part, **extra):
+        return {"lines": part, "gap": gap, **extra}
+
+    def above():
+        for _level, head in headings:
+            head["led"] = True
+        return [head for _level, head in headings]
+
+    def add(part, leads=()):
+        owed = RESUME_OWED_ID_RE.match(part[0][1].strip()) if rank == 1 else None
+        items.append(block(part, rank=rank, owed=owed.group(1).strip() if owed else None, leads=above() + list(leads)))
+
+    def close(level):
+        """Drop the headings at `level` and deeper; one that led nothing is an item itself, so it is printed or named."""
+        while headings and headings[-1][0] >= level:
+            head = headings.pop()[1]
+            if not head["led"]:
+                items.append({**head, "owed": None, "leads": above()})
+
+    while i < len(shown):
+        line = lines[i]
+        heading = RESUME_HEADING_RE.match(line)
+        if not line.strip() or RESUME_DIVIDER_RE.match(line):
+            gap, i = True, i + 1
+            continue
+        fence = _fence_end(lines, i)
+        if heading:
+            level = len(heading.group(1))
+            close(level)
+            if level == 2:
+                rank = next((n for n, r in enumerate(RESUME_PRIORITY, 1) if r.match(heading.group(2))), len(RESUME_PRIORITY) + 1)
+            headings.append((level, {"lines": shown[i:i + 1], "gap": True, "rank": rank, "led": False}))
+            j = i + 1
+        elif fence:
+            j = fence
+            add(shown[i:j])
+        elif line.lstrip().startswith("|"):
+            j = i + 1
+            while j < len(shown) and lines[j].lstrip().startswith("|"):
+                j += 1
+            ruled = j - i > 1 and RESUME_TABLE_RULE_RE.match(lines[i + 1])
+            if ruled and j - i == 2:
+                add(shown[i:j])                                  # a table with no rows yet
+            else:
+                header = [block(shown[i:i + 2])] if ruled else []
+                if ruled:
+                    gap = False                                  # no blank between the rule row and the first row
+                for k in range(i + 2 * len(header), j):
+                    add(shown[k:k + 1], header)
+                    gap = False
+        elif RESUME_BULLET_ITEM_RE.match(line):
+            j = _bullet_end(lines, i, rank == 1)
+            add(shown[i:j])
+        else:
+            j = i + 1
+            while not _is_refreshed(line) and j < len(shown) and not _starts_block(lines, j):
+                j += 1
+            add(shown[i:j])
+        gap, i = False, j
+    close(1)
+    return items
+
+
+def _left_out_line(name, items, skipped, path):
+    """The last line of a trimmed resume: every skipped owed record by id, every other skipped item by its line numbers."""
+    out = {id(it) for it in skipped}
+    ids, spans, run = [], [], False
+    for it in items:
+        if id(it) not in out:
+            run = False
+        elif it["owed"]:
+            ids.append(f"[{it['owed']}]")
+        else:
+            first, last = it["lines"][0][0], it["lines"][-1][0]
+            if run:
+                spans[-1][1] = last
+            else:
+                spans.append([first, last])
+            run = True
+    named = [f"owed record(s) {', '.join(ids)}"] if ids else []
+    if spans:
+        named.append("line(s) " + ", ".join(str(a) if a == b else f"{a}-{b}" for a, b in spans))
+    return (f"[{name.removesuffix('.md')} truncated: not printed: {'; '.join(named)}. Read {path} whole with the Read tool before your "
+            "next action.]")
+
+
+def _pick_items(items, room):
+    """-> (the text of the whole items that fit `room` characters, taken by section rank, the items skipped). One that does not fit is
+    skipped whole and the next is tried; a heading is printed with its first printed item."""
+    body, printed, skipped = "", set(), []
+    for it in sorted(items, key=lambda x: x["rank"]):
+        add = body
+        for part in [lead for lead in it["leads"] if id(lead) not in printed] + [it]:
+            add += ("" if not add else "\n\n" if part["gap"] else "\n") + "\n".join(line for _n, line in part["lines"])
+        if len(add) > room:
+            skipped.append(it)
+            continue
+        body = add
+        printed.update(id(lead) for lead in it["leads"])
+    return body, skipped
+
+
+def resume_section(name, text, budget, path):
+    """`--- name ---` section of a resume file, at most `budget` characters of it, never cut inside an item. Without its HTML comments it
+    is printed in file order when it fits; else whole items by section (`RESUME_PRIORITY`), ending in a line that names what was left
+    out. That line is counted in the budget and never cut. The file is not changed."""
+    shown = resume_shown_lines(text)
+    body = "\n".join(line for _n, line in shown).strip()
+    if len(body) > budget:
+        items = resume_items(shown)
+        reserve = 0
+        while True:
+            body, skipped = _pick_items(items, budget - reserve)
+            if not skipped:
+                break
+            line = _left_out_line(name, items, skipped, path)
+            if not body or len(body) + 1 + len(line) <= budget:
+                body = f"{body}\n{line}" if body else line
+                break
+            reserve = max(reserve, len(line)) + 1        # grows each pass, so it ends
+    return f"--- {name} ---\n{body}\n--- end {name} ---"
+
+
 def startup_output(payload):
     """The text for a fresh start (`SessionStart` source `startup`): the family line of this home (every role), the quiet directive of a
     managed window whose flag is set (so a session the driver starts after a rotation is told it is quiet without relying on
@@ -2015,7 +2449,10 @@ def build_output(payload):
         session = payload.get("session_id")
         count = bump_count(root, session if isinstance(session, str) else "")
         tail.append(f"Compaction count for this session: {count}.")
-    if count >= ROTATE_AT:
+    if count >= ROTATE_DUE_AT and not sprint:
+        tail.append(f"This is the third compaction or later in this window: a rotation is due now, whatever the context size; the Stop hook says so "
+                    "(references/orchestrator/checkpoint.md, Rotation triggers).")
+    elif count >= ROTATE_AT:
         tail.append(f"This is the second compaction or later in this window: it is survived, not a rotation trigger. The window rotates once its context "
                     f"reaches {ROTATE_PERCENT}% of the compaction window; the Stop hook measures that and tells you, so do not estimate your own size "
                     "(references/orchestrator/checkpoint.md, Rotation triggers).")
@@ -2035,7 +2472,7 @@ def build_output(payload):
         parts.append(section)
         budget = max(0, budget - len(section) - 100)
     if resume_text is not None:
-        parts.append(clip_section(resume_label, resume_text, budget, resume))
+        parts.append(resume_section(resume_label, resume_text, budget, resume))
     parts.extend(tail)
     out = "\n".join(parts)
     return out[:OUTPUT_CAP - 1]
@@ -2182,12 +2619,13 @@ def stop_state(home, canary, sprint=False, sid="", orders=frozenset(), part="all
     if wait is not None:
         items.append((True, wait[0], wait[1], "act on it now: " + wait[2]))
     if landed:
+        regen = "run `python <skill>/scripts/ledger_index.py <home>` (hand-kept INDEX: edit its row)"   # one short message
         if sprint:
-            res = ("finish the resolution now: move the order to work-orders/resolved/, update its "
-                   f"INDEX row, record the state in {sprint_dir(sprint_home(home), sid) / STATE_REL.name} (never RESUME.md), then run canary.py")
+            res = (f"finish the resolution now: move the order to work-orders/resolved/, {regen}, "
+                   f"record the state in {sprint_dir(sprint_home(home), sid) / STATE_REL.name} (never RESUME.md), then run canary.py")
         else:
-            res = ("finish the resolution now: move the order to work-orders/resolved/, update its "
-                   "INDEX row, update RESUME.md in place (retire the order's `## Owed` record), then run canary.py")
+            res = (f"finish the resolution now: move the order to work-orders/resolved/, {regen}, "
+                   "update RESUME.md in place (retire the order's `## Owed` record), then run canary.py")
         items.append((True, None, None, res))
     # tail order as before: resolution, stale, skew, notes, reap, keeper
     order = {"finish": 0, "RESUME.md is out": 1, "refresh": 1, "re-stamp": 2, "adjudicate": 3, "reap": 4, "list": 5}
@@ -2206,20 +2644,17 @@ def stop_state(home, canary, sprint=False, sid="", orders=frozenset(), part="all
 
 def plain_notice(payload, home, root, message, clean):
     """WO-215. For a plain orchestrator window (managed and sprint windows have the context backstop): -> (key, text) or None. The rotation
-    line once the session has compacted ROTATE_AT times and its context is at ROTATE_PERCENT of the window, once per tenth of the window (the
-    key carries the tenth); else, when the state is `clean` (nothing unresolved, no background task) and the reply says an order was resolved, a
-    seam line once per order."""
+    line while a rotation is due (`plain_measure`), once per compaction count and tenth of the window (the key carries both); else, when the
+    state is `clean` (nothing unresolved, no background task) and the reply says an order was resolved, a seam line once per order."""
     if managed_role() or in_sprint():
         return None
-    session = payload.get("session_id")
-    session = session if isinstance(session, str) else ""
-    window, source = window_tokens(home)
-    path = payload.get("transcript_path")
-    tokens = transcript_context(path) if compactions(root, session) >= ROTATE_AT and isinstance(path, str) and path else None
-    if tokens is not None and tokens * 100 >= window * ROTATE_PERCENT:
-        return f"ctx:{tokens * 10 // window}", (
-            f"gitos compact_restore: context {tokens} of {window} tokens ({source}) after {ROTATE_AT} compactions, past {ROTATE_PERCENT}% of the window: "
-            "if you are the orchestrator, checkpoint RESUME.md now (with its `Background inventory` section), then "
+    count, tokens, window, source, due = plain_measure(payload, home, root)
+    if due:
+        over = bool(window) and tokens is not None and tokens * 100 >= window * ROTATE_PERCENT
+        lead = (f"context {tokens} of {window} tokens ({source}) after {count} compactions, past {ROTATE_PERCENT}% of the window" if over else
+                f"{count} compactions, and from compaction {ROTATE_DUE_AT} a rotation is due whatever the size ({size_text(tokens, window, source)})")
+        return f"ctx:{tokens * 10 // window if over else 'due'}:{count}", (
+            f"gitos compact_restore: {lead}: if you are the orchestrator, checkpoint RESUME.md now (with its `Background inventory` section), then "
             f"{read_back_ask(home, Path(home) / RESUME_FILENAME, 'orchestrator')} Then offer the operator a fresh window in one line. Any other role ignores this.")
     m = SEAM_RE.search(re.sub(r"^\s*\[gitos[^\]]*\]", "", message)) if clean and not payload.get("background_tasks") else None
     if m:
@@ -2352,7 +2787,8 @@ def stop_output(payload):
     a blocking ask re-opens at most once between two operator messages (a flag the next prompt clears).
 
     LOOP GUARD, two layers. `stop_hook_active` true means the client is already continuing
-    because of a stop hook, so this prints nothing. Independently, each distinct state is raised
+    because of a stop hook, so nothing is asked (a refused rotation signal aside; a managed window's due rotation is still marked,
+    so the status line shows it). Independently, each distinct state is raised
     once per session: the state is recorded BEFORE anything is printed, and a record that cannot
     be written means no output, so a failing temp dir can never turn into a nag every turn. The
     client also caps consecutive stop-hook continuations. Uses `additionalContext`, the
@@ -2361,12 +2797,16 @@ def stop_output(payload):
     if not isinstance(payload, dict):
         return None
     refusal = rotation_refusal_output(payload)          # a rotation signal written over live subagents or a missing inventory (also on a continuation)
+    continuing, backstop = payload.get("stop_hook_active"), None
+    # The context size, and past the budget a rotation without a compaction (WO-204). A managed window is only marked, so this runs at
+    # every turn end and the status line is true; a sprint session may be asked, so it is not judged on a continuation or a refusal.
+    if not in_sprint() or (refusal is None and not continuing):
+        backstop = context_backstop(payload)
     if refusal is not None:
         return refusal
-    if payload.get("stop_hook_active"):
+    if continuing:
         snapshot_stop(payload)          # a workflow started in a continuation turn must still be on record
         return None
-    backstop = context_backstop(payload)                # the context size, and past the budget a rotation without a compaction (WO-204)
     if backstop is not None:
         return backstop
     rotation = managed_rotation_output(payload)         # a managed window's pending rotation, before the marker gate
@@ -2561,6 +3001,9 @@ def hook_command(stream):
             return 0
         if isinstance(payload, dict) and payload.get("hook_event_name") == STOP_EVENT:
             text = stop_output(payload)
+            line = status_line(payload)          # after it, so the count of this turn end's ask is the one shown
+            if line is not None:
+                text = json.dumps({**(json.loads(text) if text else {}), "systemMessage": line}, ensure_ascii=False)
             if text is not None:
                 sys.stdout.buffer.write((text + "\n").encode("utf-8", errors="replace"))
                 sys.stdout.buffer.flush()

@@ -351,10 +351,8 @@ def mapping_refusal(config, engine, model, effort, payload=None, home=None):
     choice = next((c for c in choices.values()
                    if c["effort"] == effort and same_model(model, c["model"])), None)
     if choice is None:
-        pairs = ", ".join(sorted({f"{c['model']}/{c['effort']}" for c in choices.values()}))
         return (f"this dispatch requests {model}/{effort}, which no choice of this repo's claude "
-                f"mapping uses (mapped pairs: {pairs}), so it was not derived from any tier. "
-                f"{ADVICE}")
+                f"mapping uses, so it was not derived from any tier. {ADVICE}")
     ceiling = choices[mapping["ceiling"]]
     seen = None
     if home is not None:
@@ -371,6 +369,38 @@ def mapping_refusal(config, engine, model, effort, payload=None, home=None):
         return (f"this dispatch requests {model}/{effort}, which is not a legitimate worker under "
                 f"the lead {lead_model}/{lead_effort or 'effort not reported'} ({how}): {refusal}. Dispatch a tier below the lead.")
     return None
+
+
+def passing_pairs(payload, engine=None) -> str:
+    """The pairs a refused caller can send instead, by tier. -> a sentence to append, or "". Never raises.
+
+    Each mapped choice is put to `mapping_refusal` as the caller would send it, so the list and the
+    refusal cannot disagree. "" wherever a list could not promise a pass: optimization off, no claude
+    mapping, the binding on (a receipt then decides), no passing choice, or anything unreadable.
+    """
+    try:
+        engine = _engine() if engine is None else engine
+        home = engine.home_path(payload["cwd"])
+        config = engine.load_config(home)
+        if config.get("enabled") is not True or binding_requested(config):
+            return ""
+        mapping = config["harnesses"]["claude"]
+        entries = []
+        for tier in engine.TIERS:
+            shown = []
+            for name in engine.tier_choices(mapping, tier):
+                choice = mapping["choices"][name]
+                # The engine's family name also drops a context suffix (`sonnet[1m]`), which the Agent tool does not take.
+                model, effort = engine.model_family(choice["model"]) or choice["model"], choice["effort"]
+                if mapping_refusal(config, engine, model, effort, payload, home) is None:
+                    effortless = effort == "default" and engine.has_no_effort_levels(
+                        mapping["catalog"]["models"].get(choice["model"]))
+                    shown.append(f"{model} (no effort)" if effortless else f"{model}/{effort}")
+            if shown:
+                entries.append(f"{tier} {' or '.join(shown)}")
+        return f" Pairs that pass here, by tier: {'; '.join(entries)}." if entries else ""
+    except Exception:
+        return ""
 
 
 def decide(payload, engine=None, now=None):
@@ -411,7 +441,8 @@ def decide(payload, engine=None, now=None):
     if missing:
         named = " and ".join(f"`{key}`" for key in missing)
         return deny(f"this dispatch sets no {named}, so no task tier was chosen for it - it "
-                    f"inherits the lead's pair, which is the ceiling. {ADVICE}")
+                    f"inherits the lead's pair, which is the ceiling. {ADVICE}"
+                    f"{passing_pairs(payload, engine)}")
 
     # THE MAPPING FLOOR, and then THE TIER BINDING. Both need the engine and the repo's setting;
     # the first applies whenever optimization is enabled, the second only where an operator opted
@@ -436,7 +467,7 @@ def decide(payload, engine=None, now=None):
                                      "default" if effortless else tool_input["effort"].strip(),
                                      payload, home)
             if reason is not None:
-                return deny(reason)
+                return deny(reason + passing_pairs(payload, engine))
         if not binding_requested(config):
             return None
     except Exception:

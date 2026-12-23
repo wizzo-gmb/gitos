@@ -105,8 +105,8 @@ terminal posts none.
   refuse; git that cannot say refuses), and refuses at once if not (before the lock and the gate). It then reaps the sprint's own
   merged, clean workers, so the canary does not meet them. Under the per-home merge lock
   (`<home>/sprint/merge.lock`, one holder at a time; `worktree.py lock acquire|release|status`) it merges the main branch into the
-  sprint branch, regenerates the indexes, runs the gate and fast-forwards the main branch. The gate is the canary (every gating finding refuses, except a prose finding about main's RESUME or the side
-  assessor's that the branch did not change, which is printed and not refused), then the
+  sprint branch, regenerates the indexes, runs the gate and fast-forwards the main branch. The gate is the canary (every gating finding refuses, except one the main checkout already has and a prose finding about main's RESUME or the side
+  assessor's that the branch did not change, which are printed and not refused), then the
   command in `<home>/sprint-gate.json` (`{"command": ["argv", ...], "timeout_s": N}`) if the repo has one. A refusal (a
   conflict, a failed gate, a dirty or off-branch main checkout, a lock that stays held) is a Stop card, never a guess. Keep
   your own checkout on the main branch and clean while sprints run.
@@ -234,7 +234,7 @@ the `ROTATE` of a session whose last turn end listed a subagent still running, o
 `## Background inventory` for each live item, is removed by the turn-end hook and again by the driver after its settle wait (a sprint log
 `note`: `rotation deferred: N agent(s) in flight (<orders>)`, then `rotation refused (defer)`); the session is told to wait for the
 hand-back and write `ROTATE` again. The hook likewise removes a `ROTATE` over a `STATE.md` that was not read back (`references/managed.md`,
-*Read-back*; at most twice, then it stands). `GITOS_ROTATE_DEFER_MAX_S` (built-in 7200 s) caps the hold, logged. The driver's `BUSY` lease is
+*Read-back*; at most twice, then it stands). `GITOS_ROTATE_DEFER_MAX_S` (built-in 7200 s) caps a subagents' hold, logged; a running workflow has none. The driver's `BUSY` lease is
 unchanged: it is written by the repo's tooling only, never for the session's own subagents. The next session's start prompt carries what
 `compact_restore.py inventory plan sprint [ID]` says of the inventory (re-dispatch a valid subagent row, a board card for a stale one).
 A sprint started inside another Claude session without `--window` ends with that session's close: the driver warns, and the documented

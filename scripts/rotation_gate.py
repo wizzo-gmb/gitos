@@ -279,7 +279,10 @@ def parse_inventory(text: str) -> "tuple[bool, list]":
                 names.append(next((canon for key, canon in HEADER_ALIASES if key in low), low))
             head = names
             continue
-        rows.append({head[i]: cells[i].strip("` ") if i < len(cells) else "" for i in range(len(head))})
+        row = {head[i]: cells[i].strip("` ") if i < len(cells) else "" for i in range(len(head))}
+        if row.get("kind", "").lower().startswith("sprint"):      # a sprint is a run, however it was written
+            row["kind"] = "run"
+        rows.append(row)
     return True, rows
 
 
@@ -310,13 +313,6 @@ def inventory_problems(text: str, tasks: "list | None") -> list:
         if named > running:
             out.append(f"{named} workflow row(s) but {running} running: remove the finished run's row")
     return out
-
-
-def inventory_template(tasks: list) -> str:
-    """The section the session fills, one row per live item, the ids and descriptions filled in from the signal."""
-    head = "| " + " | ".join(COLUMNS) + " |\n|" + "---|" * len(COLUMNS) + "\n"
-    rows = "".join(f"| {t['kind']} | {t['description'] or t['id']} | | | | | | | {t['command']} |\n" for t in tasks)
-    return f"{INVENTORY_HEADING}\n\n{head}{rows}"
 
 
 # ---------------------------------------------------------------------------------------------------------------- the re-dispatch plan

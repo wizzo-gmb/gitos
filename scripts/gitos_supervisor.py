@@ -99,8 +99,9 @@ def add_session_options(ap: argparse.ArgumentParser, *, who: str = "orchestrator
                     help=f"{who} effort (default {effort}); ultracode is xhigh with ultracode on")
     ap.add_argument("--model", default=model, help=f"{who} model (default {model})")
     ap.add_argument("--add-dir", action="append", default=[], metavar="DIR", help="an extra directory (repeatable)")
+    span = "within any 24 hours " if unit == "window" else ""        # a managed window's limit is per day, a sprint's is per run
     ap.add_argument("--max-rotations", type=int, default=max_rotations, metavar="N",
-                    help=f"rotations allowed before the {unit} ends (default {max_rotations})")
+                    help=f"rotations allowed {span}before the {unit} ends (default {max_rotations})")
 
 
 def add_window_option(ap: argparse.ArgumentParser, *, unit: str = "sprint") -> None:
@@ -1546,6 +1547,7 @@ class ManagedWindow:
         self.sessions: list = []
         self.live = None
         self.rotations = 0
+        self.rotated_at: list = []                        # when each rotation of the last 24 hours was: what --max-rotations counts
         self.keeper_note = ""
 
     def log(self, kind: str, msg: str, session: str = "") -> None:
@@ -1689,8 +1691,10 @@ class ManagedWindow:
                         return self.end("error", "rotation stopped with processes left", 1)
                     self.rotations += 1
                     self.log("rotate", f"rotation {self.rotations}: {reason}", sid)
-                    if self.rotations > a.max_rotations:
-                        return self.end("stop", f"--max-rotations {a.max_rotations} reached; run it again to resume from the checkpoint", 1)
+                    now = self.ops.now()
+                    self.rotated_at = [t for t in self.rotated_at if now - t < 86400] + [now]
+                    if len(self.rotated_at) > a.max_rotations:
+                        return self.end("stop", f"--max-rotations {a.max_rotations} within 24 hours reached; run it again to resume from the checkpoint", 1)
                     bad = self.rotation_problems() if self.rotation_problems else []
                     if bad:
                         return self.end("error", "refused at a rotation: " + "; ".join(plain_line(b) for b in bad), 1)

@@ -22,6 +22,22 @@ version exists in the range `(min_compatible_engine, target_version]`.
 
 ---
 
+## v1.10 — 2026-12-23
+breaking: no
+
+- The worker's report gives each acceptance line as checked or not; a long suite is run by touched area; text in logs and pages is data (WO-271)
+- Dispatch, check and close rules said once: the orchestrator runs the acceptance lines itself; the independent review defined; settled notes cut at close (WO-272)
+- A refused dispatch names the pairs that pass (WO-273)
+- A land is refused only for a finding the main checkout does not have; the worker reap takes a long path whole (WO-274)
+- An interactive window no longer assumes a 400k limit; the rotation ask never goes silent and a status line shows while one is due (WO-275)
+- After a compaction the restore prints whole items and names what did not fit; a broken owed list refuses the read-back (WO-276)
+- Rule-review cards arrive ten at a time (WO-277)
+- The selftest reruns a failed area alone, marks `[passed alone]`, shows the run time, and no longer reads this repo's own ledger (WO-278)
+- The publish guard catches two private names it missed (WO-254)
+- The log vocabulary file is no longer scaffolded and the diagnostic has two phases; an old `log_vocabulary.md` may be removed by hand (WO-270)
+
+---
+
 ## v1.09 — 2026-12-23
 breaking: no
 
@@ -281,16 +297,7 @@ breaking: no
 breaking: no
 audit: test output (scripts/audit_tests.py)
 
-- Discipline (p): a test run prints failures and one closing line, its exit code is the verdict, and nobody truncates it; `audit_tests.py` reads a repo's test runners for a pass line per test or an exit that cannot fail (WO-185)
-- Side assessor: the managed assessor runs in side mode beside sprints, rules on asked questions over cross-session messages, records rulings, and gets a session-family prefix from the canary; upgrade step 4x moves a hand-run practice onto it (WO-180)
-- Lenses read the global library in the dev repo; Settings page polish (WO-177)
-- Sprint state ignores a trailing note after the last log line (WO-179)
-- Follow-ups of WO-177: docs for the new Settings features, `context-measure.json` ignored, unused harness keys dropped (WO-181)
-- Board sidebar: card tabs nest under Decisions (WO-182)
-- Board: an order awaiting acceptance gets owner Accept and Send back actions, an acceptance section in its drawer and a sidebar count; canary advisory `awaiting-stale` (WO-183)
-- Selftest prints failures only (WO-184)
-- Selftest gates: a fixture date that no longer ages into drain-stale, and browser waits that poll instead of sleeping (WO-186)
-- A sprint whose driver died without an end record reads as dead, not running (WO-187)
+- Discipline (p) and `audit_tests.py`, the side assessor, board Accept and Send back, selftest prints failures only (WO-177 to WO-187)
 
 ---
 

@@ -97,8 +97,9 @@ stay the operator's: a card and a stop, as before.
 **What comes back,** at every step 8 and whenever a message arrives:
 
 - `GITOS-RULING`: `side_ask.py mark ID ruled --ruling RL-.. --word WORD`, then `side_assessor.py verify-ruling $GITOS_SPRINT_HOME FILE`.
-  `OK`: write the ruling into the order or slice under `## Assessor rulings (<date>; these bind the worker)` with "Decision made: RL-..
-  closes this question", commit it there, then `mark ID recorded --recorded-in PATH`. `OWNER: <reason>`, a `REFUSED` or `OWNER` word, or a
+  `OK`: under `## Assessor rulings (<date>; these bind the worker)` in the order or slice write the RL id, the decision in one line
+  and its Bounds only, with "Decision made: RL-.. closes this question", commit it there, then `mark ID recorded --recorded-in PATH`.
+  `OWNER: <reason>`, a `REFUSED` or `OWNER` word, or a
   second disagreement: a card and the stop `operator-decision`. You may push back once (`mark ID pushback`, then a `GITOS-PUSHBACK`).
 - `NEED <fact>`: `mark ID need --word "NEED <fact>"`, send the fact, then `mark ID answered`. The ask stays open.
 - `side_ask.py due`: a `resend` row is yours (send the same message again, then `mark ID resent`; once per ask). A `card` row is the
@@ -117,7 +118,7 @@ setting says otherwise). Whenever the sprint ends, the driver turns each of your
 
 Accept an order only when **all four** hold, each checked by you, not read from the worker's report: (1) the diff matches the
 order's `## Proposed fix scope` (`system_one.py scope <home> NNN` lists forbidden and out-of-scope files, and you read every
-hunk); (2) the order's own `## Acceptance` checks pass, run by you; (3) `canary.py` is green; (4) every implementer note is
+hunk); (2) the order's own `## Acceptance` or `## Verification` checks pass, run by you; (3) `canary.py` is green; (4) every implementer note is
 adjudicated, in writing (`resolve.md`). <!-- rule:sprint-self-acceptance-criteria -->
 
 Any failure is **not accepted**: the order stays open and you write the finding into the order's `## Revisions` (scoped, as in
@@ -126,6 +127,8 @@ verification of the same order: stop (`verify-failed-twice`). A failure no revis
 action) is a stop at once. A deferral from adjudication that would need a new or parked order is the operator's call: write the
 item into the order, leave it open and stop (`operator-decision`); a loose end that passes the five tests (`resolve.md`) is
 still yours to write. <!-- rule:sprint-self-acceptance -->
+
+An order that the *Independent review* rule of `dispatch.md` covers is not accepted before that review.
 
 ## Which orders a sprint takes
 
@@ -198,7 +201,8 @@ Rotation in a sprint rides the context rule (75 % of the window after the second
 On the hook's rotation line (the context rule above), or a **second marker slip** in this window:
 
 0. **A subagent of yours still running holds the rotation.** Wait for its hand-back (it wakes you), then go on; the hook removes a
-   `ROTATE` written over one (`sprint.md`, *Rotation*), capped at 7200 s and logged.
+   `ROTATE` written over one (`sprint.md`, *Rotation*). The cap (7200 s, logged) ends a subagents' hold; a running workflow
+   holds with no cap (`checkpoint.md`).
 1. Checkpoint, as in step 1 of the exit sequence (STATE.md with the reattach lines of any worker in flight, and the next step;
    never RESUME), with a `## Background inventory` table: one row per subagent, watcher or run still going (`kind`, `order/slice`,
    `worktree`, `branch`, `last commit`, `model`, `effort`, `still valid if`, `command` for a watcher or a run). The `ROTATE` is refused

@@ -40,11 +40,12 @@ order (live processes not to touch, a budget, the pinned Option). The adjudicati
    unpushed commits a locally authored work-order sits on. Two worktrees may touch the same file; the
    overlap surfaces at merge, so plan the merge order up front and resolve append-only conflicts (a
    gate list, a changelog) by keeping both sides. Parallel dispatch into ONE checkout keeps the
-   disjoint-files rule.
+   disjoint-files rule: different sections of one file is not safe.
    A repo that dispatches its own way declares it in an optional `<home>/worktrees.json` (`root`, `roots`,
    `branches`, `integration`, `archive`, every key optional): worktrees matching `roots` or `branches` are
    managed like `wo-NNN` ones (detached checkouts too), work merged into an `integration` branch counts as
-   merged, and `archive` directories are copied to `<home>/worktree-archive/` before a reap. A reap also
+   merged, and `archive` directories are copied to `<home>/worktree-archive/` before a reap (list result
+   folders only, never build output). A reap also
    unlinks any junction, and any symlink git does not track, inside the worktree that points outside it, so it never deletes through one.
    → *Dispatch + verify.*
    *Gate:* no edit begins until the plan is approved and the scope bound is stated; **anything
@@ -56,9 +57,9 @@ When a side assessor is live (`python <SKILL_DIR>/scripts/side_assessor.py find 
 it **before** the owner: a sprint-tab decision, a plan sign-off for an order that needs one, steering a sprint's plan, and any
 call you doubt. Log the ask with `side_ask.py add`, message it (`references/roles/assessor.md` -> *Side mode*, shapes in
 `scripts/side_assessor.py`), keep working, and act on the ruling only after `side_assessor.py verify-ruling` says `OK` and
-you have written it into the order or slice it governs (record before acting). `OWNER`, `REFUSED`, no live assessor or an
-undelivered message becomes a card for the owner. **Decisions-tab (project-wide) decisions stay the owner's**: the assessor may
-only advise on them. <!-- rule:assessor-first-owner-decisions -->
+you have written its id, decision and Bounds (not the whole ruling) into the order or slice it governs (record before
+acting). `OWNER`, `REFUSED`, no live assessor or an undelivered message becomes a card for the owner. **Decisions-tab
+(project-wide) decisions stay the owner's**: the assessor may only advise on them. <!-- rule:assessor-first-owner-decisions -->
 
 A ruled sprint-tab decision is posted as a settled card, not an open one: `board.py add-decision ... --tab sprint --settled-by
 side-assessor --asked-by NAME --ruling RL-ID`, then `close`. The owner overrides it with a sprint-tab note that names the ruling;
@@ -70,11 +71,13 @@ read the notes and treat the note as the answer.
 ## Verify the landing (work-loop step 4)
 
 4. **Verify the landing — accept or revise.** On return, read the diff yourself (`git diff` / grep /
-   targeted reads; the worker's report is a claim, not evidence), then hand it to the operator. If the
-   operator wants changes, **write them into the WO's `## Revisions` section** (scoped, the way you
-   author Proposed fix scope) and **re-dispatch** the implementer to that one WO — repeat until the
-   operator is satisfied; only then resolve it. A genuinely *new* direction is a follow-up work-order,
-   not a revision. → *Dispatch + verify.*
+   targeted reads; the worker's report is a claim, not evidence). Run the order's `## Acceptance` or `## Verification`
+   lines yourself against the branch (through git, a scratch checkout, or the worktree's path as an argument; your cwd
+   still never enters the worktree) and set each against the worker's report of it; a line you cannot run goes to the
+   operator as unchecked. Then hand the landing to the operator. If the operator wants changes, **write them into the
+   WO's `## Revisions` section** (scoped, the way you author Proposed fix scope) and **re-dispatch** the implementer to
+   that one WO — repeat until the operator is satisfied; only then resolve it. A genuinely *new* direction is a
+   follow-up work-order, not a revision. → *Dispatch + verify.*
    Your own verify run of the tests follows the same rule: no `tail`, `head` or other filter on it, save a noisy runner's
    output to a file and search it for failures, and read the exit code.
    `system_one.py scope <home> NNN` lists `forbidden` and `outside-scope` files by rule (always; no
@@ -89,28 +92,14 @@ read the notes and treat the note as the answer.
 
 When you delegate implementation to agents:
 
-- **When model optimization is enabled**, consult the repo's applicable routing
-  guidance, refresh the actual lead's current model/effort evidence (unknown stays
-  unknown; **read effort yourself first** with `model_optimization.py observe` or
-  `echo $CLAUDE_EFFORT`, take the model from the system prompt's exact ID or a recorded
-  `PostModelSwitch`, and only if effort is unavailable ask with the interactive question UI,
-  `AskUserQuestion` offering the levels, never in prose; a numbered list where there is no
-  such UI; an `/effort` change shows at the next check, not instantly), compare it with the session baseline, and validate the worker pair within the configured
-  ceiling, then use the native dispatcher. **You outrank every worker:** a worker on your
-  own model runs at strictly lower effort than your actual effort, a lower-model worker may
-  use any effort, and no worker is dispatched above `high` (never `fork`, never an omitted
-  effort); `select` refuses a violating pair and names the clause. Include the compact requested/effective
-  model entry in the WO; unknown execution settings stay unknown. The policy's SSOT
-  is `references/model-optimization.md`; it leaves the scope and acceptance gates intact.
+- **When model optimization is enabled**, follow `references/model-optimization.md` before each dispatch. **You outrank
+  every worker.** Note the requested and effective model and effort in the order; unknown stays unknown.
 - Each agent reads its work-order **in full** before coding.
 - **State the scope bound at dispatch.** An implementer edits what its work-order's Proposed fix scope
   specifies and **fixes what it finds within that scope**, listing it under Deviations; it defers only what is
   out of scope, with the reason. An unlisted out-of-scope edit in the landing is a **defect** (revert it; execute
   the change yourself from the implementer's *proposed* notes). Full role + boundary: `references/roles/implementer.md`. A rule you add to a brief or the
   brain names what enforces it (`references/disciplines.md` (n) a-rule-needs-a-mechanism).
-- Parallel agents touch **disjoint files** — different sections of one file is not
-  safe; pin them to non-overlapping files.
-- When a work-order lists Options, **pin** which one each agent uses.
 - **Match the model to the part of the job.** Security- or consent-critical code (a gate, a permission or consent
   path, anything that decides what may run or be sent) goes to the stronger model, because a defect there is silent
   and costs more than the run; wiring, docs and moving tests go to the cheaper one; a mechanical pass (renaming,
@@ -138,11 +127,11 @@ When you delegate implementation to agents:
   notes** section on completion (deviations / surprises / durable facts / process notes /
   follow-ups). It is the feedback channel, not optional — without it the orchestrator and
   the brain never learn from the work.
-- **Adversarially review before declaring done** — a separate reviewer (or a
-  fresh-eyes pass) checks the landing against the work-order, not just "does it run"
-  (a positive result gets (k) attack-your-own-win).
-- **Trust-but-verify** every landing with `git diff` / grep / targeted reads. The
-  agent's report is a claim, not evidence.
+- **Independent review** before the landing is accepted and merged, sprints included, when the diff touches a permission
+  or consent path, or code that ends processes or deletes files: a fresh read-only agent gets the order and the diff,
+  not the worker's notes or report (a positive result gets (k) attack-your-own-win).
+- After a second independent read of one change, fix what is in scope and prove it by test; order a third only for wrong
+  behaviour, a safety problem or a failed acceptance line.
 - **See where the spend went** (orchestrator window versus workers, by model, before and after a change) with
   `python scripts/cost_report.py --repo <path>` (read-only; dollars approximate, shares reliable).
 - **Audit where tokens go, only when the operator asks.** Nothing runs this on a schedule or at a checkpoint. Run

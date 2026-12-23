@@ -90,7 +90,6 @@ files. It lays:
 - `.gitos/README.md` — explains the layout (work-orders + brain)
 - `.gitos/HANDOFF.md` — the birth certificate skeleton (you fill it next)
 - `.gitos/INDEX.md` — five-section work ledger (starts empty)
-- `.gitos/log_vocabulary.md` — output/log vocabulary skeleton
 - `.gitos/work-orders/resolved/.gitkeep` — the resolved archive
 - `.gitos/brain/` — the empty brain structure (BRAIN.md, raw/, wiki/ with sources/
   entities/ concepts/ decisions/ directories, a generated index.md, .brainmeta.json)

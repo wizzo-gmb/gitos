@@ -32,18 +32,18 @@ owner's answer.
 | `apply` | Does the edit rows not rejected and nothing else, as one commit (one revert undoes it); refuses on a dirty store; never edits a card row or an external store. |
 | `decide [--confirm ID...\|all] [--veto ID --reason WHY]` | Gate 2 (below). Alone it lists the answered cards and applies nothing. |
 | `verify BEFORE AFTER [--removals F]` | For a free-text consolidation (a light-tier worker may draft it): every key before is after, or has a removal row with its reason (`duplicate-of`, `expired`, `moved`, `history`, `compiled`); a protected key is never dropped. |
-| `pass` | The full pass for what was not rejected: `apply`, one card per owner row, the one rejection summary card, the key register. Takes no owner's answer (it counts those waiting). Defers whole on a dirty store (exit 3). |
+| `pass` | The full pass for what was not rejected: `apply`, one card per owner row, the one rejection summary card, the key register. Takes no owner's answer (it counts those waiting). Defers whole on a dirty store (exit 3). At most ten overdue-rule review cards are open at a time, oldest first (`plan --card` too); the rest stay in force, are counted as waiting and get a card on a pass after a place frees (`plan` lists them all). |
 | `migrate [--apply] [--card] [--class KEY=ID]` | Keys the rule lines a home holds without a key (below). |
 | `directives --role R` | The live directives that apply to R, the one home each. |
 | `merge-check --base B [--record]`, `review KEY --by WHO` | The land and merge step (below). |
 
-Budgets and ages are `<home>/upkeep.json` (every value overridable; the file is optional): RESUME `resume_chars` 8000, a line `line_chars` 400, a
+Budgets and ages are `<home>/upkeep.json` (every value overridable; the file is optional): RESUME `resume_chars` 8000, a line `line_chars` 400 (a RESUME or `STATE.md` line, and a new entry from `add`), a
 semantic page `page_chars` 10000, a role's start-up total `role_chars` 40000, a role's on-demand total `ondemand_chars` 120000, growth `growth_pct` 25 over `growth_rotations` 3, `directive_days` 14,
 `review_days` 60, `history_rotations` 20, `pass_rotations` 5; `veto_days` 7 (how recent a line must be to be flagged *fresh* by `decide`); `protected` (the home's own protected class, items `{id, text}`); `lessons` (area to
 page, below); `rotation.window_tokens` (the compaction window the rotation rule measures, `400000`, `400k` or `1m`; the driver's `--autocompact` and
-`CLAUDE_CODE_AUTO_COMPACT_WINDOW` outrank it, else 400000: `references/orchestrator/checkpoint.md`, trigger 5). The tool never opens a settings file and never writes an external store.
+`CLAUDE_CODE_AUTO_COMPACT_WINDOW` outrank it; else 400000 in a managed or sprint window, while a plain window reads the client's saved setting and never guesses: `references/orchestrator/checkpoint.md`, trigger 5). The tool never opens a settings file and never writes an external store.
 
-**Two totals per role.** The start-up total counts the stores a session reads at start (the canary's start-up manifest: the core standing-rules page, RESUME and the like); it is checked against `role_chars` and is the baseline of `growth`. The harness memory index (`MEMORY.md`) is a start-up store; the other files of that memory folder are on-demand (the harness opens them only when relevant). The topic pages the core page links are **on-demand**: opened when the work needs them, so they are summed apart, checked against `ondemand_chars` as their own advisory (`role:<role>:on-demand`, which never triggers the rotation pass), and left out of the history. They keep every per-page check (keys, review dates, line and page budgets). `check --json` carries `roles` (start-up) and `ondemand`.
+**Two totals per role.** The start-up total counts the stores a session reads at start (the canary's start-up manifest: the core standing-rules page, RESUME and the like); it is checked against `role_chars` and is the baseline of `growth`. The harness memory index (`MEMORY.md`) is a start-up store; the other files of that memory folder are on-demand (the harness opens them only when relevant). The topic pages the core page links are **on-demand**: opened when the work needs them, so they are summed apart, checked against `ondemand_chars` as their own advisory (`role:<role>:on-demand`, which never triggers the rotation pass), and left out of the history. They keep every per-page check (keys, review dates and page budgets). `check --json` carries `roles` (start-up) and `ondemand`.
 
 ## The two gates
 
@@ -73,7 +73,7 @@ entry (scope `global`, applies `all`, `set` the line's own date, `review` today 
 <date>`). `--class KEY=ID` makes a proposed key a member of the protected class instead (cardinal, `class: ID`, no review date): the owner's
 slot, so it is an explicit word of the run, never a guess. Without `--apply` it prints the proposal; `--apply` writes ONE commit; `--card` posts
 the whole set as ONE review card (answer `seen`; each rule then comes back on its own card at its review date). A keyed line is longer than a
-wrapped one: where it passes `line_chars`, the proposal says so, and the home raises `line_chars` or shortens the rule with the owner's word. A
+wrapped one: the proposal names those over `line_chars`, for information only (no check reports a long rules-page line). A
 line whose text holds ` · ` is left for a hand edit. A rule in a working store is not migrated (it is not a standing rule yet): it stays an owner row.
 Prove a migration with `verify` on the page before and after.
 

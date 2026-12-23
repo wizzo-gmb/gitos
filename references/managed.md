@@ -26,7 +26,7 @@ python <skill>/scripts/gitos-assessor.py     [REPO] [--assessment] (same flags)
 - `--effort low|medium|high|xhigh|max` - built-in medium. `--effort ultracode` is `xhigh` with ultracode on (*Ultracode*, below).
 - `--model MODEL` - built-in opus (orchestrator), fable (assessor).
 - `--add-dir DIR` - an extra directory, repeatable.
-- `--max-rotations N` - rotations allowed before the window ends (built-in 20).
+- `--max-rotations N` - rotations allowed within any 24 hours before the window ends (built-in 20).
 - `--assessment` - (assessor only) run the whole-direction assessment instead of the side assessor.
 - `--window` - after the checks pass, start the window in a new visible PowerShell window and exit (Windows only).
 
@@ -162,7 +162,7 @@ rotation. Ultracode does nothing where the client has workflows turned off or th
 
 The trigger is one rule, for a managed window and a sprint session alike: after the second compaction, once the context reaches
 **75 %** of the compaction window. The first and second compactions are survived (the restore hook restores, and the second says
-the rule in one line). A rotation never cuts off a reply:
+the rule in one line); outside a sprint a third compaction makes a rotation due whatever the size. A rotation never cuts off a reply:
 
 1. At every turn end the `Stop` hook reads the context size from the session's transcript (the last request's input,
    cache-creation and cache-read tokens, the figure the client itself compacts on). Once the session has compacted twice (a manual
@@ -179,7 +179,8 @@ the rule in one line). A rotation never cuts off a reply:
    value again. A window lowered in the session is not followed.
 2. At that same turn end (the `Stop` hook, Claude idle) the session is asked to post a notice, checkpoint its resume file,
    read it back whole (`orchestrator/checkpoint.md`, *Read it back*; the side assessor its own) and write
-   `<home>/managed/ROTATE-<role>`. The ask is made at most 3 times, one per turn end; a session that ignores it keeps running.
+   `<home>/managed/ROTATE-<role>`. A managed window is asked at every turn end until it rotates (a sprint at most 3 times), each ask
+   logged, a quiet window's board card only at the first; while due, every turn end also shows the operator one status line.
 3. The driver waits for the session to be idle, closes it, and starts a fresh one with a "resume" prompt; it reads the
    resume file (the orchestrator also folds an unfolded `sprint/STATE.md`, as at any start).
 

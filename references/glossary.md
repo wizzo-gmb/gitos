@@ -119,10 +119,6 @@ role that owns the file verifies and commits it. Procedure: `references/orchestr
 The paths a landing's commit touched: `git show --name-only <sha>`. An *out-of-scope footprint* is a touched path the
 order did not name; it is a defect and is reverted. Nothing records it elsewhere.
 
-**Log vocabulary** (`<home>/log_vocabulary.md`)
-The diagnostic's catalog of the project's own log and output formats. Not a brain event log (the brain has none: `git log -- <home>/brain`)
-and not a per-order event log (folder orders have none: the slice files hold the state, `git log -- work-orders/WO-NNN` the history).
-
 ---
 
 ## Roles and the operator
@@ -153,7 +149,7 @@ adjudicates the notes, resolves orders and stewards the brain. Never edits code:
 ("Front-line builder" is the retired name: the orchestrator coordinates, it does not build.)
 
 **Diagnostic**
-The read-only finder: builds the log vocabulary, scans the anomaly families, writes evidence-first work-orders. It
+The read-only finder: scans the anomaly families and writes evidence-first work-orders. It
 never edits code and never dispatches; asked for fixes, it hands its work-orders to the orchestrator.
 
 **Assessor**
@@ -170,7 +166,8 @@ Decisions-tab decisions stay the owner's. It rotates through `<home>/assessments
 
 **Ruling**
 A side assessor's answer to an ask: a word (`SIGNED`, `RULED x`, `REFUSED`, `OWNER`), what it serves, what it checked and its
-bounds. Recorded in `<home>/assessments/rulings/<YYYY-MM>.md` and copied by the asker into the order or slice it governs.
+bounds. Recorded in `<home>/assessments/rulings/<YYYY-MM>.md`; the asker copies its id, decision and Bounds into the
+order or slice it governs.
 
 **Family prefix**
 The first 6 characters of the repo's family id (`<id6>`); every managed window is named `<id6>·<role>` and sessions message only

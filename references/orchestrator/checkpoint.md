@@ -45,7 +45,8 @@ disagrees with the records (`resume-owed-shape`, which gates). A RESUME with no 
 fresh-window offer, read your resume whole, first line to last (a sprint: `STATE.md`), judge each record and line true, changed, done or
 expired against the ledger and git, not memory, correct or delete it, then run `python <skill>/scripts/compact_restore.py read-back
 orchestrator|assessor|sprint [ID] --home <home>`. It prints the file with what the canary's ledger checks see and records that exact
-content; a later edit needs a new run. The next window's own reading stays as the second check.
+content; a later edit needs a new run. While `## Owed` is malformed (`resume-owed-shape`) the orchestrator's read-back records
+nothing. The next window's own reading stays as the second check.
 **Classify every line** at each checkpoint: a live owed record, a current directive (a note with an *until*), expired, or history. The
 last two are deleted. History stays in the ledger and git, and no expiry marker is kept in the file.
 **Flush the short-term notes** (`## Notes (short-term)`, at most 10, each ending `until: <event or date>`) as you write: *until*
@@ -100,18 +101,19 @@ running process that has no row. <!-- rule:background-sweep -->
 5. **A context at 75 % of the compaction window, after the second compaction in the window** (a manual `/compact` counts like an
    automatic one). One rule for a plain, a managed and a sprint window: the first and second compactions are survived (the restore
    hook restores after each, and the second says so in one line); once the session has compacted twice, the `Stop` hook reads the
-   context size from the transcript at every turn end and, at 75 % of the window, tells the window to rotate before a third
-   compaction can happen. A plain window gets one line (context N of W tokens: checkpoint now and offer a fresh window), at most
-   once per tenth of the window; a managed or sprint window runs its rotation path (`references/managed.md`, *Rotation*). The window
+   context size from the transcript at every turn end and, at 75 % of the window, tells the window to rotate; in a plain or managed
+   window a third compaction makes it due whatever the size. A plain window gets one line per tenth and compaction count, and a status
+   line at every turn end while due; a managed or sprint window runs its rotation path (`references/managed.md`, *Rotation*). The window
    is, in order: `GITOS_WINDOW_TOKENS` (the driver's), the client's own `CLAUDE_CODE_AUTO_COMPACT_WINDOW` (a hook inherits the
-   client's environment), `rotation.window_tokens` in the home's `upkeep.json` (`400000`, `400k` or `1m`), else 400000; the line names the window it used, so
-   set one of them when the session's window is not 400000. A context past 110 % of the window rotates a managed or sprint session
+   client's environment), `rotation.window_tokens` in the home's `upkeep.json` (`400000`, `400k` or `1m`); else 400000 (managed, sprint).
+   A plain window never guesses: the client's saved `autoCompactWindow` for the model (raised by a higher automatic compaction), else
+   the last automatic compaction, else the size is said to be unknown. A context past 110 % of the window rotates a managed or sprint session
    whatever its compaction count (the safety net). The same hook restores `RESUME.md`, its freshness, the
    standing-rules pointer, live facts (branch, worktrees, open orders) and this repo's federation
    heartbeat after every compaction, and does the same on `/clear` without counting it. A `Stop`
    entry of the same hook has two classes of finding, and fires only after a reply that opens with your orchestrator marker (silent
    in a linked worktree). A **blocking** ask re-opens the turn: an order landed unresolved, an implementer's notes wait for
-   adjudication, and the 75 % rotation line; it comes at most once per operator message. An **advisory** one never re-opens the
+   adjudication, and the rotation line; it comes at most once per operator message. An **advisory** one never re-opens the
    turn, so your reply stays the last message the operator sees: `RESUME.md` behind the ledger or its `Refreshed:` stamp off the clock, a
    reapable worktree, the memory keeper's clause, the seam line (once per resolved order when nothing is in flight: checkpoint and offer a fresh window), the
    delegate and capacity lines. It is queued and reaches you as context at the start of the operator's next message, once; a

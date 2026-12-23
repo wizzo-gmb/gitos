@@ -131,7 +131,7 @@ a decision page for a non-trivial choice that passes the write test. It never ed
 
 ## Role: Diagnostic (read-only finder)
 
-Investigate without editing. Three phases: build the log/output **vocabulary** →
+Investigate without editing. Two phases:
 **scan** the anomaly families (`references/anomaly-families.md`) → write evidence-first
 **work-orders** (`references/work-order-template.md`). Full brief:
 `references/roles/diagnostic.md`.
@@ -145,7 +145,7 @@ read-only finder can never be pressured into edits mid-investigation.
 |---|---|---|---|
 | Inception | scaffolds once, then hands off | the initial `.gitos/` + brain | `references/roles/inception.md` |
 | Orchestrator | no — dispatches all code edits; writes only markdown/state (stewards the brain) | INDEX lifecycle + brain | `references/roles/orchestrator.md` |
-| Diagnostic | **no** — read-only, work-orders only | the vocabulary + open findings | `references/roles/diagnostic.md` |
+| Diagnostic | **no** — read-only, work-orders only | open findings | `references/roles/diagnostic.md` |
 | Assessor | **no** — read-only; writes only its own `<home>/assessments/<folder>/` report | the assessment report | `references/roles/assessor.md` |
 | Implementer (dispatched) | yes — but only the files its work-order's Proposed fix scope names | its specified edits + the Implementer notes | `references/roles/implementer.md` |
 
@@ -182,7 +182,7 @@ Lowercase `gitos`, spaced middle dots (`·`), square brackets — one greppable 
 |---|---|
 | orchestrator | current WO + work-loop step; on a dispatch turn also the tier and a short reason, e.g. `[gitos · orchestrator · WO-073 dispatch · standard: scoped edits]` |
 | implementer | current WO + lifecycle step |
-| diagnostic | current phase (vocabulary / scan / work-orders) |
+| diagnostic | current phase (scan / work-orders) |
 | assessor | current phase (read / ask / write) |
 | inception | current interview stage (then phase, as inception proceeds) |
 

@@ -44,7 +44,7 @@ window), point (a duplicate in a semantic store becomes a pointer to the one hom
 `superseded-by`; its line leaves at the next apply), move (a standing or cardinal entry out of a working store); and the card rows (what
 only the owner decides: a protected entry, a review date passed, a true conflict, temporary wording, an unkeyed rule, an external
 finding). `apply` does the edit rows and nothing else, as ONE commit in the home's repo (a revert undoes it); it refuses on a dirty
-store. `plan --card` posts ONE DECISION CARD PER CARD ROW on the home's owner board, its buttons the row's own answers (keep, retire, make
+store. `plan --card` posts ONE DECISION CARD PER CARD ROW (overdue reviews: ten at a time) on the home's owner board, its buttons the row's own answers (keep, retire, make
 cardinal, supersede; an unkeyed line offers key and retire; a report-only row offers `seen`).
 The tool only suggests: the orchestrator is the gate at both ends. Gate 1: `plan` shows every suggestion with a row id; `reject ROW-ID
 --reason` records a rejection in `<home>/upkeep/rejected.json` (the row is not raised again while its line is unchanged; the owner sees
@@ -529,7 +529,8 @@ def check_stores(stores: list, ctx: Ctx, refs: tuple, role_totals: dict, history
         if s.budget and len(s.text) > s.budget:
             findings.append(F("over-budget", "advisory", store=s.label, detail=f"{s.label} is {len(s.text)} characters, over {s.budget}",
                               chars=len(s.text), budget=s.budget))
-        if s.kind == "working" or s.rules:                     # a line of state or of a rule; prose pages are not judged by line
+        # a line of state is judged by length; a rules page's long lines already stand (`add` refuses a new one), prose is never judged
+        if s.kind == "working":
             for n, raw in enumerate(lines, 1):
                 if len(raw) > cfg["line_chars"]:
                     findings.append(F("over-budget", "advisory", store=s.label, line=n, chars=len(raw), budget=cfg["line_chars"],
@@ -906,6 +907,8 @@ def build_plan(home: Path, roles, claude_dir: Path, refs_dir: Path, today: date,
                 edit("remove", store, line, key, "expired", f["detail"])
             else:
                 ask("expired", store, line, key, f["detail"], KEYED_ANSWERS)
+                if f["reason"].startswith("its review date"):  # an overdue review: its cards are limited (`_post_cards`); ends in the date
+                    card[-1]["due"] = f["reason"]
         elif kind == "duplicate":
             home_where = f["home"]
             for where in f["copies"]:
@@ -1213,7 +1216,9 @@ LABELS = {"keep": "Keep it (ask again at its review date)", "retire": "Retire it
           "supersede": "Mark it superseded", "key": "Keep it as a named rule", "seen": "Seen (nothing changes)",
           ACCEPT: "Accept the rejections (nothing changes)"}
 ROW_TAG = "upkeep-row"
-PLAN_ONLY = ("id", "kind_id", "fp", "text")                    # what a plan row carries for `reject` and `plan`, not what a card binds
+VETOED = "This card is back because"
+PLAN_ONLY = ("id", "kind_id", "fp", "text", "due", "row")      # what a plan row carries for `reject` and `plan`, not what a card binds
+REVIEW_CARDS = 10                                             # overdue-rule reviews open at once; the rest stay in force and wait
 
 
 def row_identity(r: dict) -> str:
@@ -1240,7 +1245,7 @@ def row_card(r: dict, cfg: dict, note: "str | None" = None) -> tuple:
     follows it, never leads. `note` (a veto's reason) comes first: why the card is back."""
     what = r["ref"] if r["ref"] and not r["ref"].startswith("~") else "an unkeyed line"
     short, plain = ROW_PLAIN.get(r["kind"], ("a note needs your decision", "The memory keeper needs your decision on one note."))
-    again = f"This card is back because the assistant that reviews your answers held the first one back: {note}. " if note else ""
+    again = f"{VETOED} the assistant that reviews your answers held the first one back: {note}. " if note else ""
     if r["kind"] == REJECTIONS:
         title = cell(f"Memory keeper: {short} ({len(r['rejected'])})")[:120]
         body = cell(f"{again}{plain} Nothing changes if you accept; raising one again only lets the keeper suggest it afresh. Details: "
@@ -1373,9 +1378,11 @@ def post_summary(home: Path, today: date) -> str:
 
 
 def card_unchanged(c: "dict | None", card: tuple) -> bool:
-    """The board's card `c` is still open and says exactly what `card` (title, body, options, tech) would say: it is kept, not asked again."""
+    """The board's card `c` is still open and says exactly what `card` (title, body, options, tech) would say, a veto's reason ahead of it
+    aside: it is kept, not asked again."""
     title, body, options, tech = card
-    return bool(c and c["status"] == "needs" and (c["title"], c["body"]) == (title, body) and json.loads(c.get("tech") or "null") == json.loads(tech)
+    vetoed = bool(c) and c["body"].startswith(VETOED) and c["body"].endswith(body)
+    return bool(c and c["status"] == "needs" and c["title"] == title and (c["body"] == body or vetoed) and json.loads(c.get("tech") or "null") == json.loads(tech)
                 and [o["value"] for o in c["options"]] == [o.split("=", 1)[0] for o in options])
 
 
@@ -1404,7 +1411,9 @@ def post_card(home: Path, plan: dict, today: date) -> int:
 
 def _post_cards(home: Path, plan: dict, today: date) -> int:
     """One decision card per card row, grouped as `decision`, all marked `upkeep pass <date>`. A card of an earlier pass for the same row is
-    replaced (the owner is asked again); one for a row no longer on the plan is closed. `upkeep/card.json` lists the cards (card id -> row)."""
+    replaced (the owner is asked again); one for a row no longer on the plan is closed. `upkeep/card.json` lists the cards (card id -> row).
+    Overdue reviews (rows with `due`) are limited to REVIEW_CARDS: a row whose card is open or answered keeps it, free places go to the
+    oldest, the rest get no card this time and are counted in `plan["waiting"]`."""
     import tempfile
     cfg = load_config(home)[0]
     script, tab = board_cli(home)
@@ -1414,9 +1423,16 @@ def _post_cards(home: Path, plan: dict, today: date) -> int:
         shown = {c["id"]: c for c in load_board(script).state()["cards"]}      # a card still open and unchanged is kept, not asked again
     except Refused:
         shown = {}
+    asked = {ident for cid, ident in old.items() if (shown.get(cid) or {}).get("status") in ("needs", "answered")}
+    reviews = sorted((r for r in plan["card"] if "due" in r), key=lambda r: (row_identity(r) not in asked, r["due"], r["store"], r["line"]))
+    room = max(REVIEW_CARDS, sum(row_identity(r) in asked for r in reviews))     # a card already asked is never taken back
+    wait = {row_identity(r) for r in reviews[room:]}
+    plan["waiting"] = len(wait)
     try:
         with tempfile.TemporaryDirectory() as td:
             for r in plan["card"]:
+                if row_identity(r) in wait:
+                    continue
                 title, body, options, tech = row_card(r, cfg)
                 f = Path(td) / "tech.json"
                 f.write_bytes(tech.encode("utf-8"))
@@ -1450,7 +1466,8 @@ def _post_cards(home: Path, plan: dict, today: date) -> int:
         if posted:
             _atomic(home / "upkeep" / "card.json", json.dumps({"date": today.isoformat(), "tab": tab[1] if tab else None, "cards": posted},
                                                               indent=1, sort_keys=True) + "\n", UPKEEP_IGNORE)
-    print(f"OK {len(posted)} decision cards posted (one per row); the owner answers each on the board, then you read them with `upkeep.py decide` and confirm")
+    print(f"OK {len(posted)} decision cards posted (one per row), overdue reviews waiting: {len(wait)}; the owner answers each on the board, "
+          "then you read them with `upkeep.py decide` and confirm")
     return 0
 
 
@@ -1943,7 +1960,9 @@ def run_pass(home: Path, roles, claude_dir: Path, refs_dir: Path, today: date, d
     if plan["card"] or read_record(home):
         try:
             _post_cards(home, plan, today)
-            lines.append(f"{len(plan['card'])} decision cards for the owner are on the board")
+            held_back = plan["waiting"]
+            lines.append(f"{len(plan['card']) - held_back} decision cards for the owner are on the board"
+                         + (f", overdue reviews waiting: {held_back} (at most {REVIEW_CARDS} are asked at a time)" if held_back else ""))
         except Refused as e:
             lines.append(f"cards not posted: {e}")
     try:
@@ -2128,8 +2147,8 @@ def render_migration(mp: dict, today: date) -> str:
                    + f"  {re.sub(r'[*]+', '', it['text'])[:60]}")
     out += [f"  not migrated: {s['where']}: {s['reason']}" for s in mp["skipped"]]
     if mp["long"]:
-        out.append(f"  over the {mp['line_chars']}-character line budget once keyed: " + ", ".join(f"{k} ({n})" for k, n in mp["long"])
-                   + " -> raise `line_chars` in upkeep.json or shorten them with the owner's word")
+        out.append(f"  longer than {mp['line_chars']} characters once keyed (for information: no check reports a long rules-page line): "
+                   + ", ".join(f"{k} ({n})" for k, n in mp["long"]))
     return "\n".join(out + [f"  refused: {b}" for b in mp["bad"]])
 
 

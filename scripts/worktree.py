@@ -74,8 +74,12 @@ LAND. Run in the sprint worktree, under the lock, in this order; the lock is rel
   2. regenerate `INDEX.md` (`ledger_index.py`) and, when the sprint changed the brain (a section
      file alone counts), `wiki/index.md` and `wiki/index/*.md` (`brain_lint.py --write-index`), and commit.
   3. the gate: the canary (`canary.py <home>`), then `<home>/sprint-gate.json` `{"command": [...], "timeout_s": N}` when
-     there is one (the sprint's copy, else the main home's), run in the sprint worktree. A non-zero exit, a timeout or a
-     command that cannot start refuses: nothing lands.
+     there is one (as the main branch has it), run in the sprint worktree. A non-zero exit, a timeout or a
+     command that cannot start refuses: nothing lands. Two kinds of gating canary finding are printed and not refused: a prose
+     finding about a checkpoint file the branch did not change (WO-233), and one the main checkout's home reports too (WO-274:
+     the whole finding is equal, so a fault the branch made worse still refuses; line endings are left out of the size of an
+     over-long page only when the branch did not change that page). The main checkout's canary runs only when something would
+     refuse, and one that cannot be read excuses nothing.
   4. fast-forward the main branch to the sprint branch in the main checkout, refused when that checkout is not on the
      main branch or has changed tracked files (the operator's own window is never merged over; an untracked file does not
      refuse, git itself refuses one that would be overwritten) or when the main branch moved since step 1.
@@ -109,8 +113,9 @@ own merged check passed: git's `-d` asks whether the branch is merged into the C
 which is too narrow once work lands on an integration branch.
 
 LONG PATHS (WO-125). When `git worktree remove` fails and the failure names a long path (git says "Filename too long") or,
-on Windows, a path inside the worktree is longer than 260 characters, `reap` retries in this order and prints each fallback
-it takes: (1) a status check with `core.longpaths=true`, and a worktree that shows a changed or untracked file there is
+on Windows, a path inside a clean, unlocked worktree is longer than 260 characters (then the plain removal is not tried at all: over
+an ignored long path git deletes part of the tree and its own record before it fails, WO-274), `reap` goes on in this order and prints
+each fallback it takes: (1) a status check with `core.longpaths=true`, and a worktree that shows a changed or untracked file there is
 refused, never forced; (2) `git -c core.longpaths=true worktree remove --force` on that one worktree; (3) whatever
 directory is left is removed through the Windows extended-length prefix by a walk that unlinks a link and never follows one;
 (4) `git worktree prune`. A locked worktree is never retried. Only the named worktree's own directory is touched.
@@ -190,6 +195,7 @@ SLICE_MARKER = "gitos-slice"
 GIT_TIMEOUT = 30
 LAYOUT_FILE = "worktrees.json"
 ARCHIVE_DIR = "worktree-archive"
+ARCHIVE_WARN_BYTES = 1024 ** 3                     # an archive copy over this says that it stays until somebody deletes it
 LAYOUT_LISTS = ("roots", "branches", "integration", "archive")
 CLASSES = ("in flight", "reapable", "abandoned", "dirty")
 SCRIPTS = Path(__file__).resolve().parent          # where ledger_index.py, brain_lint.py, canary.py and compact_restore.py are
@@ -1090,20 +1096,34 @@ def guard_links(worktree):
     return len(gone), ""
 
 
+def _size_text(n):
+    for unit in ("bytes", "KB", "MB"):
+        if n < 1024:
+            return f"{n:.0f} {unit}"
+        n /= 1024
+    return f"{n:.1f} GB"
+
+
 def _archive(root, home, it, archive_home=None):
     """Copy each `archive` directory that exists in the worktree to
-    `<archive_home or home>/worktree-archive/<name>/<dir>`. -> (copied rel dirs, error text or None). Links inside are
-    skipped, never followed."""
+    `<archive_home or home>/worktree-archive/<name>/<dir>`. -> (the line that says what was copied, where and how big it is, "" for
+    nothing; error text or None). Links inside are skipped, never followed; no file is skipped for its size."""
     layout = load_layout(home)
     if not layout["archive"]:
-        return [], None
+        return "", None
     dest_base = Path(archive_home or home) / ARCHIVE_DIR / re.sub(r"[^\w.-]+", "-", it["name"])
     # an archive kept outside this worktree (land step 0) must not edit this worktree's .gitignore: land refuses a dirty tree
     ignore_rel = None if archive_home else _under(Path(home) / ARCHIVE_DIR, root)
-    copied = []
+    copied, total = [], 0
 
     def skip_links(d, names):
         return [n for n in names if _link_kind(os.path.join(d, n))]
+
+    def copy(src, dst):
+        nonlocal total
+        shutil.copy2(src, dst)
+        total += os.path.getsize(dst)
+        return dst
 
     for rel in layout["archive"]:
         src = Path(it["path"]) / rel
@@ -1112,11 +1132,14 @@ def _archive(root, home, it, archive_home=None):
         try:
             if ignore_rel and ignore_rel != ".":
                 ensure_ignored(root, ignore_rel)
-            shutil.copytree(src, dest_base / rel, ignore=skip_links, dirs_exist_ok=True)
+            shutil.copytree(src, dest_base / rel, ignore=skip_links, copy_function=copy, dirs_exist_ok=True)
         except (OSError, shutil.Error) as e:
-            return copied, f"archive of {rel} failed: {e}"
+            return "", f"archive of {rel} failed: {e}"
         copied.append(rel)
-    return copied, None
+    if not copied:
+        return "", None
+    big = f", kept until you delete it; narrow `archive` in {LAYOUT_FILE}" if total > ARCHIVE_WARN_BYTES else ""
+    return f"archived {', '.join(copied)} to {posix(Path(archive_home or home) / ARCHIVE_DIR)} ({_size_text(total)}{big})", None
 
 
 def _longest_path(top):
@@ -1172,11 +1195,13 @@ def _remove_worktree(root, it):
     """`git worktree remove` for one worktree, with the long-path fallbacks (see LONG PATHS in the module docstring).
     -> (ok, messages when it was removed (each fallback taken named), git's error text when it was not)."""
     path = it["path"]
-    rc, _, err = git(root, "worktree", "remove", path)
-    if rc == 0:
-        return True, [f"removed worktree {path}"], ""
+    long_path, err = os.name == "nt" and _longest_path(path) > LONG_PATH, ""
+    if it["locked"] or it["dirty"] or not long_path:       # a plain removal of a long path stops half-way: files and record gone, folder left
+        rc, _, err = git(root, "worktree", "remove", path)
+        if rc == 0:
+            return True, [f"removed worktree {path}"], ""
     long_named = "filename too long" in err.lower()
-    if it["locked"] or it["dirty"] or not (long_named or (os.name == "nt" and _longest_path(path) > LONG_PATH)):
+    if it["locked"] or it["dirty"] or not (long_named or long_path):
         return False, [], err
     why = "git said the filename is too long" if long_named else f"a path in it is over {LONG_PATH} characters"
     msgs = [f"{why}: retried with core.longpaths"]
@@ -1239,11 +1264,11 @@ def _reap_one(root, it, current, home=None, by_order=False, archive_home=None):
             return False, [f"worktree: {name} NOT reaped: it has modified or untracked files, or its state could not be read",
                            "          -> commit or discard what is in it, then retry"]
         if home is not None:
-            copied, bad = _archive(root, home, it, archive_home)
+            line, bad = _archive(root, home, it, archive_home)
             if bad:
                 return False, [f"worktree: {name} NOT reaped: {bad}"]
-            if copied:
-                msgs.append(f"archived {', '.join(copied)} to {posix(Path(archive_home or home) / ARCHIVE_DIR)}")
+            if line:
+                msgs.append(line)
         gone, why = guard_links(it["path"])
         if why:
             return False, [f"worktree: {name} NOT reaped: {why}"]
@@ -1805,10 +1830,74 @@ def _prose_path(item, home_rel):
     return pf if home_rel in ("", ".") else f"{home_rel}/{pf}"
 
 
+def _comparable(value, home):
+    """A finding with `home`'s own path taken off every value that is a path inside it, so the same fault in two checkouts is equal
+    (the brain findings name their pages by absolute path)."""
+    if isinstance(value, dict):
+        return {k: _comparable(v, home) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_comparable(v, home) for v in value]
+    if isinstance(value, str) and value.startswith(home + os.sep):
+        return value[len(home):]
+    return value
+
+
+def _page_sizes(home, name):
+    """The sizes of the brain pages called `name`, CRLF read as LF (two checkouts of one commit can differ in it) -> [] when none can be read."""
+    try:
+        return sorted(len(p.read_bytes().replace(b"\r\n", b"\n")) for p in (Path(home) / "brain" / "wiki").rglob("*.md") if p.name == name)
+    except OSError:
+        return []
+
+
+def _not_mains(refusing, home, main_root, home_rel, changed):
+    """The findings of `refusing` that the main checkout's home does not report itself (WO-274), each excused one printed. The same: the
+    whole finding is equal, and one of main's excuses one of the branch's; a leftover worktree's text names the branch that looks, so
+    `kind` and `name` decide there; an over-long page's finding holds its size on disk, so the size without line endings stands in for it.
+    A page over its limit only because this checkout writes CRLF, and as long in main without line endings, is main's too, though main's
+    canary, reading LF, says nothing. Line endings excuse nothing for a page the branch commits (`changed`, the paths it changes): the
+    CRLF would land with it. Exit 0 is a main with none, and a canary that crashes, times out or cannot be read excuses nothing."""
+    main_home_dir = Path(main_root) / home_rel
+    wiki = ("" if home_rel in ("", ".") else f"{home_rel}/") + "brain/wiki/"
+    committed = {p.rsplit("/", 1)[-1].lower() for p in changed if p.lower().startswith(wiki.lower())}
+    rc, out, _, _ = _spawn([sys.executable, str(SCRIPTS / "canary.py"), str(main_home_dir), "--json"], main_root, CANARY_TIMEOUT_S)
+
+    def unchanged_page(item):
+        return item.get("kind") == "rules-page-oversized" and str(item.get("page")).lower() not in committed
+
+    def key(item, where):
+        if item.get("kind") in ("worktree-reapable", "worktree-abandoned"):
+            return {"kind": item["kind"], "name": item.get("name")}
+        sizes = _page_sizes(where, item.get("page")) if unchanged_page(item) else []
+        if sizes:
+            return {**item, "bytes": sizes, "finding": str(item.get("finding", "")).replace(str(item.get("bytes")), "")}
+        return _comparable(item, str(Path(where).resolve()))      # resolved, as the canary resolves the home it is given
+
+    def only_line_endings(item):
+        cap = re.search(r"over about (\d+)", str(item.get("finding", ""))) if unchanged_page(item) else None
+        sizes = _page_sizes(home, item.get("page")) if cap else []
+        return bool(sizes) and max(sizes) <= int(cap.group(1)) and sizes == _page_sizes(main_home_dir, item.get("page"))
+
+    found = [] if rc == 0 else _gating_findings(out) if rc == 1 else None
+    mains = [key(it, main_home_dir) for it in found or []]
+    left = []
+    for it in refusing:
+        if key(it, home) in mains:
+            mains.remove(key(it, home))
+            print(f"worktree: land: not refused: main already has it -> [{it.get('kind', '?')}] {it.get('finding', '')}")
+        elif found is not None and only_line_endings(it):
+            print(f"worktree: land: not refused: main has the same page, over its limit here only by its line endings -> "
+                  f"[{it['kind']}] {it.get('finding', '')}")
+        else:
+            left.append(it)
+    return left
+
+
 def _gate(root, home, main_root, mbranch, step=lambda name: None):
     """Step 3: the canary, then the declared gate command (from the main branch), in the sprint worktree. -> "" or why nothing may land.
     Every gating finding refuses, except a prose finding about a checkpoint file (main's RESUME) that the landing branch did not change:
-    that one is main's own, and is printed (WO-233). What the report or git cannot answer refuses."""
+    that one is main's own, and is printed (WO-233); and one the main checkout's home reports too (`_not_mains`). What the report or
+    git cannot answer refuses."""
     step("canary")
     rc, out, err, why = _spawn([sys.executable, str(SCRIPTS / "canary.py"), str(home), "--json"], root, CANARY_TIMEOUT_S)
     if rc is None:
@@ -1827,6 +1916,8 @@ def _gate(root, home, main_root, mbranch, step=lambda name: None):
                 print(f"worktree: land: not refused: {mbranch}'s {path} is not changed by this branch -> {it.get('finding') or it.get('kind')}")
             else:
                 refusing.append(it)
+        if refusing:
+            refusing = _not_mains(refusing, home, main_root, home_rel, changed)
         if refusing:
             return (f"the canary is not clean (exit {rc}):\n" +
                     _tail("\n".join(f"[{it.get('kind', '?')}] {it.get('finding', '')}" for it in refusing)))

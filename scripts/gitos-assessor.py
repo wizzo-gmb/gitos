@@ -127,7 +127,7 @@ def side_start_prompt(name: str = "", home: "Path | None" = None, skill_dir: Pat
             f"LOAD: a first framing when assessments/RESUME.md is missing or does not parse, its framed date is over 14 days old, a goal "
             f"source changed (its fp: fingerprint differs) or it holds a reframe requested line: read the brain, HANDOFF, the goal sources "
             f"({h}/goal-sources.json when it exists, the brain decisions and concepts, the plan, roadmap, map or acceptance documents they link "
-            f"to), the open orders and the rulings record ({h}/assessments/rulings/), then write assessments/RESUME.md with the sections Framing "
+            f"to), the open orders and the rulings record ({h}/assessments/rulings/) (search its ## RL- lines and read only the blocks you need, never a month file whole), then write assessments/RESUME.md with the sections Framing "
             f"(one line per goal source: id, path, fp:<12 hex> and the framed date), Goal now (at most 8 lines), Open asks, Live rulings (an "
             f"index), Notes and Pointers. Otherwise the maintenance load: read assessments/RESUME.md, check it against the goal sources, the "
             f"directives and what has landed since, read only what changed, update it and carry on. " + SIDE_ROTATION + keeper_hand_on(home).lstrip() +
