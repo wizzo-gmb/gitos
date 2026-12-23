@@ -81,6 +81,9 @@ read the notes and treat the note as the answer.
    model); it never substitutes for reading every hunk.
    *Gate:* you do **not** proceed on the worker's word (an unread diff is not a verified one), and you
    do **not** resolve a WO the operator hasn't accepted.
+   - **No third time as it stands.** An order sent back twice for the same defect is not dispatched again unchanged: write in `## Revisions` what
+     recurred and change something first (the scope, the worker's tier or backend, a split of the order, or a diagnostic pass). A local-model run
+     that stalls twice goes to a Claude implementer. <!-- rule:orchestrator-two-failures -->
 
 ## Dispatch + verify
 

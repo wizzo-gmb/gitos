@@ -923,9 +923,10 @@ def child_env(env, home: Path, sid: str = "", worktree: "Path | None" = None, or
         extra[compact_restore.SPRINT_ID_ENV] = sid
         if worktree is not None:                 # and the worktree it runs in (the hooks speak there, in a linked worktree)
             extra[compact_restore.SPRINT_WORKTREE_ENV] = str(worktree)
-    # the exclusive sprint never inherits a named one's id: the four markers are dropped before the sprint's own are set
+    # the exclusive sprint never inherits a named one's id: the four markers are dropped before the sprint's own are set.
+    # Nor does a sprint inherit the managed window it was started from (`MANAGED_MARKERS`, the window size among them).
     return sup.child_env(env, extra, drop=(compact_restore.SPRINT_ID_ENV, compact_restore.SPRINT_PID_ENV,
-                                           compact_restore.SPRINT_WORKTREE_ENV, compact_restore.SPRINT_ORDERS_ENV, compact_restore.WINDOW_ENV))
+                                           compact_restore.SPRINT_WORKTREE_ENV, compact_restore.SPRINT_ORDERS_ENV, *sup.MANAGED_MARKERS))
 
 
 def session_label(sid: str = "") -> str:
@@ -2208,7 +2209,7 @@ def launch_window(args, root: Path, env) -> int:
     return sup.launch_window(args, root, env, script=Path(__file__), title=f"gitos sprint {args.id or 'exclusive'}",
                              label=f"sprint {args.id or 'exclusive'}", options=LONG_OPTIONS,
                              drop_env=(compact_restore.SPRINT_ID_ENV, compact_restore.SPRINT_PID_ENV, compact_restore.SPRINT_WORKTREE_ENV,
-                                       compact_restore.SPRINT_ORDERS_ENV, "GITOS_SPRINT", "GITOS_SPRINT_HOME"))
+                                       compact_restore.SPRINT_ORDERS_ENV, "GITOS_SPRINT", "GITOS_SPRINT_HOME", *sup.MANAGED_MARKERS))
 
 
 def run_main(args, env, ops_factory) -> int:

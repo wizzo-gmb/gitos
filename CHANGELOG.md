@@ -22,6 +22,14 @@ version exists in the range `(min_compatible_engine, target_version]`.
 
 ---
 
+## v1.09 — 2026-12-23
+breaking: no
+
+- Two failed attempts at the same thing mean a stop and a changed approach, for the implementer and the orchestrator (WO-268)
+- A sprint or local run no longer inherits the markers of the window or sprint that started it; inside a workflow the worker rule is held by the prompt (WO-269)
+
+---
+
 ## v1.08 — 2026-12-22
 breaking: no
 
@@ -289,11 +297,7 @@ audit: test output (scripts/audit_tests.py)
 ## v78 — 2026-11-29
 breaking: no
 
-- Managed orchestrator and assessor windows: rotation, "rotate now", quiet mode, saved defaults; the restore hook adds `startup` and `UserPromptSubmit` (WO-173)
-- The owner board's Settings tab: lenses, models, managed sessions and windows, context cleanup, federation, harness (WO-174)
-- Current model aliases and native-1M ids count as a 1M window; the default model is `opus` (WO-175)
-- Settings layout, model select, federation group picker; the board's scripts start with no console window (WO-176)
-- Canary advisory `unrouted-dispatch`: dispatches without model and effort, including sessions rooted outside the repo (WO-178)
+- Managed orchestrator and assessor windows, the board's Settings tab, 1M model aliases, the `unrouted-dispatch` advisory (WO-173 to WO-178)
 
 ## v77 — 2026-11-28
 breaking: no

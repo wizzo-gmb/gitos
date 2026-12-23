@@ -503,6 +503,11 @@ unverifiable assertions spawned a read-only sweep with neither component set.
 
 **The mapping floor.** With optimization enabled, the guard also refuses, with no receipt and no opt-in, a pair that no choice of the repo's Claude mapping uses, and a worker that is not legitimate under the lead's pair, by the same `worker_refusal` rule `select` applies. The lead's pair is the one the client reports on the call; inside a subagent, the one recorded for that session; with neither, the mapping's recorded ceiling. With optimization off, or no Claude mapping, only the presence floor above applies.
 
+**A workflow's agents.** A workflow's script starts its agents without the Agent tool, so the gate does not see them: inside a
+workflow the worker rule is held by the prompt only, with no hook. The client can refuse a workflow agent's tool calls but not
+its start, and an agent that names no pair inherits the lead's, so a refusal there would stop bundled and saved workflows
+after their agents had already started. Pass both `model` and `effort`, as a pair the mapping uses, on every `agent()` call.
+
 **Precedence is honoured, not fought.** A per-invocation `model`/`effort` argument
 beats a definition's frontmatter, and `CLAUDE_CODE_EFFORT_LEVEL` beats it too. That
 is the right shape: the definition is the **floor** for a type, and an explicit route

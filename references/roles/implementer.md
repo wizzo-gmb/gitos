@@ -64,6 +64,9 @@ each reply**. Slipped / stale → the reinjection ladder: SKILL.md → *Canary*.
    lines or the exit code, and read the exit code. When a repo's runner is noisy, save its full output to a file and search
    the file for failures; a noisy runner you meet is a note for the orchestrator (a follow-up order to bring it under (p)). Read the one test area you changed, not the whole suite.
    **Writing tests** follows `references/disciplines.md` (p): by area, files under the line limit, isolated, behaviour not wording.
+   - **Two failures, then rethink.** Before an attempt at a fix that is not obvious, write one line in your notes: what you expect to see if it
+     works. After two attempts at the same objective have failed, stop before a third: write what recurred in both, then change the approach (say
+     how it differs) or hand back with that finding. Rewording the objective does not reset the count. <!-- rule:implementer-two-failures -->
 3. **Fill the work-order's Implementer notes** on completion — deviations, surprises, durable
    facts, process notes, follow-ups. This is your only write-back channel; "nothing notable" is a
    valid answer. Write them **under those five labels** (they help the orchestrator read them), and

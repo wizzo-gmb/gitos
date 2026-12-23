@@ -149,8 +149,9 @@ makes the driver add `"ultracode": true` to the session's one `--settings` objec
 can run at `medium` with ultracode on. The word `ultracode` given as an effort (the command line, a defaults file, the side
 assessor's `side-settings.json`) is stored and passed as `xhigh` with the setting on. A hook sees the session's real effort, so
 the dispatch rule judges the lead as usual, and workers keep their own limits: never above `high`, and on the lead's model
-strictly below the lead's effort. A workflow's agents are not Agent-tool calls, so the dispatch guard does not see them: the
-start prompt of every ultracode session states that rule.
+strictly below the lead's effort. A workflow's agents are not Agent-tool calls, so inside a workflow the worker rule is held by
+the prompt only, which the start prompt of every ultracode session states: the client can refuse a workflow agent's tool calls
+but not its start, and an agent that names no pair inherits the lead's.
 
 A managed orchestrator with ultracode on builds in its own window through workflows and starts no sprint: `delegate` is
 ignored (both may be saved), the turn-end asks for more builders (`delegate`, `parallelism`) are not made, and each agent that

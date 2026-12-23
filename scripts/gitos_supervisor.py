@@ -43,7 +43,8 @@ EFFORTS = ("low", "medium", "high", "xhigh", "max")
 ULTRACODE_KEY = "ultracode"      # a row's switch beside the effort (the client setting `"ultracode": true`); as a word given for the effort it means xhigh with the switch on
 EFFORT_WORDS = (*EFFORTS, ULTRACODE_KEY)   # what a command line, the defaults file and the side settings accept for an effort; `split_ultracode` takes the word out before anything ranks it
 ULTRACODE_WORKER_RULE = ("Ultracode is on: pass both model and effort on every agent call, in a workflow or not, never inherit: a lower model at "
-                         "any effort up to high, or your model at a strictly lower effort, never above high.")
+                         "any effort up to high, or your model at a strictly lower effort, never above high; with the repo's model mapping on, "
+                         "only a pair that mapping uses.")
 MIN_WINDOW = 200_000
 PLAIN_WINDOW, LONG_WINDOW = 200_000, 1_000_000
 POLL_SECONDS = 2.0

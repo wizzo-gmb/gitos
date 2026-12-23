@@ -980,14 +980,16 @@ def effort_for(thinking) -> "str | None":
 
 
 def child_env(cfg: dict, base: "dict | None" = None, visible: bool = False) -> dict:
-    """The environment of the run: nothing inherited that steers the endpoint, the model, thinking or the effort, then ours. A visible session
-    gets exactly one credential, ANTHROPIC_AUTH_TOKEN: with both variables set Claude Code warns in the window and, for an API key it has
-    not seen, asks the operator to approve it (WO-199/R3). A visible session also carries the effort of the config's thinking (`effort_for`): left
+    """The environment of the run: nothing inherited that steers the endpoint, the model, thinking or the effort, and no managed window's or sprint's markers,
+    then ours. A visible session gets exactly one credential, ANTHROPIC_AUTH_TOKEN: with both variables set Claude Code warns in the window
+    and, for an API key it has not seen, asks the operator to approve it (WO-199/R3). A visible session also carries the effort of the config's thinking (`effort_for`): left
     at `auto` the window's status line reports `high` while the request says nothing, and set to a level the window and the request both say that
     level (WO-199/R4); with thinking off, and for the headless run, it stays `auto`, which sends no effort field. The headless run keeps both
     credentials, as before."""
+    sup = supervisor()     # the managed window or sprint session a dispatch is started from is not the run's
+    theirs = (*sup.MANAGED_MARKERS, *sup.SPRINT_MARKERS)
     env = {k: v for k, v in (os.environ if base is None else base).items()
-           if not (k.startswith(("ANTHROPIC_", "CLAUDE_CODE_")) or k == "MAX_THINKING_TOKENS")}
+           if not (k.startswith(("ANTHROPIC_", "CLAUDE_CODE_")) or k == "MAX_THINKING_TOKENS" or k in theirs)}
     model = cfg["model"]
     env.update({
         "ANTHROPIC_BASE_URL": cfg["base_url"],
