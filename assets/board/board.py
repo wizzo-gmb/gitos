@@ -143,7 +143,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import NamedTuple
 
-BOARD_VERSION = 45
+BOARD_VERSION = 46
 DEFAULT_HOST = "127.0.0.1"
 PORT_LO, PORT_HI = 8800, 8999
 BASE_TABS = ("decisions",)
@@ -1461,17 +1461,25 @@ def no_window(kw: dict) -> dict:
 
 
 def kill_provider_tree(p, job=None) -> None:
-    """End provider `p` and everything it started: its job (Windows; `taskkill /T /F` when it has none) or its process group."""
+    """End provider `p` and everything it started: its job (Windows; with none, the engine's `compact_restore.end_tree`, which
+    never goes by parent number alone: a later process may hold it) or its process group. What was ended is named in the log."""
+    ended = ""
     try:
         if sys.platform == "win32":
             if job:
                 _kernel32().TerminateJobObject(job, 1)
+                if not getattr(p, "gitos_job_ended", False):       # the runner asks again while a pipe is held: named once
+                    ended, p.gitos_job_ended = f"the job of provider process {p.pid}", True
             else:
-                subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.pid)], **no_window({"capture_output": True, "timeout": 5}))
+                restore = engine("compact_restore.py")
+                ended = restore.ended_text(restore.end_tree(p.pid))
         else:
             os.killpg(p.pid, 9)
-    except (OSError, subprocess.SubprocessError, ValueError):
-        pass
+            ended = f"the process group of provider process {p.pid}"
+    except Exception as e:                        # no engine beside this board: the provider alone is ended, below
+        print(f"providers: only the provider itself could be ended ({type(e).__name__}: {e})", file=sys.stderr, flush=True)
+    if ended:
+        print(f"{iso(now_dt())} providers: ended {ended} ({Path(sys.executable).name})", file=sys.stderr, flush=True)
     with contextlib.suppress(OSError):
         p.kill()
 

@@ -84,6 +84,7 @@ from __future__ import annotations
 
 import argparse
 import collections
+import contextlib
 import hashlib
 import importlib.util
 import json
@@ -1198,10 +1199,11 @@ def record_alive(rec) -> bool:
     return not now or now == start
 
 
-def kill_tree(pid: int) -> None:
+def kill_tree(pid: int, born: "int | None" = None) -> list:
+    """End `pid` and everything it started. -> [(pid, image name)] ended, to be logged. Windows: the supervisor's checked walk
+    (never by parent number alone), `born` the creation time recorded for `pid`; elsewhere the run's process group."""
     if sys.platform == "win32":
-        subprocess.run(["taskkill", "/T", "/F", "/PID", str(pid)], capture_output=True)
-        return
+        return supervisor().kill_tree(pid, born)
     import signal
     try:
         os.killpg(pid, signal.SIGKILL)
@@ -1209,7 +1211,13 @@ def kill_tree(pid: int) -> None:
         try:
             os.kill(pid, signal.SIGKILL)
         except OSError:
-            pass
+            return []
+    return [(pid, "process group")]
+
+
+def ended_line(ended: list) -> str:
+    """The run log's line for what `kill_tree` ended."""
+    return "ended " + ", ".join(f"{p} {name}" for p, name in ended)
 
 
 # ------------------------------------------------------------------------------------------------ slots (one machine-wide registry)
@@ -1534,6 +1542,7 @@ def execute(home: Path, stem: str, cfg: dict, slot_path) -> int:
                     if isinstance(obj, dict) and obj.get("type") == "result":
                         summary.update(obj)
 
+    ended = []
     threads = [threading.Thread(target=feed, daemon=True), threading.Thread(target=drain, daemon=True)]
     for t in threads:
         t.start()
@@ -1541,17 +1550,20 @@ def execute(home: Path, stem: str, cfg: dict, slot_path) -> int:
         proc.wait(timeout=cfg["timeout_s"])
         state = "done"                     # settled below, once the stream is drained
     except subprocess.TimeoutExpired:
-        kill_tree(proc.pid)
+        ended += kill_tree(proc.pid)
         state = "timeout"
     except KeyboardInterrupt:
-        kill_tree(proc.pid)
+        ended += kill_tree(proc.pid)
         state = "stopped"
     try:
         proc.wait(timeout=30)
     except subprocess.TimeoutExpired:
-        kill_tree(proc.pid)
+        ended += kill_tree(proc.pid)
     for t in threads:
         t.join(timeout=10)
+    if ended:
+        with open(log_path, "a", encoding="utf-8", newline="\n") as log:
+            log.write(scrub(f"{time.strftime('%H:%M:%S')} {ended_line(ended)}", key) + "\n")
     if state == "done":
         state = classify_end(proc.returncode, summary, list(tail))
     latest = load_run(home, stem) or rec
@@ -1796,7 +1808,9 @@ def execute_visible(home: Path, stem: str, cfg: dict, slot_path) -> int:
             continue
     state, why, kill = verdict
     if kill and proc.poll() is None:
-        kill_tree(proc.pid)
+        ended = kill_tree(proc.pid)
+        if ended:
+            note(ended_line(ended))
     latest = load_run(home, stem) or rec
     if latest.get("stop_requested") and state != "done":
         state, why = "stopped", why or "stop requested"
@@ -2024,7 +2038,11 @@ def cmd_stop(args) -> int:
     save_run(home, stem, rec)
     child = rec.get("child_pid")
     if isinstance(child, int) and record_alive({"pid": child, "start": rec.get("child_start")}):
-        kill_tree(child)
+        born = str(rec.get("child_start") or "")
+        ended = kill_tree(child, int(born) if born.isdigit() else None)
+        if ended and rec.get("log"):
+            with contextlib.suppress(OSError), open(rec["log"], "a", encoding="utf-8", newline="\n") as log:
+                log.write(f"{time.strftime('%H:%M:%S')} stop: {ended_line(ended)}\n")
     if st == "lost":
         rec.update(state="stopped", ended=time.time())
         save_run(home, stem, rec)

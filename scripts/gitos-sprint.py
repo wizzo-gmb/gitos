@@ -108,7 +108,7 @@ from gitos_supervisor import (  # noqa: E402,F401  (the core's names: this drive
     HARNESS_PREFIXES, HOOK_SCRIPTS_MARK, KEEP_ENV, KEY_GAP_SECONDS, LOCK_SUFFIX, LOCK_WAIT_S, LOG_NAME_MAX, LONG_WINDOW,
     MIN_WINDOW, PARSE_TRIES, PLAIN_WINDOW, POLL_SECONDS, QUIET_CAP_SECONDS, QUIET_SECONDS, REMOVE_TRIES, SHARED_TRIES, STOP_IDS,
     _k32, add_session_options, add_window_option, ceiling_model, check_session_args, claude_in_dir, claude_in_path,
-    claude_json_path, claude_known_folders, claude_not_found, claude_on_path, close_session, console_send, descendants,
+    claude_json_path, claude_known_folders, claude_not_found, claude_on_path, close_session, console_send, descendants, ended_text,
     env_lookup, exit_signals, expand_vars, file_guard, find_claude, home_file, hook_commands, hook_problem, is_trusted,
     kill_tree, launch_problems, lead_without_worker, load_json, lock_record, log_name_hash, mid_turn, model_family,
     model_problems, model_window, optimization_engine, own_start, parse_signal, parse_tokens, path_advisory_line, path_entries,
@@ -1096,12 +1096,12 @@ class Ops(sup.Ops):
         try:
             out, _ = proc.communicate(timeout=timeout_s)
         except subprocess.TimeoutExpired:
-            self.kill_tree(proc.pid)
+            ended = self.kill_tree(proc.pid) or []
             try:
                 out, _ = proc.communicate(timeout=10)
             except subprocess.SubprocessError:
                 out = ""
-            return False, f"timed out after {timeout_s:g} s", guard_tail(out)
+            return False, f"timed out after {timeout_s:g} s" + (f" (ended {ended_text(ended)})" if ended else ""), guard_tail(out)
         return proc.returncode == 0, f"exit {proc.returncode}", guard_tail(out)
 
     def cost(self, sessions: list) -> str:
@@ -1821,8 +1821,9 @@ class Sprint:
         try:
             if proc is None or proc.poll() is not None:
                 return
-            self.ops.kill_tree(proc.pid)
-            msg = "the driver left with its session still running: the session's process tree was ended"
+            ended = self.ops.kill_tree(proc.pid) or []
+            msg = ("the driver left with its session still running: the session's process tree was ended"
+                   + (f" ({ended_text(ended)})" if ended else ""))
             slog.add_record(self.home, "error", msg, sid=self.sid)
             self.ops.say(f"sprint: {msg}")
         except Exception:

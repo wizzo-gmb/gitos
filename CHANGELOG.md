@@ -22,6 +22,13 @@ version exists in the range `(min_compatible_engine, target_version]`.
 
 ---
 
+## v1.07 — 2026-12-22
+breaking: no
+
+- A forced end takes only processes created after their parent, compared again as each is ended, and is logged: a reused number no longer ends an unrelated program (WO-263)
+
+---
+
 ## v1.06 — 2026-12-22
 breaking: no
 

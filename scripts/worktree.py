@@ -208,14 +208,18 @@ KILL_WAIT_S = 5               # after a timeout kills a process tree: how long i
 
 # ------------------------------------------------------------------------------------- git
 def _kill_tree(proc):
-    """Kill `proc` and everything below it: `taskkill /T /F` on Windows (a grandchild that holds the output pipes would otherwise keep a
-    wait for the output going), the process group elsewhere (`proc` was started as its own group)."""
+    """Kill `proc` and everything below it (a grandchild that holds the output pipes would otherwise keep a wait for the output going):
+    on Windows `compact_restore.end_tree`, which never goes by parent number alone, and each one ended is named on stderr; the process
+    group elsewhere (`proc` was started as its own group)."""
     try:
         if sys.platform == "win32":
-            subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True, timeout=KILL_WAIT_S)
+            cr = _cr()
+            ended = cr.end_tree(proc.pid)
+            if ended:
+                print(f"worktree.py: {time.strftime('%H:%M:%S')} ended a command and what it started: {cr.ended_text(ended)}", file=sys.stderr)
         else:
             os.killpg(proc.pid, 9)
-    except (OSError, subprocess.SubprocessError):
+    except (OSError, ImportError):
         pass
     try:
         proc.kill()

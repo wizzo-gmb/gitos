@@ -187,7 +187,7 @@ A rotation never cuts off a live subagent, and it hands the background work over
   model and effort, briefed with the order plus what the branch already holds; any other subagent row is **stale** and goes to the
   board as a card (the plan does it with `--card`, and the driver does); a watcher restarts only if its target (`pid:N`,
   `order:WO-N`, `branch:NAME` in its `still valid if`) still runs; a run is followed, never restarted.
-- **What survives a close.** The close ends the session's process tree (`taskkill /T /F`), so a plain background shell of the
+- **What survives a close.** The close ends the session's process tree (each process made after its parent, never by parent number alone), so a plain background shell of the
   session dies with it. Shown with a real session on the installed client: a run whose starter process exits after starting it
   survives, which is how `gitos-sprint.py --window` (a new console) and `local_dispatch.py run --detach` start theirs; the same
   sprint started in the session's own shell dies with it, and the sprint driver says so when it finds the session's marker.

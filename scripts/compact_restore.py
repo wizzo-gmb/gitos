@@ -1438,6 +1438,31 @@ def pid_alive(pid) -> bool:
     return True
 
 
+def _win_process(pid, access):
+    """(kernel32, a handle on process `pid` with `access`, or None when it cannot be opened). The caller closes the handle."""
+    import ctypes
+    from ctypes import wintypes
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.OpenProcess.restype = wintypes.HANDLE
+    k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    k32.GetProcessTimes.restype = wintypes.BOOL
+    k32.GetProcessTimes.argtypes = [wintypes.HANDLE] + [ctypes.POINTER(wintypes.FILETIME)] * 4
+    k32.TerminateProcess.restype = wintypes.BOOL
+    k32.TerminateProcess.argtypes = [wintypes.HANDLE, wintypes.UINT]
+    k32.CloseHandle.argtypes = [wintypes.HANDLE]
+    return k32, k32.OpenProcess(access, False, pid)
+
+
+def _win_created(k32, handle):
+    """The creation time (FILETIME) of the process `handle` is open on, as a number; None when it cannot be read."""
+    import ctypes
+    from ctypes import wintypes
+    created, left, kernel, user = (wintypes.FILETIME() for _ in range(4))
+    if not k32.GetProcessTimes(handle, ctypes.byref(created), ctypes.byref(left), ctypes.byref(kernel), ctypes.byref(user)):
+        return None
+    return (created.dwHighDateTime << 32) | created.dwLowDateTime
+
+
 def process_start(pid) -> str:
     """When the process with this pid started, as an opaque string that is the same for as long as that process runs and differs
     for the next process that gets the pid: the creation time (`GetProcessTimes`) on Windows, field 22 of `/proc/<pid>/stat`, else
@@ -1445,22 +1470,12 @@ def process_start(pid) -> str:
     if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0:
         return ""
     if sys.platform == "win32":
-        import ctypes
-        from ctypes import wintypes
-        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
-        k32.OpenProcess.restype = wintypes.HANDLE
-        k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
-        k32.GetProcessTimes.restype = wintypes.BOOL
-        k32.GetProcessTimes.argtypes = [wintypes.HANDLE] + [ctypes.POINTER(wintypes.FILETIME)] * 4
-        k32.CloseHandle.argtypes = [wintypes.HANDLE]
-        h = k32.OpenProcess(0x1000, False, pid)          # PROCESS_QUERY_LIMITED_INFORMATION
+        k32, h = _win_process(pid, 0x1000)               # PROCESS_QUERY_LIMITED_INFORMATION
         if not h:
             return ""
         try:
-            created, left, kernel, user = (wintypes.FILETIME() for _ in range(4))
-            if not k32.GetProcessTimes(h, ctypes.byref(created), ctypes.byref(left), ctypes.byref(kernel), ctypes.byref(user)):
-                return ""
-            return str((created.dwHighDateTime << 32) | created.dwLowDateTime)
+            made = _win_created(k32, h)
+            return "" if made is None else str(made)
         finally:
             k32.CloseHandle(h)
     try:
@@ -1487,6 +1502,83 @@ def record_alive(rec) -> bool:
         return True
     now = process_start(pid)
     return not now or now == start
+
+
+# A parent number alone proves no parentage: Windows keeps it after the parent ends and gives it to a later process, so a walk by
+# number takes an old, unrelated process for a child of the new one. `taskkill /T` walks by number alone. Everything that ends a
+# process tree goes through these.
+def process_created(pid):
+    """When the process with this pid was created, as a number (`process_start`'s one source, so two of them compare); None when it
+    cannot be read."""
+    text = process_start(pid)
+    if text.isdigit():
+        return int(text)
+    try:
+        return int(time.mktime(time.strptime(text, "%a %b %d %H:%M:%S %Y")))      # the `ps -o lstart=` form
+    except (ValueError, OverflowError):
+        return None
+
+
+def real_descendants(pid, table, born=None, created=process_created):
+    """{pid: (image name, creation time)} of the processes below `pid` in `table` ({pid: (parent pid, image name)}) that are really
+    its own, each after its parent. A child was created at or after its parent (`born`: `pid`'s own creation time, read when not
+    given); one whose creation time cannot be read is left out, with what hangs below it. Times are read for candidates only."""
+    found, todo = {}, [(pid, created(pid) if born is None else born)]
+    while todo:
+        cur, since = todo.pop(0)
+        if since is None:
+            continue
+        for p, (parent, name) in table.items():
+            if parent == cur and p != pid and p not in found:
+                made = created(p)
+                if made is not None and made >= since:
+                    found[p] = (name, made)
+                    todo.append((p, made))
+    return found
+
+
+def end_process(pid, born=None):
+    """End process `pid` only while it is still the one created at `born`, compared here, right before the end (on Windows on the
+    same handle that ends it, so nothing can take the number in between). `born` None: the caller started or recorded this very
+    process. -> True when it was told to end."""
+    if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0:
+        return False
+    if sys.platform != "win32":
+        if born is not None and process_created(pid) != born:
+            return False
+        try:
+            os.kill(pid, 9)
+        except OSError:
+            return False
+        return True
+    k32, h = _win_process(pid, 0x1001)                   # PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION
+    if not h:
+        return False
+    try:
+        if born is not None and _win_created(k32, h) != born:
+            return False
+        return bool(k32.TerminateProcess(h, 1))
+    finally:
+        k32.CloseHandle(h)
+
+
+def end_tree(pid, born=None, table=None, created=process_created):
+    """End `pid` and the processes really below it (`real_descendants`), each compared again right before its end. `born`: the
+    creation time the caller recorded for `pid`, and then nothing is ended when the number is no longer that process's; None: the
+    caller holds the process it started, so the number is its own. -> [(pid, image name)] of those ended."""
+    if born is not None and created(pid) != born:
+        return []
+    table = process_table() if table is None else table
+    since = created(pid) if born is None else born
+    below = real_descendants(pid, table, since, created) if since is not None else {}
+    order = [(pid, table.get(pid, (0, "?"))[1], since)] + [(p, name, made) for p, (name, made) in below.items()]     # parents first
+    order.sort(key=lambda e: e[0] == os.getpid())        # a caller inside the tree goes last, so that the rest are still ended
+    return [(p, name) for p, name, made in order if end_process(p, made)]
+
+
+def ended_text(ended):
+    """The log form of `end_tree`'s result: `<pid> <image name>, ...` (the record it goes into carries the time)."""
+    return ", ".join(f"{p} {name}" for p, name in ended)
 
 
 def load_json(path):
@@ -1568,12 +1660,13 @@ def driver_gone():
     return raw.isdigit() and int(raw) > 0 and not pid_alive(int(raw))
 
 
-def session_tree(table, driver_pid, me):
+def session_tree(table, driver_pid, me, created=process_created):
     """(the session's root pid, [every pid to end]) found from this hook process `me` by walking up the parents. The root is the process
     whose recorded parent IS `driver_pid` (a dead driver's children keep its pid as their parent, the driver itself is no longer in the
     table). Any other ending of the walk is no session of this driver and ends nothing: (None, []): a parent that is gone but is not the
     driver, a parent that is a system pid (`<= 4`), a loop, or more than `ANCESTOR_CAP` levels. A live parent that is not the driver is
-    walked through (the shell and the client sit between the hook and the root)."""
+    walked through (the shell and the client sit between the hook and the root). A link holds only when the parent was created at or
+    before its child (`created`), on the way up and on the way down (`real_descendants`): a number alone may be a later process's."""
     if not isinstance(driver_pid, int) or driver_pid <= 4:
         return None, []
     root, seen = me, {me}
@@ -1583,18 +1676,27 @@ def session_tree(table, driver_pid, me):
             break
         if parent in seen or parent not in table or parent <= 4:
             return None, []
+        since, made = created(parent), created(root)
+        if since is None or made is None or since > made:
+            return None, []
         seen.add(parent)
         root = parent
     else:
         return None, []
-    below, todo = {root}, [root]
-    while todo:
-        cur = todo.pop()
-        for pid, (ppid, _) in table.items():
-            if ppid == cur and pid not in below:
-                below.add(pid)
-                todo.append(pid)
+    below = {root, *real_descendants(root, table, created=created)}
     return root, sorted(below - {me})
+
+
+def _log_orphan_end(names):
+    """One line of the sprint's log naming what the hook is about to end: written first, the client that runs this hook is among
+    them. Never raises."""
+    try:
+        home = os.environ.get(SPRINT_HOME_ENV, "")
+        if home and Path(home).is_dir():
+            _sibling("sprint_log").add_record(Path(home), "error", "the driver is gone: ending its session's processes: "
+                                              + ended_text(names), sid=sprint_id())
+    except Exception:
+        pass
 
 
 def end_orphan_session():
@@ -1607,17 +1709,20 @@ def end_orphan_session():
         table = process_table()
         if me not in table:
             return True
-        root, victims = session_tree(table, driver, me)
+        seen = {}
+
+        def created(pid):                                 # one read each: the end compares against what the walk judged
+            if pid not in seen:
+                seen[pid] = process_created(pid)
+            return seen[pid]
+
+        root, victims = session_tree(table, driver, me, created)
         if root is None:
             return True
-        if sys.platform == "win32" and victims:
-            subprocess.run(["taskkill", "/F", *[a for pid in victims for a in ("/PID", str(pid))]], capture_output=True, timeout=30)
-        else:
-            for pid in victims:
-                try:
-                    os.kill(pid, 9)
-                except OSError:
-                    pass
+        if victims:
+            _log_orphan_end([(pid, table[pid][1]) for pid in victims])
+        for pid in victims:
+            end_process(pid, created(pid))
         return True
     except BaseException:
         return False

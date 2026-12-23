@@ -111,6 +111,7 @@ def check_session_args(ap: argparse.ArgumentParser, a: argparse.Namespace) -> No
 
 pid_alive = compact_restore.pid_alive            # liveness lives in compact_restore.py: worktree.py's lock and the canary read it too
 process_start, record_alive = compact_restore.process_start, compact_restore.record_alive
+process_created, ended_text = compact_restore.process_created, compact_restore.ended_text     # what may be ended, and its log form
 
 
 def utc_stamp() -> str:
@@ -812,7 +813,7 @@ def process_table() -> dict:
 
 
 def descendants(pid: int, table: dict) -> dict:
-    """{pid: image name} of every process below `pid` in a process table."""
+    """{pid: image name} of every process below `pid` in a process table, by parent number alone: never a list to end (`kill_tree`)."""
     found: dict = {}
     todo = [pid]
     while todo:
@@ -824,20 +825,16 @@ def descendants(pid: int, table: dict) -> dict:
     return found
 
 
-def kill_tree(pid: int) -> None:
-    if sys.platform == "win32":
-        subprocess.run(["taskkill", "/T", "/F", "/PID", str(pid)], capture_output=True)
-        return
-    for p in [*descendants(pid, process_table()), pid]:
-        try:
-            os.kill(p, 9)
-        except OSError:
-            pass
+def kill_tree(pid: int, born: "int | None" = None) -> list:
+    """End `pid` and what is really below it (`compact_restore.end_tree`: never by parent number alone). `born` is the creation time
+    the caller recorded for `pid`; without it the caller holds the process. -> [(pid, image name)] ended."""
+    return compact_restore.end_tree(pid, born)
 
 
-def survivors_of(snapshot: dict, table: dict) -> dict:
-    """The processes of `snapshot` ({pid: name}) still in `table` under the same name (a reused pid is not one)."""
-    return {p: n for p, n in snapshot.items() if p in table and table[p][1] == n}
+def survivors_of(snapshot: dict, table: dict, born: dict, created=process_created) -> dict:
+    """The processes of `snapshot` ({pid: name}) still in `table` under the same name and the creation time `born` holds for them
+    (a reused pid is not one, whatever it runs)."""
+    return {p: n for p, n in snapshot.items() if p in table and table[p][1] == n and created(p) == born[p]}
 
 
 # ------------------------------------------------------------------------------------------------ the loop's seams
@@ -867,11 +864,14 @@ class Ops:
         time.sleep(KEY_GAP_SECONDS)
         console_send("", enter=True)
 
-    def kill_tree(self, pid: int) -> None:
-        kill_tree(pid)
+    def kill_tree(self, pid: int, born: "int | None" = None) -> list:
+        return kill_tree(pid, born)
 
     def table(self) -> dict:
         return process_table()
+
+    def created(self, pid: int) -> "int | None":
+        return process_created(pid)
 
     def mtime(self, path: Path) -> "float | None":
         try:
@@ -924,8 +924,12 @@ def mid_turn(transcript: "Path | None", ops: Ops, quiet: float = QUIET_SECONDS) 
 def close_session(proc, ops: Ops, wait_s: float = EXIT_WAIT_SECONDS, transcript: "Path | None" = None) -> dict:
     """Close the session: `/exit` into the console, up to `wait_s` for it to leave, else kill its process tree; then check
     that nothing it started is left (killing what is). A session that is mid-turn (its `transcript` not quiet) is not
-    typed into: it goes straight to the kill. -> {method, seconds, survivors: {pid: name}}."""
-    before = descendants(proc.pid, ops.table())
+    typed into: it goes straight to the kill. What was ended by force is named at the end of `method`, which every driver logs.
+    -> {method, seconds, survivors: {pid: name}}."""
+    created = getattr(ops, "created", process_created)
+    mine = compact_restore.real_descendants(proc.pid, ops.table(), created=created)     # named now: the root may be gone later
+    before, born = {p: n for p, (n, _) in mine.items()}, {p: t for p, (_, t) in mine.items()}
+    ended = []
     t0 = ops.now()
     if proc.poll() is not None:
         method = "already-exited"
@@ -939,8 +943,8 @@ def close_session(proc, ops: Ops, wait_s: float = EXIT_WAIT_SECONDS, transcript:
             while proc.poll() is None and ops.now() - t0 < wait_s:
                 ops.sleep(0.25)
         if proc.poll() is None:
-            ops.kill_tree(proc.pid)
-            method = "taskkill-/T-/F" + (" (session mid-turn, /exit not typed)" if busy else "")
+            ended += ops.kill_tree(proc.pid) or []
+            method = "tree-kill" + (" (session mid-turn, /exit not typed)" if busy else "")
             for _ in range(20):
                 if proc.poll() is not None:
                     break
@@ -949,15 +953,17 @@ def close_session(proc, ops: Ops, wait_s: float = EXIT_WAIT_SECONDS, transcript:
             method = "graceful-/exit"
     left = {}
     for _ in range(12):
-        left = survivors_of(before, ops.table())
+        left = survivors_of(before, ops.table(), born, created)
         if not left:
             break
         ops.sleep(0.25)
     for pid in left:
-        ops.kill_tree(pid)
+        ended += ops.kill_tree(pid, born[pid]) or []
     if left:
         ops.sleep(1.0)
-        left = survivors_of(before, ops.table())
+        left = survivors_of(before, ops.table(), born, created)
+    if ended:
+        method += f"; ended {ended_text(ended)}"
     return {"method": method, "seconds": round(ops.now() - t0, 1), "survivors": left}
 
 
@@ -1552,8 +1558,9 @@ class ManagedWindow:
         proc, self.live = self.live, None
         try:
             if proc is not None and proc.poll() is None:
-                self.ops.kill_tree(proc.pid)
-                self.log("error", "the driver left with its session still running: the session's process tree was ended")
+                ended = self.ops.kill_tree(proc.pid) or []
+                self.log("error", "the driver left with its session still running: the session's process tree was ended"
+                         + (f" ({ended_text(ended)})" if ended else ""))
         except Exception:
             pass
 
@@ -1976,7 +1983,12 @@ def stop_driver(home: Path, role: str, target: "str | None" = None, pid: "int | 
                 return _result(False, role, chosen, f"nothing was typed: {why}")
             how = "exit-typed"
     if how == "kill":
-        (kill or kill_tree)(int(lock["pid"]))
+        if kill:
+            kill(int(lock["pid"]))
+        else:                                                   # the lock's own start time: the number must still be that driver's
+            ended = kill_tree(int(lock["pid"]), int(lock["start"]) if str(lock.get("start") or "").isdigit() else None)
+            if ended:
+                managed_log(home, lock_role, "stop", f"ended the {role} window's process tree: {ended_text(ended)}")
     gone = wait_window(home, lock_role, False, wait, sleep, clock)
     path = compact_restore.managed_file(home, "LOCK", lock_role)
     holder = lock_record(path)
