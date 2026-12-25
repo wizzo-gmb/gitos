@@ -4,8 +4,8 @@ An operating method for AI coding agents on projects that run for months. Instal
 
 gitos gives a repository a work ledger (its tasks, kept as files), a long-term memory, five roles with written boundaries, and a
 local page where the owner follows the work and makes the decisions. One orchestrator holds the plan. Short-lived workers make the
-changes, each in its own git worktree. Work is recorded as finished once the orchestrator has read the change and you have
-accepted it.
+changes, each in its own git worktree. Outside an unattended run, work is recorded as finished once the orchestrator has read the
+change and you have accepted it.
 
 ![The owner board: orders by state, their slices, and the share of each severity](.github/readme/board.png)
 
@@ -52,8 +52,9 @@ come first. Then say what you want built or fixed. The orchestrator writes it up
 builds it, the orchestrator checks the diff, and the result waits for you to accept or send back.
 
 **What it adds to your repository.** A `.gitos/` folder (ledger, memory, board), a block in `CLAUDE.md`, hooks in
-`.claude/settings.json` and agent definitions in `.claude/agents/`. It is set up only after you confirm the project root, and it
-overwrites no existing state. A directory without git is initialised first. `.gitos/` is committed with your code, so in a public
+`.claude/settings.json`, agent definitions in `.claude/agents/` and a few lines in `.gitignore`. It also adds a pointer to Claude
+Code's memory for the project. It is set up only after you confirm the project root, and it
+overwrites no existing state. A directory without git is initialised during setup. `.gitos/` is committed with your code, so in a public
 repository it is public.
 
 ## The method
@@ -77,10 +78,10 @@ title: Retry a failed alert delivery
 ## Objective
 An alert whose delivery fails is retried three times, then reported.
 
-## Evidence
-`deliver.py:88` catches the timeout and returns success. Two alerts were lost on 3 March.
+## Part-0 probe
+Confirm that `deliver.py:88` catches the timeout and returns success. Two alerts were lost on 3 March.
 
-## Scope
+## Proposed fix scope
 `deliver.py`, `tests/test_deliver.py`
 
 ## Acceptance
@@ -165,7 +166,7 @@ judgment. [Memory](references/brain-schema.md) · [Upkeep](references/upkeep.md)
 
 ### Drift detection
 
-Every reply opens with a line naming the role and the current work. A missing or wrong line tells you the session has lost its
+The agent is told to open every reply with a line naming the role and the current work. A missing or wrong line tells you the session has lost its
 instructions. Separately, a read-only check compares the ledger, the memory, the worktrees and the saved state with what is on disk,
 and reports the differences. [Canary](references/canary.md)
 
@@ -238,7 +239,7 @@ Code enforces some of the method. The rest is written instruction, which an agen
 |---|---|
 | The saved state is printed back to the agent after a compaction | Roles stay inside their boundaries |
 | In a slice's worktree, the edit tools refuse the order and the other slices' files | A worker changes only the files its order names |
-| A subagent dispatch without a stated model and effort is refused (workflow agents are not covered) | The orchestrator reads the diff before accepting it |
+| A subagent dispatch without a stated model and effort is refused (forks and workflow agents are not covered, and a model with no effort setting needs only the model) | The orchestrator reads the diff before accepting it |
 | An edited card voids its answer, and an approval a tool claims is used once | Outward actions wait for the owner |
 | The cleanup command keeps a worktree that is unmerged or has changes | Checks are shown to fail before they are trusted |
 
@@ -247,7 +248,7 @@ Code enforces some of the method. The rest is written instruction, which an agen
 - The board listens on the local machine. It is not a security boundary against programs running as you.
 - The evidence comes mainly from one project with one main operator. There is no controlled comparison with an agent working without
   gitos.
-- It uses more tokens than a single session: each order starts a fresh worker, and the orchestrator reads the result again. For a
+- It uses more tokens than a single session: each order normally starts a fresh worker, and the orchestrator reads the result again. For a
   single fix it is more process than the work needs.
 
 ## Built with itself
