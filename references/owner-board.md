@@ -156,7 +156,7 @@ changed after your answer", `approved()` refuses it and Copy skips it.
 The board page is an app under `<home>/board/ui/`: a sidebar (the engine's views, then the repo's own), the order detail
 as a drawer over the whole window (while it is open the sidebar and the top bar are behind it, and a click outside closes
 it), a command palette (Ctrl or Cmd-K) and shortcuts (`?` lists them). Addresses are
-hashes, so a link and the back button work: `#/work/list`, `#/work/board`, `#/work/graph`, `#/sprints`, `#/decisions`,
+hashes, so a link and the back button work: `#/dashboard`, `#/work/list`, `#/work/board`, `#/work/graph`, `#/sprints`, `#/decisions`,
 `#/loose-ends`, `#/order/153` (the drawer; it opens any resolved order, also one older than the newest 20 the lists keep, with
 its files as written and no actions) and `#/repo/<name>` (a repo's view). It runs in light and dark, down to a phone
 width, and everything is reachable from the keyboard.
@@ -166,6 +166,22 @@ An opened order has two views. *Summary* shows acceptance, dependencies, slices 
 work-order file from its first section on, formatted, and each slice opens to its own file. A file with no `##` section is
 shown whole, the file's path and its copy button sit under both views, and a file the board would not read says why.
 
+- **Dashboard** (`#/dashboard`, above *Work*; in a hub it follows the selected repo): figures computed from what the home records,
+  never estimated; each panel states its n and period. The strip: open orders (parked ones not counted), resolved all time (the
+  files in `resolved/`), resolved in the last 30 days, median days from opened to resolved over the last 30 resolved, slices
+  landed of those in open orders (dropped ones left out), loose ends (`loose-ends.md`), cards that need you, and the median time
+  from your answer to the card's close (cards closed in 30 days). The panels: orders resolved per week for the last 12 weeks
+  (weeks start on Monday; only weeks the ledger's history covers); open orders by days open; open and parked orders by severity;
+  dispatches by tier (the record of allowed dispatches the canary reads, with `model-optimization.json` naming the tiers);
+  rotations per managed window (`managed/log-<role>.jsonl`) and orders taken and landed per sprint log (`sprint/`, its
+  `archive/` and named sprints: `start` and `done` records); cards asked, answered and closed in 30 days with the spread of
+  answer to close. **Dates come from git**: an order is opened at the first commit that holds its file and resolved at the commit
+  that moved it under `resolved/`. An order already in the ledger's first commit has no opened date (already resolved there, no
+  resolved date either), and an uncommitted change has none yet: the figures that need the date leave such orders out and say how
+  many. A home with no usable history (not committed to git, or a shallow clone) shows the dated figures as absent with the
+  reason, not a count. A panel whose source the home lacks is not drawn, a figure that cannot be given reads `n/a` (never 0),
+  and a line at the foot says which panel is missing and why. Test run time by area is not shown: an ordinary home keeps no
+  record of check runs with times.
 - **Work**: the **list** (sort, filter by severity and status, search; slices done of total per order), the **board**
   (a strip counting all open and parked orders by state, and the loose ends; columns in progress, awaiting accept, can start,
   waiting, held, parked; an order card shows its slices; under the columns an **Orders** table of the orders the filter lists,
@@ -261,6 +277,7 @@ and scroll position, an open drawer and the filters stay (a filter is kept in th
 | `GET /api/state` | the whole state as JSON |
 | `GET /api/order?id=NNN[&tab=T]` | one order as written: `{"id", "files": [{"key", "title", "text", "error"?}]}`, the order first (`key` `order`), then a folder order's slices (`S1`, ...); found in `work-orders/`, then `resolved/`. The client names a number, never a path. A file is read only when its resolved path is inside that repo's `work-orders/`: a symbolic link or junction leading elsewhere, or a file that has a second hard link, is an entry with `error` and no text; a refused `slices` folder is one entry with key `slices`. `title` is from the file name (a folder order's own entry takes the folder's name; a refused `order` entry's is `WO-NNN`). No token, as `/api/state`; on a hub `tab` picks the repo |
 | `GET /api/events` | `text/event-stream`: a `state` event (the whole state, its version as the event id) when anything changes, a comment every 15 s of quiet. `EventSource` reconnects by itself and sends `Last-Event-ID`. At most 16 streams are open; the 17th gets 503 |
+| `GET /api/stats[?tab=T]` | the dashboard's figures, computed on request and kept until the state, `HEAD`, the logs or the hour change; read only, `tab` is the only query (never a path), each git call limited to 10 s, a result with a failed part not kept. A part the home has no source for is `{"absent": why}`, one whose reader failed also has `failed` |
 | `GET /api/identity` | the `board_id`, home path and the `BOARD_VERSION` served, for `ensure` |
 | `POST /api/answer`, `/api/action`, `/api/note` | the owner's answer, action and note, with the checks in *Security* |
 

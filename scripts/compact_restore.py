@@ -202,6 +202,17 @@ def compactions(root, session_id):
         return 0
 
 
+def count_root(payload, root=None):
+    """The root a session's compaction count is kept under: in a plain window the project's (`project_home`), as its hold record,
+    else `root` (the call's folder)."""
+    if not managed_role() and not in_sprint():
+        with contextlib.suppress(OSError, ValueError):
+            found = project_home(payload)
+            if found is not None:
+                return found[1]
+    return root
+
+
 def _tokens(text):
     """`400000`, `400k` or `1m` as a token count, else 0."""
     m = re.fullmatch(r"(\d+)([km]?)", str(text).strip().lower())
@@ -286,7 +297,7 @@ def plain_measure(payload, home, root):
     """What a plain window's rotation is judged on -> (compactions, context tokens or None, window or 0, its source, due). Nothing is
     read before ROTATE_AT compactions; due at ROTATE_PERCENT of a known window after that, and from ROTATE_DUE_AT compactions on."""
     session = payload.get("session_id")
-    count = compactions(root, session if isinstance(session, str) else "")
+    count = compactions(count_root(payload, root), session if isinstance(session, str) else "")
     if count < ROTATE_AT:
         return count, None, 0, "", False
     path = payload.get("transcript_path")
@@ -837,7 +848,7 @@ def note_prompt(home, role, payload):
     that this hook runs) and records, as `COUNTED`, that the window's own client can be counted. A prompt of another session moves the
     record to it when both that prompt and the first one could count the client (`/branch` fires no `SessionStart` this hook takes);
     any other leaves the window in doubt. A prompt of the session on record ends its turn stamp and, when typed, is kept. A scheduled
-    wake's prompt is submitted bare: it is told by the wakes the last turn end listed."""
+    wake's prompt is submitted bare: it is told by the wakes the last turn end listed. -> True when the prompt is such a wake's."""
     session, prompt = payload.get("session_id"), payload["prompt"]
     if not isinstance(session, str) or not session or not managed_driver_alive() or nested_run(home, role):
         return
@@ -862,6 +873,9 @@ def note_prompt(home, role, payload):
     with contextlib.suppress(OSError, ValueError):
         if not woke(prompt, stamp.get("crons")):
             keep_typed(home, role, prompt)
+            return False
+        return True
+    return False
 
 
 def doubt_session(home, role, session):
@@ -1264,10 +1278,12 @@ def status_line(payload, now=None):
         if not isinstance(payload, dict) or in_sprint():
             return None
         found = locate(payload)
+        role = managed_role()
+        if not role:
+            found = project_home(payload) or found      # a plain window's line is its project's, as its hold record is
         if found is None:
             return None
         home, root = found
-        role = managed_role()
         if role:
             pending = managed_file(home, "ROTATE-PENDING", role)
             if not pending.is_file() or managed_file(home, "ROTATE", role).exists() or not managed_driver_alive():
@@ -2947,6 +2963,10 @@ def build_output(payload):
     cleared = source == "clear"
     found = locate(payload)
     if found is None:
+        kept = None if source in ("clear", "resume") else count_root(payload)
+        if kept is not None:          # a plain window whose call is outside any home: the compaction is still its project's
+            session = payload.get("session_id")
+            bump_count(kept, session if isinstance(session, str) else "")
         return None
     home, root = found
     if source in ("clear", "resume"):
@@ -3009,7 +3029,7 @@ def build_output(payload):
     count = 0
     if not cleared:
         session = payload.get("session_id")
-        count = bump_count(root, session if isinstance(session, str) else "")
+        count = bump_count(count_root(payload, root), session if isinstance(session, str) else "")
         tail.append(f"Compaction count for this session: {count}.")
     if count >= ROTATE_DUE_AT and not sprint:
         tail.append(f"This is the third compaction or later in this window: a rotation is due now, whatever the context size; the Stop hook says so "
@@ -3220,6 +3240,7 @@ def plain_notice(payload, home, root, message, clean):
     Neither is said while the operator's `hold rotation` stands."""
     if managed_role() or in_sprint() or plain_held_until(payload, root):
         return None
+    home = (project_home(payload) or (home, root))[0]     # the window size and the RESUME.md named are the project's, as the count is
     count, tokens, window, source, due = plain_measure(payload, home, root)
     if due:
         over = bool(window) and tokens is not None and tokens * 100 >= window * ROTATE_PERCENT
@@ -3497,7 +3518,8 @@ def plain_hold_output(payload):
 def managed_prompt_output(payload):
     """The `UserPromptSubmit` JSON for a prompt typed in a managed window, or None for no output. Only the window whose GITOS_MANAGED_ROLE
     names the role is touched, and only its own flag: the operator typing `quiet` sets it (and the directive is given); any other typed
-    prompt clears it; the driver's own prompts (DRIVER_PROMPT) and a message another session sent (`is_inbound_message`) leave it as it is and, when it is set, carry the directive again, which is
+    prompt clears it; the driver's own prompts (DRIVER_PROMPT), a message another session sent (`is_inbound_message`), an agent's or
+    task's report (NOT_TYPED) and a scheduled wake leave it as it is and, when it is set, carry the directive again, which is
     how a fresh session after a rotation is quiet. An unmanaged window, a sprint session and a payload with no text touch nothing."""
     role = managed_role()
     if not role or in_sprint() or not isinstance(payload, dict) or not isinstance(payload.get("prompt"), str):
@@ -3507,7 +3529,7 @@ def managed_prompt_output(payload):
         return None
     home = found[0]
     prompt = payload["prompt"]
-    note_prompt(home, role, payload)
+    wake = note_prompt(home, role, payload)
     if managed_driver_alive() and (foreign_session(home, role, payload.get("session_id")) or nested_run(home, role)):
         return None
     if prompt.startswith(DRIVER_PROMPT) or is_inbound_message(prompt):
@@ -3531,9 +3553,10 @@ def managed_prompt_output(payload):
             f"gitos compact_restore: {text}. Reply with one short line saying so; the rotation itself is asked for at the end of this turn." if ok else
             f"gitos compact_restore: {text}. Reply with one short line saying so.")}}, ensure_ascii=False)
     else:
-        if is_quiet(home, role):
+        typed = not (wake or prompt.lstrip().startswith(NOT_TYPED))     # a report or a scheduled wake is not the operator typing
+        if typed and is_quiet(home, role):
             set_quiet(home, role, False)
-        quiet = False
+        quiet = not typed and is_quiet(home, role)
     if not quiet:
         return None
     return json.dumps({"hookSpecificOutput": {"hookEventName": PROMPT_EVENT, "additionalContext": quiet_text(role)}}, ensure_ascii=False)

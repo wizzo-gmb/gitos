@@ -38,6 +38,9 @@ The figures that decide whether sections 3 and 4 pay for themselves, each readab
 
 A land gate of minutes with few refusals: stop here. Sections 3 and 4 are work you do not need.
 
+Measure what you would buy, too. Before a gate moves to more parallel jobs, a RAM disk or a second machine, time
+one of its stages both ways and compare the reds as well as the seconds.
+
 ## 3. The standard remedies
 
 A checklist a repo ticks, cheapest first:
@@ -90,7 +93,8 @@ not covered by such a key; say so in the script and rely on the cadence run.
 fixed port, a named pipe, a shared database, a GPU, fixed temp paths. That is a diagnosis, not only a trap:
 capacity then comes from a second machine, or from isolating the tests, not from more parallel jobs on one
 machine. Once the land gate leaves the merge lock it must stay one at a time: give it a gate queue of its
-own, not the merge lock. The merge lock serialises lands; it was never a machine lease.
+own, not the merge lock. The merge lock serialises lands; it was never a machine lease. One gate at a time is
+still a queue: the pattern removes wasted and repeated gates, it does not shorten the tests.
 
 **(iii) A canary refusal guards the home's state, not the code.** Decide in the repo, not by default, whether
 the canary blocks a code land: the home's state may be stale while the code is fine, and the canary gates at
@@ -101,6 +105,16 @@ clear, so refusing the branch for it would hold good work back and clear nothing
 **(iv) A fresh worktree has no ignored folders** such as installed dependencies, so the gate command or the lander
 installs what it needs. Never link to the main checkout's copy: a removal can delete through a link, and a gate
 that writes there changes the operator's own tree.
+
+**(v) A second machine is a second lane, not automatically a faster one.** Its stages may run slower, and some
+tests fail only there (absolute paths, a fixture that lands). Write the list of machine-only reds and skips before
+you trust a remote verdict, and send it work only when the desk's own part of the gate is longer than the helper's;
+otherwise the gate takes longer than on the desk alone. When a `git bundle` carries the commits over, note that it
+leaves out a ref whose commit the receiver already has: fetch by pattern, then name the refs by commit id.
+
+**(vi) Speed bought on one machine can turn tests red.** More parallel jobs can break timing tests. A bare RAM
+disk breaks code that asks the OS for a canonical path (Rust `canonicalize`, Python `realpath`); a virtual disk
+file on the RAM disk works.
 
 ## 6. Hand the land over
 
@@ -116,6 +130,11 @@ State the cost where you declare it: that refusal comes **after** the lander's m
 sprint branch, so the branch carries that merge even though the land refused. The repo pins its boundary
 with its own test (h): a direct land refuses, and the `land_via` command is the only way through. A repo
 with no `sprint-gate.json` sees no change — the engine's land is untouched.
+
+**The day of the cut.** Cut over in one commit and delete the old path. A session that still has the old
+instruction in its context is corrected by the refusing `command` and a session hook that names the new one.
+Restart sprints after the cut and re-read their open orders first: an order written for the old method can edit
+the gate itself.
 
 **What the lander calls (WO-256).** A lander that merges and moves main itself still needs what `worktree.py land` does besides
 the merge, the gate and the fast-forward; two commands do it with the functions `land` calls, so the lander never re-implements
@@ -141,8 +160,8 @@ codes: a lander may still call them itself, and `settle` only calls them for it.
 
 One repo's own lander is the example this page describes: a plain-git, repo-side lander that imports
 nothing from the engine — a repo adapts it, the engine never imports or copies it. What it measured over
-five days of land attempts (104 under the lock-held land gate) is one repo's figures, not engine
-guarantees:
+five days of land attempts, 16 to 20 December 2026 (104 under the lock-held land gate), is one repo's figures,
+not engine guarantees:
 
 - 53 of 104 lands refused; 48.6 of 81.2 land-gate hours went to refused attempts.
 - Queue wait, ask to land-gate start: median 92 min, p90 330.
@@ -151,29 +170,24 @@ guarantees:
 - Replay of 25 queued requests under the code key: 18 code candidates kept one key across 123 record-only
   commits, 7 carried no code and needed no gate, 0 real conflicts (15 were generated-index only).
 
-Measure before you buy — each measured both ways in that repo: stop at first red, cheapest checks first
-(13 quick stages take 2.6 min; 17.5 of 26.3 red-gate hours came after the first red); a second machine is a
-second lane, not automatically faster (1.5x slower per stage, three tests fail only there — absolute paths,
-a fixture land — so a remote verdict needs a written list of machine-only reds and skips first); a RAM disk bought 9%
-on unit tests (1898 s to 1736 s, the processor was the limit) and 20 to 48 parallel jobs bought 15% more but
-turned four timing tests red, so measure one stage both ways before moving a gate; a bare RAM disk breaks
-code that asks the OS for a canonical path (Rust canonicalize, Python realpath — a virtual disk file on it
-works); and `git bundle` leaves out a ref whose commit the receiver already has, so fetch by pattern, then
-name refs by commit id.
+What it measured before buying:
 
-What its first day after the cut taught:
+- Stop at first red, cheapest checks first: 13 quick stages take 2.6 min, and in the older records 17.5 of 26.3
+  red-gate hours came after the first red.
+- A second machine was 1.5x slower per stage, and three tests failed only there (section 5 (v)).
+- A RAM disk bought 9% on unit tests (1898 s to 1736 s): the processor was the limit.
+- Going from 20 to 48 parallel jobs bought 15% more and turned four timing tests red (section 5 (vi)).
 
-- Cut over in one commit and delete the old path. A session that still has the old instruction in its context is
-  corrected by the refusing `command` and a session hook that names the new one.
-- Restart sprints after the cut and re-read their open orders first: an order written for the old method can edit
-  the gate itself.
-- Send a second machine work only when the desk's own part is longer than the helper's; otherwise the gate takes
-  longer than on the desk alone.
-- One gate at a time is still a queue: a scoped gate of about 100 minutes held the desk while nine sprints waited.
-  The method removes wasted and repeated gates; it does not shorten the tests.
+What its first day after the cut (21 December 2026) showed:
+
+- Record-only branches landed within four minutes with no gate, and a conflict was told in under a second.
+- The second machine made a 39-minute gate slower than the desk alone.
+- In the first 40 minutes, four record-only lands went through in seconds while one scoped gate (115 stages,
+  about 100 minutes) held the desk and nine sprints waited.
 
 Its record-file list, in the home's own terms: the names directly under the home that stay out of the code
 key — work-orders, assessments, RESUME.md, INDEX.md, PARKED.md, HANDOFF.md, brain, loose-ends.md, plans,
 board, intake, archive, drain, outbox — and every other name under the home (tools, sprint-gate.json) stays
-in the key. Generated index files whose merge conflict takes the base copy and is flagged "index owed": the
-home's INDEX.md and the brain's wiki index and its pages.
+in the key. That list leaves out all of `board`; where `board/` holds code a test runs, leave out only
+`board/data/` (section 5 (i)). Generated index files whose merge conflict takes the base copy and is flagged
+"index owed": the home's INDEX.md and the brain's wiki index and its pages.

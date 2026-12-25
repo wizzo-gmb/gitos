@@ -99,6 +99,7 @@ A sprint's Stop card (sprint tab, a `stop` option) is a control: the page's stat
 lists of the owner's cards leave it out; the CLI and the driver still see it as a card.
 GET /api/events is a text/event-stream of that state (event `state`, the version as its id, honouring Last-Event-ID), a comment
 every 15 s, at most 16 open and a seventeenth gets 503. One watcher thread notices changes in the files the state is built from.
+GET /api/stats (WO-281/S8; `?tab=T` on a hub) is the dashboard's figures, read only: see build_stats.
 GET /api/order?id=NNN is one order's files as written (a folder order's slices with it), read on request and never part of the
 state; a file is read only once its resolved path is inside that repo's work-orders folder.
 The readers are found beside this file's repo (the engine's own checkout) or in the installed skill; with none, `errors` says so.
@@ -132,6 +133,7 @@ import secrets
 import shutil
 import socket
 import socketserver
+import statistics
 import subprocess
 import sys
 import tempfile
@@ -145,7 +147,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import NamedTuple
 
-BOARD_VERSION = 62
+BOARD_VERSION = 64
 DEFAULT_HOST = "127.0.0.1"
 PORT_LO, PORT_HI = 8800, 8999
 BASE_TABS = ("decisions",)
@@ -3555,6 +3557,376 @@ def order_files(rp: Repo, oid: str) -> "list | None":
     return files
 
 
+# ------------------------------------------------------------------ the dashboard's figures (GET /api/stats, WO-281/S8)
+# Every figure is observed: from the ledger's files, from the git history that dates them, from the board's own cards and from the
+# records a home keeps of its windows, sprints and dispatches. A source a home lacks is told as `absent` with its reason, and a
+# reader that fails as `absent` with `failed`, so the page never shows a zero for something nobody recorded. Nothing is written.
+STATS_GIT_LIMIT = 10                       # seconds one git call may take
+STATS_WEEKS = 12
+STATS_DAYS = 30                            # the window of "resolved in the last 30 days" and of the cards
+STATS_LAST = 30                            # resolved orders the median of days to resolve is taken over
+STATS_SPRINTS = 10                         # the newest sprint logs listed
+AGE_BUCKETS = ((1, "under 1"), (3, "1 to 3"), (10, "3 to 10"), (30, "10 to 30"), (None, "over 30"))                  # days open
+CLOSE_BUCKETS = ((300, "under 5 min"), (3600, "5 to 60 min"), (21600, "1 to 6 h"), (86400, "6 to 24 h"), (None, "over 1 d"))  # seconds
+STATS_SEVERITY = ("critical", "high", "medium", "low")
+_STATS: dict = {}                          # tab -> (signature, JSON text)
+_STATS_LOCKS: dict = {}                    # tab -> the lock of its build: one repo's slow git never holds another tab's page
+
+
+class StatsAbsent(Exception):
+    """This home does not record what a figure needs."""
+
+
+def stats_git(home: Path, *args) -> str:
+    """One read-only git call in `home`, bounded by STATS_GIT_LIMIT."""
+    env = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR")}
+    env.update(GIT_OPTIONAL_LOCKS="0", GIT_TERMINAL_PROMPT="0")
+    try:
+        cp = subprocess.run(["git", "-C", str(home), "-c", "core.quotepath=off", *args], capture_output=True, encoding="utf-8",
+                            errors="replace", timeout=STATS_GIT_LIMIT, env=env, stdin=subprocess.DEVNULL, **no_window({}))
+    except FileNotFoundError:
+        raise StatsAbsent("git is not on this machine")
+    except subprocess.TimeoutExpired:
+        raise BoardError(f"git took over {STATS_GIT_LIMIT} s")
+    if cp.returncode:
+        said = cp.stderr.strip()
+        if "not a git repository" in said:
+            raise StatsAbsent("the home is not in a git repository")
+        if "ambiguous argument 'HEAD'" in said or "does not have any commits" in said:
+            raise StatsAbsent("the repository has no commit")
+        raise BoardError("git: " + (said.splitlines() or ["failed"])[0][:160])
+    return cp.stdout
+
+
+def order_of(li, path: str) -> "tuple | None":
+    """(order number, is under resolved/) for a repo path that is an order's own file (`WO-N-*.md` or `WO-N/order.md`)."""
+    rest = path.partition("work-orders/")[2]
+    done = rest.startswith("resolved/")
+    rest = rest[len("resolved/"):] if done else rest
+    folder, sep, tail = rest.partition("/")
+    m = (li.DIR_RE.match(folder) if tail == "order.md" else None) if sep else li.WO_FILE_RE.match(rest)
+    return (m.group(1), done) if m else None
+
+
+def ledger_dates(home: Path) -> dict:
+    """{"opened": {N: time}, "resolved": {N: time}, "first": time} from the commits that added and removed order files: opened is
+    the first commit that holds the order, resolved the last one that moved it under resolved/. An order already in the ledger's
+    first commit has no opened date (already resolved there, no resolved date either), one first seen resolved has no opened:
+    those dates were never recorded."""
+    li = engine("ledger_index.py")
+    got = stats_git(home, "rev-parse", "--show-toplevel", "--show-prefix", "--is-shallow-repository", "HEAD").split("\n")
+    top, prefix, shallow = Path(got[0]), got[1], got[2]
+    if shallow == "true":
+        raise StatsAbsent("a shallow clone does not hold the full history")
+    here = prefix.rstrip("/")
+    own = next((d for d in HOME_DIRS if here == d or here.endswith("/" + d)), None)
+    folders = [prefix + "work-orders"]
+    if own:                                  # a home that moved: the folder it left counts too, when it is gone from the disk
+        base = here[:-len(own)]
+        folders += [f"{base}{d}/work-orders" for d in HOME_DIRS if d != own and not (top / base / d / "work-orders").exists()]
+    out = stats_git(home, "log", "--no-renames", "--name-status", "--reverse", "--date-order", "--no-show-signature",
+                    "--format=%x01%at", "--", *[":(top)" + f for f in folders])
+    present: dict = {}
+    seen: set = set()
+    opened, resolved, first = {}, {}, None
+    for i, block in enumerate(out.split("\x01")[1:]):
+        head, *lines = block.split("\n")
+        at = int(head)
+        first = at if first is None else first
+        changes = []
+        for line in lines:
+            st, _, path = line.partition("\t")
+            hit = order_of(li, path) if st in ("A", "D") else None
+            if hit:
+                changes.append((st, hit[0], hit[1], path))
+        was = {n: any(r for _, r in present.get(n, ())) for _, n, _, _ in changes}
+        for st, n, done, path in changes:
+            files = present.setdefault(n, set())
+            files.add((path, done)) if st == "A" else files.discard((path, done))
+        for n, before in was.items():
+            done = any(r for _, r in present[n])
+            if n not in seen and present[n]:
+                seen.add(n)
+                if not done and i:           # open in the first commit: it was opened before the history starts
+                    opened[n] = at
+            if done and not before and i:
+                resolved[n] = at
+            elif not done:
+                resolved.pop(n, None)
+    if first is None:
+        raise StatsAbsent("the ledger is not committed to git")
+    return {"opened": opened, "resolved": resolved, "first": first}
+
+
+def stats_orders(home: Path) -> tuple:
+    """([(N, file) of the open and parked orders], [(N, file) of the resolved ones]), from the files."""
+    li, wo = engine("ledger_index.py"), home / "work-orders"
+    if not wo.is_dir():
+        raise StatsAbsent("the home has no work-orders folder")
+    return li._orders(wo), li._orders(wo / "resolved")
+
+
+def stats_cards(tab: "str | None") -> list:
+    """The owner's cards of one tab, or of the board's own home (every tab no repo is routed to). Stop cards are controls."""
+    routed = routes()
+    return [c for c in state()["cards"] if not is_control(c) and (c["tab"] == tab if tab else c["tab"] not in routed)]
+
+
+def stats_jsonl(path: Path) -> list:
+    """The objects of a JSON-lines log, in file order; a missing file is no record, a line that is not an object is skipped."""
+    try:
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except FileNotFoundError:
+        return []
+    out = []
+    for line in lines:
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(rec, dict):
+            out.append(rec)
+    return out
+
+
+def stats_dispatch(home: Path) -> dict:
+    """The dispatches the canary counts (its own reading of the record, so both say the same), with the record's first and last day."""
+    log = engine("dispatch_guard.py").log_path(home.parent)
+    if not log.is_file():
+        raise StatsAbsent("no dispatch is recorded for this repo on this machine")
+    if not (home / "model-optimization.json").is_file():
+        raise StatsAbsent("no model-optimization.json names the tiers")
+    recs = [r for r in stats_jsonl(log) if isinstance(r.get("model"), str) and isinstance(r.get("effort"), str)]
+    if not recs:
+        raise StatsAbsent("the dispatch record holds no dispatch")
+    line = engine("canary.py").dispatch_distribution(home, engine_scripts().parent)
+    m = re.search(r"over the last (\d+) recorded allowed dispatch\(es\): (.+?)\. Informational", line or "")
+    if not m:
+        raise BoardError("the dispatch record or the tier map could not be read")
+    tiers = [{"tier": clean(k)[:40], "n": int(n)} for k, _, n in (x.rpartition(" ") for x in m.group(2).split(", "))]
+    times = [r["ts"] for r in recs if isinstance(r.get("ts"), (int, float))]
+    day = lambda t: datetime.fromtimestamp(t).date().isoformat()
+    return {"n": int(m.group(1)), "from": day(min(times)) if times else None, "to": day(max(times)) if times else None,
+            "tiers": sorted(tiers, key=lambda t: (-t["n"], t["tier"]))}
+
+
+def stats_runs(home: Path) -> dict:
+    """Rotations per managed window, and per sprint log the orders it took and landed, from the logs the drivers keep."""
+    sl = engine("sprint_log.py")
+
+    def day(r, k):                                  # the local date, as every other period: a window log is stamped in UTC
+        text = clean(r.get(k, ""))
+        try:
+            return datetime.fromisoformat(text.replace("Z", "+00:00")).astimezone().date().isoformat()
+        except (ValueError, OverflowError, OSError):
+            return text[:10]
+
+    windows = []
+    for f in sorted((home / "managed").glob("log-*.jsonl")):
+        recs = stats_jsonl(f)
+        if recs:
+            windows.append({"role": clean(f.stem[4:])[:24], "starts": sum(r.get("kind") == "start" for r in recs),
+                            "rotations": sum(r.get("kind") == "rotate" for r in recs), "from": day(recs[0], "ts"), "to": day(recs[-1], "ts")})
+    root, sprints = home / "sprint", []
+    named = sorted(d for d in root.iterdir() if d.is_dir() and d.name != "archive" and sl.valid_id(d.name)) if root.is_dir() else []
+    for sid, folder in [("", root)] + [(d.name, d) for d in named]:
+        for f in [folder / "log.jsonl", *sorted((folder / "archive").glob("*.jsonl"))]:
+            recs = [r for r in stats_jsonl(f) if r.get("kind") in sl.KINDS]
+            if not recs:
+                continue
+            refs = lambda kinds: {m.group(1) for r in recs if r["kind"] in kinds
+                                  for m in [re.search(r"WO-?(\d+)", str(r.get("ref", "")))] if m}
+            sprints.append({"key": f.relative_to(root).as_posix(), "name": sid or "exclusive", "from": day(recs[0], "t"),
+                            "to": day(recs[-1], "t"), "taken": len(refs(("start", "done"))), "landed": len(refs(("done",))),
+                            "rotations": sum(r["kind"] == "rotate" for r in recs)})
+    if not windows and not sprints:
+        raise StatsAbsent("no managed window or sprint log")
+    sprints.sort(key=lambda s: (s["from"], s["to"], s["key"]), reverse=True)
+    return {"windows": windows, "sprints": sprints[:STATS_SPRINTS], "sprintLogs": len(sprints)}
+
+
+def stats_part(fn) -> dict:
+    """fn()'s figures, or why there are none."""
+    try:
+        return fn()
+    except StatsAbsent as e:
+        return {"absent": str(e)}
+    except Exception as e:
+        return {"absent": clean(f"{type(e).__name__}: {e}")[:200], "failed": True}
+
+
+def stats_once(fn):
+    """`fn`, run at most once: every figure that needs it gets the same answer or the same failure."""
+    got: list = []
+
+    def call():
+        if not got:
+            try:
+                got.append((True, fn()))
+            except Exception as e:
+                got.append((False, e))
+        ok, value = got[0]
+        if ok:
+            return value
+        raise value
+    return call
+
+
+def build_stats(rp: "Repo", now: "datetime | None" = None) -> dict:
+    """The dashboard of one repo: `strip` (the headline figures) and `panels`, each part with its own figures or why it has none."""
+    home, now = rp.home, now or now_dt()
+    since = now - timedelta(days=STATS_DAYS)
+    orders = stats_once(lambda: stats_orders(home))
+    dates = stats_once(lambda: ledger_dates(home))
+    cards = stats_once(lambda: stats_cards(rp.tab))
+    infos = stats_once(lambda: [(n, f, engine("ledger_index.py")._info(f)) for n, f in orders()[0]])
+    li_parked = lambda info: engine("ledger_index.py").is_parked(info["meta"])
+    day = lambda t: datetime.fromtimestamp(t).date()
+    monday = lambda d: d - timedelta(days=d.weekday())
+
+    def dated() -> list:
+        """(resolved time, days it was open or None, N) of the resolved orders git dates, the newest first."""
+        d, done = dates(), [n for n, _ in orders()[1]]
+        return sorted(((d["resolved"][n], (d["resolved"][n] - d["opened"][n]) / 86400 if n in d["opened"] else None, n)
+                       for n in done if n in d["resolved"]), key=lambda t: (t[0], t[2]), reverse=True)
+
+    def open_cell():
+        parked = sum(li_parked(i) for _, _, i in infos())
+        return {"n": len(infos()) - parked, "parked": parked}
+
+    def resolved_cell():
+        return {"n": len(orders()[1])}
+
+    def recent_cell():
+        got = dated()
+        return {"n": sum(t >= since.timestamp() for t, _, _ in got), "undated": len(orders()[1]) - len(got)}
+
+    def median_cell():
+        known = [d for _, d, _ in dated() if d is not None]
+        took = known[:STATS_LAST]
+        return {"days": statistics.median(took) if took else None, "n": len(took), "undated": len(orders()[1]) - len(known)}
+
+    def slices_cell():
+        sl, landed, of = engine("slice.py"), 0, 0
+        for _, f, info in infos():
+            if li_parked(info) or f.name != "order.md":
+                continue
+            for _, _, meta in sl.list_slices(f.parent):
+                state_ = str(meta.get("status") or "proposed").strip()
+                if state_ != "dropped":
+                    of += 1
+                    landed += state_ == "landed"
+        return {"landed": landed, "of": of}
+
+    def loose_cell():
+        doc = engine("loose_ends.py").load(home)
+        if doc is None:
+            raise StatsAbsent("the home has no loose-ends.md")
+        if doc["table"] is None:
+            raise BoardError("loose-ends.md has no list table")
+        return {"n": len(doc["rows"])}
+
+    def needs_cell():
+        return {"n": sum(c["status"] == "needs" for c in cards())}
+
+    def closes() -> list:
+        """Seconds from the owner's answer to the card's close, of the cards closed in the window."""
+        out = []
+        for c in cards():
+            if c["status"] != "closed" or not c["answer"]:
+                continue
+            end, start = datetime.fromisoformat(c["closed"]["at"]), datetime.fromisoformat(c["answer"]["at"])
+            if end >= since and end >= start:
+                out.append((end - start).total_seconds())
+        return out
+
+    def close_cell():
+        took = closes()
+        return {"seconds": statistics.median(took) if took else None, "n": len(took)}
+
+    def buckets(values: list, edges: tuple) -> list:
+        out, low = [], None
+        for high, label in edges:
+            out.append({"label": label, "n": sum((low is None or v >= low) and (high is None or v < high) for v in values)})
+            low = high
+        return out
+
+    def throughput():
+        first = monday(day(dates()["first"]))
+        this = monday(now.date())
+        weeks = [w for w in (this - timedelta(weeks=i) for i in range(STATS_WEEKS - 1, -1, -1)) if w >= first]
+        got = [monday(day(t)) for t, _, _ in dated()]
+        rows = [{"week": w.isoformat(), "n": got.count(w)} for w in weeks]
+        per = [r["n"] for r in rows] or [0]
+        return {"weeks": rows, "n": sum(per), "median": statistics.median(per), "mean": sum(per) / len(per), "max": max(per),
+                "undated": len(orders()[1]) - len(dated())}
+
+    def age():
+        opened = dates()["opened"]
+        live = [(n, i) for n, _, i in infos() if not li_parked(i)]
+        aged = sorted(((max(0.0, (now.timestamp() - opened[n]) / 86400), n, clean(i["title"])[:120]) for n, i in live if n in opened),
+                      reverse=True)
+        oldest = {"id": aged[0][1], "title": aged[0][2], "days": aged[0][0]} if aged else None
+        return {"n": len(aged), "undated": len(live) - len(aged), "buckets": buckets([a for a, _, _ in aged], AGE_BUCKETS), "oldest": oldest}
+
+    def severity():
+        got = [(i["severity"], "parked" if li_parked(i) else "open") for _, _, i in infos()]
+        extra = sorted({s for s, _ in got} - set(STATS_SEVERITY))
+        rows = [{"sev": clean(s)[:24], "open": got.count((s, "open")), "parked": got.count((s, "parked"))} for s in (*STATS_SEVERITY, *extra)]
+        return {"rows": rows, "n": len(got)}
+
+    def decisions():
+        got = cards()
+        within = lambda at: datetime.fromisoformat(at) >= since
+        took = closes()
+        return {"asked": sum(within(c["created"]) for c in got), "answered": sum(bool(c["answer"]) and within(c["answer"]["at"]) for c in got),
+                "closed": sum(bool(c["closed"]) and within(c["closed"]["at"]) for c in got), "n": len(took), "buckets": buckets(took, CLOSE_BUCKETS)}
+
+    def tests():
+        raise StatsAbsent("no check run is recorded with per-area times")
+
+    strip = {k: stats_part(fn) for k, fn in (("open", open_cell), ("resolved", resolved_cell), ("recent", recent_cell), ("median", median_cell),
+                                              ("slices", slices_cell), ("loose", loose_cell), ("needs", needs_cell), ("close", close_cell))}
+    panels = {k: stats_part(fn) for k, fn in (("throughput", throughput), ("age", age), ("severity", severity),
+                                               ("dispatch", lambda: stats_dispatch(home)), ("runs", lambda: stats_runs(home)),
+                                               ("decisions", decisions), ("tests", tests))}
+    return {"now": iso(now), "tab": rp.tab, "days": STATS_DAYS, "weeks": STATS_WEEKS, "strip": strip, "panels": panels}
+
+
+def stats_signature(rp: "Repo", version: str) -> tuple:
+    """What the figures were computed from beyond the live state: HEAD (git dates the orders), the logs the state does not watch,
+    and the hour, as ages and windows move with the clock."""
+    seen: list = []
+    root = rp.home / "sprint"
+    for d in (rp.home, rp.home / "managed", root / "archive", *[d / "archive" for d in _entries(root, seen)]):
+        _entries(d, seen)
+    try:
+        log = engine("dispatch_guard.py").log_path(rp.home.parent).stat()
+        seen.append(("dispatch", log.st_mtime_ns, log.st_size))
+    except Exception:
+        pass
+    try:
+        head = stats_git(rp.home, "rev-parse", "HEAD").strip()
+    except Exception as e:
+        head = str(e)
+    return str(rp.home), version, head, tuple(seen), now_dt().strftime("%Y%m%d%H")
+
+
+def stats_json(rp: "Repo", version: str) -> str:
+    """build_stats as JSON text, computed again only when what it was computed from has changed. A build with a failed part is
+    not kept: a one-off failure (a git call over its limit) is tried again by the next request."""
+    with _STATS_LOCKS.setdefault(rp.tab, threading.Lock()):
+        sig = stats_signature(rp, version)
+        got = _STATS.get(rp.tab)
+        if got is not None and got[0] == sig:
+            return got[1]
+        built = build_stats(rp)
+        text = json.dumps(built, ensure_ascii=False)
+        if not any(p.get("failed") for part in (built["strip"], built["panels"]) for p in part.values()):
+            _STATS[rp.tab] = (sig, text)
+        return text
+
+
 class Handler(BaseHTTPRequestHandler):
     token = ""
     host = DEFAULT_HOST
@@ -3632,6 +4004,20 @@ class Handler(BaseHTTPRequestHandler):
                 if files is None:
                     return self._err(404, "No order with that number.")
                 return self._send(200, json.dumps({"id": ids[0], "files": files}))
+            except SettingsRefused as e:
+                return self._err(e.code, e.msg)
+            except (BoardError, OSError) as e:
+                return self._err(503, clean(e))
+        if path == "/api/stats":                          # the dashboard's figures; `tab` is the only query, never a path
+            try:
+                if set(parse_qs(self.path.partition("?")[2], keep_blank_values=True)) - {"tab"}:
+                    return self._err(400, "the only query is tab")
+                repo = settings_repo(query_tab(self.path))
+                live = self._live()
+                if live is None:
+                    return None
+                live.ready()
+                return self._send(200, stats_json(repo, live.refresh()[0]))
             except SettingsRefused as e:
                 return self._err(e.code, e.msg)
             except (BoardError, OSError) as e:

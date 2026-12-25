@@ -22,6 +22,15 @@ version exists in the range `(min_compatible_engine, target_version]`.
 
 ---
 
+## v1.12 — 2026-12-24
+breaking: no
+
+- Owner board: a Dashboard page of observed figures (orders resolved per week, ages, state by severity, dispatch mix, windows and sprints, decisions) (BOARD_VERSION 64) (WO-281)
+- Five leftovers of the firm rotation: a long tool call is not idle, a report or a scheduled wake does not clear quiet, a plain window's count follows its project (WO-283)
+- The landing guide gains one repo's measured lessons (WO-285)
+
+---
+
 ## v1.11 — 2026-12-24
 breaking: no
 
@@ -288,12 +297,7 @@ breaking: no
 ## v81 — 2026-12-02
 breaking: no
 
-- Owner board: the server's listen backlog is 128, not 5, so a page's module requests are no longer refused when the board is busy (a blank page with no state request) (BOARD_VERSION 29) (WO-196)
-- Owner board hub: Managed windows and Settings follow the selected repo (`?tab=` on `/api/settings/<section>`; a repo's own windows, defaults and consent cards; machine-wide fields named) (WO-191)
-- Owner board: when the sprint reader fails the Managed page says the sprint state is unknown and refuses Run assessment with the reason, never reading it as no sprint (BOARD_VERSION 26) (WO-193)
-- Canary: `awaiting-stale` and `slice-stale` count age in local calendar days (a commit date was UTC against a local today, one day short in the evening west of UTC) (WO-194)
-- Owner board: hub all-view row counts each repo's orders awaiting accept; Managed settled link carries the repo's tab; lenses settings pass the resolved home (legacy `outputs/debug`/`.pipeline`/`docs/agents` home missed) (BOARD_VERSION 27) (WO-195)
-- Owner board: `ensure` names both versions and says to restart when the running board serves an older BOARD_VERSION than its board.py on disk; `/api/identity` now carries `board_version` (BOARD_VERSION 28) (WO-190)
+- Owner board: hub pages follow the selected repo, `ensure` names a stale board, local calendar days in the canary (WO-190, WO-191, WO-193 to WO-196)
 
 ## v80 — 2026-11-30
 breaking: no

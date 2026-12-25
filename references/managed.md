@@ -188,7 +188,8 @@ ever killed while its log does not show its turn over.
    resume file (the orchestrator also folds an unfolded `sprint/STATE.md`, as at any start). It types `/exit`; a session that
    does not leave is killed only when its log shows the turn over and no prompt has arrived since `/exit` was typed. One whose
    turn is still running (a prompt got in first) is left, and its later exit is the rotation; when a newer turn has ended and it
-   still runs 20 s later, that turn end still the last, that `/exit` never ran and the close is dropped.
+   still runs 20 s later, that turn end still the last, that `/exit` never ran and the close is dropped. With no session on record a
+   turn end is told by the rows the log gained since `/exit`.
 4. A managed window that does not do step 2 is closed all the same (*Forced close*, below).
 
 The **safety net** does not wait for a count: a session whose compactions the hook cannot count is rotated the same way past
@@ -341,7 +342,8 @@ prompt, to be read before the resume file; a successful `read-back <role>` renam
 
 A due window that has been idle 30 minutes and is still open for a reason that is not a hold (no proof of the turn's end, no
 task list, a refused relaunch, a record that cannot be written) gets one board card naming it; a fault in this code leaves the
-window open, with one card.
+window open, with one card. A log that ends in an open tool call is not idle: no such card is sent while the call runs (a
+question or permission dialog that waits on one counts too).
 
 **Accepted losses.** A turn that never ends is never rotated; after an interrupt or an API error the window waits for the next
 turn end. A background shell (a sprint or a local run started in this window too) and a scheduled wake die with the close; the
@@ -383,8 +385,12 @@ compaction, rotation and a driver relaunch.
   button. The session also sets it by rule when work gets under way (`references/roles/orchestrator.md`,
   `references/roles/assessor.md`).
 - **Clear:** type anything else to that window (it wakes only that window); or the same command with `off`; or the
-  board's Wake button. The drivers' own prompts and a message another session sends it do not clear it (a message
-  shaped like a side-assessor ask, or opening with an inbound-message wrapper, counts as another session's).
+  board's Wake button. The drivers' own prompts, a message another session sends it and an agent's or task's report
+  do not clear it (a message shaped like a side-assessor ask, or opening with an inbound-message wrapper, counts
+  as another session's). A scheduled wake listed at the last turn end does not clear it either. Its prompt arrives
+  bare and is told by that list alone, so words you type that are identical to a listed wake's prompt (or that begin
+  with the listed part of one the list cut) therefore do not clear it. A wake that is not told from that list (no
+  live driver, no session on record, or another prompt came since that turn end) reads as typing and clears it.
 - **Side assessor:** its driver sets the flag at every side launch, so the window starts quiet and an ask does not wake
   it; its rulings go out as tool calls (`SendMessage`, `record-ruling`), not chat. The board's Managed windows row for it
   has the same Quiet / Wake button.

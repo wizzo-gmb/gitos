@@ -11,6 +11,7 @@ import { actionLabel, orderActionItems } from "./actions.js";
    `tabs: true` expands into one sidebar item per card tab of the board (board.json `tabs`). The repo's own views (below) join it. */
 const openCount = () => store.orders().length;
 const ENGINE = [
+  { path: "dashboard", tag: "gb-view-dashboard", load: () => import("./views/dashboard.js"), label: "Dashboard", icon: "layers", crumb: ["Dashboard"], key: "o" },
   { path: "work/list", tag: "gb-view-list", load: () => import("./views/work-list.js"), label: "List", icon: "list", group: "Work", crumb: ["Work", "List"], key: "l", count: openCount },
   { path: "work/board", tag: "gb-view-board", load: () => import("./views/work-board.js"), label: "Board", icon: "board", group: "Work", crumb: ["Work", "Board"], key: "b", count: acceptCount, hot: true },
   { path: "work/graph", tag: "gb-view-graph", load: () => import("./views/work-graph.js"), label: "Graph", icon: "graph", group: "Work", crumb: ["Work", "Graph"], key: "g" },

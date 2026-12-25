@@ -1741,7 +1741,7 @@ class Sprint:
         """A ROTATE that stands over a subagent of the session still running, or over a STATE.md without a row for each background item, is
         refused (the file removed, one `note` in the sprint log, the same files and rules as the turn-end hook): the sibling of
         `defer_close`, which holds a close for the repo's own BUSY lease and which this leaves as it is. -> True when it held."""
-        why, text = self.gate.blocker()
+        why, text = self.gate.blocker(now=self.ops.now())
         if why:
             self.gate.refuse(why, text)
         return bool(why)

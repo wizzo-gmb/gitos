@@ -277,6 +277,32 @@
     .col { scroll-snap-align: start; }
   }
 
+  /* ---------------------------------------------------------------- dashboard (WO-281/S8): flat panels, hairlines, numbers right-aligned */
+  .dh-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 25rem), 1fr)); gap: var(--s-2); }
+  .dh { display: flex; flex-direction: column; min-width: 0; }
+  .dh > .st-h { justify-content: space-between; padding: 0 var(--s-3); }
+  .dh-x { overflow-x: auto; }
+  .dh-t { width: 100%; border-collapse: collapse; font-size: var(--t-sm); font-variant-numeric: tabular-nums; }
+  .dh-t th { text-align: left; color: var(--ink-3); font-size: var(--t-2xs); font-weight: 500; letter-spacing: .1em; text-transform: uppercase; padding: 6px var(--s-2); border-bottom: 1px solid var(--line); }
+  .dh-t td { padding: 4px var(--s-2); border-bottom: 1px solid var(--line-row); white-space: nowrap; }
+  .dh-t td:first-child, .dh-t td:last-child { white-space: normal; overflow-wrap: anywhere; }
+  .dh-t :is(th, td):first-child { padding-left: var(--s-3); } .dh-t :is(th, td):last-child { padding-right: var(--s-3); }
+  .dh-t .num { text-align: right; }
+  .dh-t tfoot td { border-top: 1px solid var(--line-strong); color: var(--ink); }
+  .dh-barcol { width: 34%; }
+  .dh-bar { display: block; height: 4px; min-width: 24px; } .dh-bar i { display: block; height: 100%; background: var(--accent); }
+  .dh-hist { display: grid; flex: 1 0 auto; max-height: 240px; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); gap: var(--s-2); padding: var(--s-3) var(--s-3) var(--s-2); }
+  .dh-col { display: flex; flex-direction: column; gap: 4px; min-width: 0; text-align: center; }
+  .dh-n { color: var(--ink); }
+  .dh-plot { display: flex; flex-direction: column; justify-content: flex-end; flex: 1; min-height: 72px; position: relative; border-bottom: 1px solid var(--line); } .dh-plot i { position: absolute; inset: auto 0 0; background: var(--c-active); }
+  .dh-l { font-size: var(--t-2xs); color: var(--ink-3); overflow-wrap: anywhere; }
+  .dh-sub { margin: 0; padding: var(--s-2) var(--s-3) 0; font: 500 var(--t-2xs)/1.3 var(--font-sans); letter-spacing: .1em; text-transform: uppercase; color: var(--ink-3); }
+  .dh-old { margin: 0; padding: 0 var(--s-3) var(--s-2); }
+  .dh-link { padding: 0; border: 0; background: none; font: inherit; color: var(--ink-2); text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+  .dh-link:hover { color: var(--accent-ink); } .dh-link:disabled { cursor: default; color: var(--ink-3); }
+  .dh-f { margin-top: auto; padding: var(--s-2) var(--s-3); border-top: 1px solid var(--line); font-size: var(--t-2xs); color: var(--ink-3); } .dh-f p { margin: 0; }
+  .dh-none { margin: 0; font-size: var(--t-2xs); color: var(--ink-3); white-space: pre-line; overflow-wrap: anywhere; }
+
   /* ---------------------------------------------------------------- graph */
   .page-fill { height: 100%; min-height: 560px; }
   .graph-body { padding: 0; gap: 0; min-height: 0; }
@@ -513,7 +539,7 @@
     .mw-windows, .mw-windows tbody, .mw-windows tr, .mw-windows td { display: block; }
     .mw-windows thead { display: none; }
     .mw-windows tr { padding: var(--s-2) var(--s-1); border-top: 1px solid var(--line); }
-    .mw-windows td { border: 0; padding: 2px var(--s-2); }
+    .mw-windows td, .mw-windows td:first-child { border: 0; padding: 2px var(--s-2); }   /* the table's own first-cell inset would set the name right of its lines */
     .mw-k { display: inline; color: var(--ink-3); }
   }
   /* the two lower panels, the counts, and the label-left, control-right rows */

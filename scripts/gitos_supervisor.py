@@ -968,6 +968,74 @@ LOCAL_OUTPUT = ("<local-command-stdout>", "<local-command-stderr>", "<local-comm
 NON_BLOCKING_ERROR = "Failed with non-blocking status code"     # a `Stop` hook that failed without sending the session back
 
 
+def tail_lines(transcript: "Path | None", start: int = 0) -> list:
+    """The lines of a transcript from byte `start` on, at most the last TURN_TAIL_BYTES of them. Raises when it cannot be opened."""
+    with open(transcript, "rb") as fh:
+        size = fh.seek(0, os.SEEK_END)
+        begin = max(start, size - TURN_TAIL_BYTES)
+        fh.seek(begin)
+        lines = fh.read().split(b"\n")
+    return lines[1:] if begin > start else lines        # the first one is the end of a line
+
+
+def clean_end(row: dict) -> bool:
+    """Whether a `stop_hook_summary` row shows no continuation."""
+    errors = row.get("hookErrors")
+    return (row.get("hookAdditionalContext") == [] and isinstance(errors, list)
+            and all(str(e).startswith(NON_BLOCKING_ERROR) for e in errors))
+
+
+def log_size(transcript: Path) -> "int | None":
+    """The transcript's length in bytes, 0 when there is none yet, None when that cannot be read."""
+    try:
+        return os.stat(transcript).st_size
+    except FileNotFoundError:
+        return 0
+    except OSError:
+        return None
+
+
+def turn_ends(transcript: Path, start: int) -> int:
+    """How many rows past byte `start` show a turn that ended; 0 when the log cannot be read."""
+    count = 0
+    try:
+        for line in tail_lines(transcript, start):
+            with contextlib.suppress(ValueError, AttributeError):
+                row = json.loads(line)
+                count += row.get("type") == "system" and row.get("subtype") == "stop_hook_summary" and clean_end(row)
+    except OSError:
+        return 0
+    return count
+
+
+def tool_open(transcript: "Path | None") -> bool:
+    """Whether the log ends inside a tool call: a `tool_use` of the last turn with no `tool_result` yet. False when it cannot be read."""
+    try:
+        answered = set()
+        for line in reversed(tail_lines(transcript)):
+            if not line.strip():
+                continue
+            row = json.loads(line)
+            kind = row.get("type")
+            if kind == "system" and row.get("subtype") == "stop_hook_summary":
+                return False
+            if kind not in ("assistant", "user"):
+                continue
+            content = (row.get("message") or {}).get("content")
+            blocks = content if isinstance(content, list) else []
+            if kind == "assistant":
+                if any(b.get("type") == "tool_use" and b.get("id") not in answered for b in blocks):
+                    return True
+            else:
+                results = {b.get("tool_use_id") for b in blocks if b.get("type") == "tool_result"}
+                answered |= results
+                if not results and not row.get("isMeta"):
+                    return False                         # a prompt: what is before it no longer runs
+        return False
+    except (OSError, ValueError, TypeError, AttributeError):
+        return False
+
+
 def turn_over(transcript: "Path | None") -> bool:
     """Whether the session's log shows that its last turn ended, by positive proof: the client's row after the `Stop` hooks
     (`system`, `stop_hook_summary`), showing no continuation, with no `assistant` row and no turn-starting `user` row after it. Meta
@@ -975,12 +1043,7 @@ def turn_over(transcript: "Path | None") -> bool:
     a prompt the client sent itself (a scheduled wake, an automatic continuation), does, and so does a scheduled task's firing. A quiet log proves nothing:
     an unreadable log, a torn line, a row of another shape and a missing end row are all False."""
     try:
-        with open(transcript, "rb") as fh:
-            size = fh.seek(0, os.SEEK_END)
-            fh.seek(max(0, size - TURN_TAIL_BYTES))
-            lines = fh.read().split(b"\n")
-        if size > TURN_TAIL_BYTES:
-            lines = lines[1:]                       # the first one is the end of a line
+        lines = tail_lines(transcript)
         output = False                              # a local command's output was seen: the command row before it is that command's
         for line in reversed(lines):
             if not line.strip():
@@ -991,9 +1054,7 @@ def turn_over(transcript: "Path | None") -> bool:
                 return False
             if kind == "system":
                 if row.get("subtype") == "stop_hook_summary":
-                    errors = row.get("hookErrors")
-                    return (row.get("hookAdditionalContext") == [] and isinstance(errors, list)
-                            and all(str(e).startswith(NON_BLOCKING_ERROR) for e in errors))
+                    return clean_end(row)
                 if row.get("subtype") == "scheduled_task_fire":
                     return False
                 output = output or row.get("subtype") == "local_command"
@@ -1780,18 +1841,21 @@ class ManagedWindow:
         self.free_since = None       # the first check that found nothing holding, since the last one that did
         self.next_check = 0.0        # git and the transcript are not read again before this
         self.carded, self.noted = False, ""
+        self.open_call, self.next_look = False, 0.0      # the log's last look for an open tool call
 
     def rotate_close(self, proc, sid: str, why: str, reason: str, cut: "dict | None" = None) -> "tuple | None":
         """Close for a rotation, never over a running turn -> (info, reason) once the session is gone, else None. An `/exit` that is
         typed and not yet taken is remembered, so that the exit it brings is this rotation. `cut`: a forced close's facts, as its
         record was written from them."""
         at = self.ops.now()
+        # with no session on record no turn stamp is written: the log's turn-end rows past this byte tell whether the `/exit` ran
+        since = None if compact_restore.current_session(self.home, self.role) else log_size(self.transcript(sid))
         info = self.close(proc, sid, why, proven=True)
         if not info.get("left"):
             self.late_record(cut, reason)
             return info, reason
         if info["typed"]:
-            self.closing = {"at": at, "reason": reason, "why": why, "tree": info["tree"], "newer": None, "cut": cut}
+            self.closing = {"at": at, "reason": reason, "why": why, "tree": info["tree"], "newer": None, "cut": cut, "since": since}
         return None
 
     def late_record(self, cut: "dict | None", reason: str) -> None:
@@ -1814,7 +1878,8 @@ class ManagedWindow:
     def after_exit(self, proc, sid: str) -> "tuple | None":
         """A session left running after its `/exit` -> (info, reason) once it is gone. When a newer turn has ended and the session
         still runs UNTYPED_WAIT_SECONDS later, with that turn end still standing, that `/exit` never ran (it joined half-typed
-        text): the close is dropped."""
+        text): the close is dropped. A newer turn end is a newer turn stamp, or, with no session on record, more turn-end rows in
+        the log."""
         c = self.closing
         if proc.poll() is not None:
             self.closing = None
@@ -1824,11 +1889,18 @@ class ManagedWindow:
             info["method"] = f"graceful-/exit, after its turn{f'; ended {ended_text(ended)}' if ended else ''}"
             self.late_record(c["cut"], c["reason"])
             return self.closed_log(c["why"], info), c["reason"]
-        now, stamp = self.ops.now(), read_record(compact_restore.managed_file(self.home, "TURN", self.role))
-        ended_at = stamp.get("at") if stamp and stamp.get("session") == self.current(sid) else None
-        if not isinstance(ended_at, (int, float)) or ended_at <= c["at"]:
+        now = self.ops.now()
+        if c["since"] is None:
+            stamp = read_record(compact_restore.managed_file(self.home, "TURN", self.role))
+            ended_at = stamp.get("at") if stamp and stamp.get("session") == self.current(sid) else None
+            if not isinstance(ended_at, (int, float)) or ended_at <= c["at"]:
+                ended_at = None
+        else:
+            log = self.transcript(sid)
+            ended_at = (turn_ends(log, c["since"]) if turn_over(log) else 0) or None      # the count of turn ends since, not a time
+        if ended_at is None:
             c["newer"] = None                        # no newer turn end stands: a prompt is under way, or none has come
-            if now - c["at"] >= CLOSE_IDLE_SECONDS and self.silent_for(sid) >= CLOSE_IDLE_SECONDS:
+            if now - c["at"] >= CLOSE_IDLE_SECONDS and self.silent_for(sid) >= CLOSE_IDLE_SECONDS and not self.in_tool_call(sid):
                 self.card_once("the /exit typed to close it has not been taken")
         elif c["newer"] is None or c["newer"][0] != ended_at:
             c["newer"] = (ended_at, now)
@@ -1843,6 +1915,14 @@ class ManagedWindow:
         if changed is None:
             changed = self.ops.mtime(self.pending_file)
         return 0.0 if changed is None else self.ops.now() - changed
+
+    def in_tool_call(self, sid: str) -> bool:
+        """`tool_open` of the session's log, read at most every CLOSE_CHECK_SECONDS: a call that runs long writes nothing, and the
+        window is working, not idle."""
+        now = self.ops.now()
+        if now >= self.next_look:
+            self.next_look, self.open_call = now + CLOSE_CHECK_SECONDS, tool_open(self.transcript(self.current(sid)))
+        return self.open_call
 
     def card_once(self, reason: str) -> None:
         """One board card per rotation for a due window that stays open for a reason that is not a hold."""
@@ -1866,7 +1946,7 @@ class ManagedWindow:
             verdict, reason, facts = self.forced_check(proc, sid)
             if verdict == "doubt":
                 self.note_once("note", f"no forced close: {reason}")
-                if self.silent_for(sid) >= CLOSE_IDLE_SECONDS:
+                if self.silent_for(sid) >= CLOSE_IDLE_SECONDS and not self.in_tool_call(sid):
                     self.card_once(reason)
             if verdict != "close":
                 return None
