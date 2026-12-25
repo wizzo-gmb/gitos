@@ -51,7 +51,8 @@ about 55 KB. A store that only grows also buries the one line that matters.
 (budgets per store and per role, enforced by `scripts/upkeep.py`), [glossary.md](references/glossary.md) (*Memory kinds* and
 *Memory operations*: admit, consolidate, revise, compile, forget).
 
-**Rotation, stated honestly.** The engine rotates to a fresh window on work-shaped triggers and after a second compaction. The
+**Rotation, stated honestly.** The engine rotates to a fresh window on work-shaped triggers, and on context: once a window has compacted twice and its
+context passes 75 percent of the compaction window, or at a third compaction outside a sprint. The
 reasons it gives are cost (a long context is re-read every turn), cache invalidation (each compaction invalidates the prompt
 cache) and goal drift (constraints of the form "do not do X" are what a compaction tends to lose). It also says that no
 degradation curve or token threshold is published, and that rotation is hygiene, not a rescue from a measured cliff
@@ -192,14 +193,14 @@ processing in the technical sense, and it does not claim to be.
 
 ### Vocabulary first
 
-**Principle.** Before you look for anomalies, catalogue what the logs and outputs mean: every log line, every column, what null
-represents, what a sane range is. You cannot tell an anomaly from expected behaviour without knowing what expected looks like.
+**Principle.** Before you look for anomalies in an area, establish what its expected output looks like, and record it with the
+evidence. You cannot tell an anomaly from expected behaviour without knowing what expected looks like.
 
 **Failure it prevents.** An agent that scans raw output with no shared vocabulary reports ordinary behaviour as a bug, or reads a
 real fault as noise.
 
-**Implemented in.** [roles/diagnostic.md](references/roles/diagnostic.md) (phase 1 builds the vocabulary before phase 2 scans) and
-the template `assets/log_vocabulary.md.tmpl`.
+**Implemented in.** [roles/diagnostic.md](references/roles/diagnostic.md) (the scan phase states the expected output of the area
+before it judges a line).
 
 ### One meaning per term
 
@@ -300,7 +301,8 @@ and the hooks are Claude Code only and can be switched off ([canary.md](referenc
 
 ### Tests are written to be run
 
-**Principle.** A suite is run in narrow selections while working and once in full at the end. A run prints only what needs
+**Principle.** A suite is run in narrow selections while working and once in full at the end; where a full run takes longer than about ten minutes, the
+checks are scoped to the areas a change touches ([checks.md](references/checks.md)). A run prints only what needs
 attention and one closing line, and its exit code is the verdict. Nobody pipes it through a filter that drops lines or the
 exit code.
 
