@@ -157,6 +157,12 @@ stored file, and a tool that claims the approval can use it once. [Owner board](
 
 ![A plan and a decision waiting for the owner](.github/readme/decisions.png)
 
+A dashboard page shows figures computed from the repository's own records: orders resolved per week, open orders by age, state by
+severity, how long decisions took. A figure the repository does not record is left out and named at the foot of the page. It is
+never drawn as zero.
+
+![The dashboard: throughput, age and severity of the work, from the repository's own records](.github/readme/dashboard.png)
+
 ### A memory that stays small
 
 A set of linked pages holds what the code, git and the orders cannot say: decisions, constraints, and ideas that were ruled out. An
@@ -257,10 +263,10 @@ gitos has been developed under its own rules since its first commit on 2026-06-1
 
 | Measured 2026-12-24 | |
 |---|---|
-| Releases | 111 |
-| Work-orders resolved | 268 |
-| Commits | 2,129 |
-| Self-test | 614 checks in 97 areas |
+| Releases | 112 |
+| Work-orders resolved | 270 |
+| Commits | 2,155 |
+| Self-test | 620 checks in 98 areas |
 
 You can check the release count against the [changelog](CHANGELOG.md). The order, commit and self-test figures come from a private
 development repository and cannot be checked from here.
