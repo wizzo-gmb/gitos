@@ -107,7 +107,7 @@ Exit 0 done, 1 refused or not seen (each sentence printed), 2 usage.
 `assessor`), each row with `autocompact`, `effort`, `model` and, when wanted, `"ultracode": true`. Each value comes from, in order:
 
 1. a **flag** on the command line,
-2. for the assessor only, the **board setting** (`model` and `effort` on the Managed windows card, `managed/side-settings.json`;
+2. for the assessor only, the **board setting** (`model` and `effort` in the Managed windows page's Settings, `managed/side-settings.json`;
    it applies to the side assessor and to a board-started assessment alike),
 3. the **repo setting** (the role's row in the file),
 4. the **built-in** (what `--help` shows).
@@ -162,7 +162,8 @@ rotation. Ultracode does nothing where the client has workflows turned off or th
 
 The trigger is one rule, for a managed window and a sprint session alike: after the second compaction, once the context reaches
 **75 %** of the compaction window. The first and second compactions are survived (the restore hook restores, and the second says
-the rule in one line); outside a sprint a third compaction makes a rotation due whatever the size. A rotation never cuts off a reply:
+the rule in one line); outside a sprint a third compaction makes a rotation due whatever the size. A rotation never cuts off a reply: no session is
+ever killed while its log does not show its turn over.
 
 1. At every turn end the `Stop` hook reads the context size from the session's transcript (the last request's input,
    cache-creation and cache-read tokens, the figure the client itself compacts on). Once the session has compacted twice (a manual
@@ -179,17 +180,54 @@ the rule in one line); outside a sprint a third compaction makes a rotation due 
    value again. A window lowered in the session is not followed.
 2. At that same turn end (the `Stop` hook, Claude idle) the session is asked to post a notice, checkpoint its resume file,
    read it back whole (`orchestrator/checkpoint.md`, *Read it back*; the side assessor its own) and write
-   `<home>/managed/ROTATE-<role>`. A managed window is asked at every turn end until it rotates (a sprint at most 3 times), each ask
-   logged, a quiet window's board card only at the first; while due, every turn end also shows the operator one status line.
+   `<home>/managed/ROTATE-<role>`. A managed window is asked at every turn end that nothing holds (the table below), a sprint at most
+   3 times. Each ask is logged and numbered (`ask 1 of 3`, then `last ask`), and the count only goes up within a session. A quiet
+   window gets its board card at the first ask only. While a rotation is due, every turn end also shows the operator one status line,
+   which names `hold rotation` and, while something holds, says until when or what it waits for.
 3. The driver waits for the session to be idle, closes it, and starts a fresh one with a "resume" prompt; it reads the
-   resume file (the orchestrator also folds an unfolded `sprint/STATE.md`, as at any start).
+   resume file (the orchestrator also folds an unfolded `sprint/STATE.md`, as at any start). It types `/exit`; a session that
+   does not leave is killed only when its log shows the turn over and no prompt has arrived since `/exit` was typed. One whose
+   turn is still running (a prompt got in first) is left, and its later exit is the rotation; when a newer turn has ended and it
+   still runs 20 s later, that turn end still the last, that `/exit` never ran and the close is dropped.
+4. A managed window that does not do step 2 is closed all the same (*Forced close*, below).
 
 The **safety net** does not wait for a count: a session whose compactions the hook cannot count is rotated the same way past
 110 % of the window, or, in a managed window that knows the model's window, at 98 % of the model's window if that is less. The size is kept in `<home>/managed/CTX-<role>` (the board's window status carries it) and logged in
 `log-<role>.jsonl` once per tenth of the window. A status line that rescales the client's `used_percentage` is not this figure: that field is already
 a share of the auto-compact window, and the client's `total_input_tokens` is the current context, not a cumulative total.
 
-A rotation never cuts off a live subagent or a running workflow, and it hands the background work over:
+### What holds a due rotation
+
+The holds stand side by side, each on its own clock. While one stands no ask is counted, and a `ROTATE` written over it is removed.
+
+| What holds | For how long | Counted from | Ends early | Who can override |
+|---|---|---|---|---|
+| live subagents | 7200 s (`GITOS_ROTATE_DEFER_MAX_S`) | the first check that sees subagents and no workflow | they all hand back | the operator: `rotate now` |
+| a running workflow | no limit | | it returns, or each has its restart row in the checkpoint | the operator: `rotate now` typed in the window |
+| uncommitted or untracked files in an open order's worktree this window owns | 7200 s (the same variable); no limit for a sprint | the last change of those files | a commit or a clean tree | the operator: `rotate now` |
+| the typed `hold rotation` | 7200 s; typing it again starts over | when it was typed | a later typed `rotate now` | the operator only |
+
+**`hold rotation`.** Typed exactly (case and a final `.` or `!` aside) in a managed or a plain window, it puts the rotation off for
+7200 s. In a managed window it also withdraws an earlier `rotate now` and restarts the subagents' clock, and the log says
+`hold rotation granted until HH:MM`, and the board's window row shows *held until HH:MM* while its rotation is pending. A later typed
+`rotate now` lifts it; the command and the board's button only mark the rotation.
+A plain window keeps the hold for that session. A sprint ignores the phrase, since no operator types in it.
+The rotation keeps the reason it had before the withdrawn word (third compaction, or context past budget); one that only `rotate now`
+had asked for is asked after the hold as `operator asked to rotate, then held`. So is a mark that a new session took after `/clear`,
+whatever the earlier session's reason was. A workflow's cue and card are not sent a second time.
+
+**Limits of these holds.**
+
+- In a managed window, past 7200 s (`GITOS_ROTATE_DEFER_MAX_S`) a listed subagent is cut by the rotation unless its uncommitted
+  files keep changing. Its commits and files stay.
+- These edits do not renew the hold on uncommitted work: edits to git-ignored files, and edits in the main checkout, in a locked
+  worktree or in a worktree that is not an open order's `wo-NNN`. Nor does a whole folder moved into the worktree with its old
+  times. In an open order's worktree, creating or deleting any file, an
+  ignored one included, does renew it when the folder also holds an untracked or added file, because that folder's time counts.
+- In a managed window, a file that never stops changing holds the rotation until `rotate now`.
+
+A rotation waits for live subagents and running workflows, and hands the background work over. A running workflow is cut only
+by a typed `rotate now` or over the model's own restart rows, and a subagent only past its hold or after `rotate now`:
 
 - **Defer.** The signal is the `background_tasks` list of the client's own `Stop` payload (probed on the installed client: a
   subagent is listed while it runs and gone from the next turn end after its hand-back; no extra hook event). At a turn end with a
@@ -198,8 +236,8 @@ A rotation never cuts off a live subagent or a running workflow, and it hands th
   a turn end follows), logs `rotation deferral over` and asks at the first one with no subagent listed. **Cap:** the hold ends after
   `GITOS_ROTATE_DEFER_MAX_S` seconds (built-in 7200; set it in the environment the driver is started from), logged
   `rotation defer cap of <s> s reached`, so a hung agent cannot hold the window for ever. **Override:** typing `rotate now` (or the
-  command, or the board's button) ends a subagents' hold at once, logged `rotation deferral overridden by rotate now`;
-  `compact_restore.py windows` shows `deferred` while a hold stands. With no live list (no `background_tasks` in the payload, or a snapshot older than the signal), the checkpoint's `subagent` rows stand in for it: a row whose order is open, whose worktree is there with no hand-back and whose branch is unmerged (the `redispatch` verdict of the inventory plan) holds like a live subagent, under the same cap and `rotate now`. A live list, when present, wins over the rows.
+  command) ends a subagents' hold at once, logged `rotation deferral overridden by rotate now`;
+  `compact_restore.py windows` shows `deferred` while a subagents' or workflow's hold stands. With no live list (no `background_tasks` in the payload, or a snapshot older than the signal), the checkpoint's `subagent` rows stand in for it: a row whose order is open, whose worktree is there with no hand-back and whose branch is unmerged (the `redispatch` verdict of the inventory plan) holds like a live subagent, under the same cap and `rotate now`. A live list, when present, wins over the rows.
 - **A running workflow** (a `background_tasks` entry of type `workflow`; its own agents are not listed) holds a rotation however
   long it runs, until the checkpoint says how to bring it back: ending the session would lose its work, so neither the cap nor the
   command nor the board's *Rotate now* ends the hold, and both only mark the rotation. It follows when the workflow returns, or
@@ -209,13 +247,29 @@ A rotation never cuts off a live subagent or a running workflow, and it hands th
   restarts what is left from the row (a workflow cannot be resumed by run id from another session). The other exception is `rotate now`
   **typed in the window**, the way out of a hung run: it rotates, logs that the running workflow is cut, and the checkpoint
   records it as cut. The first time a due rotation waits on a new workflow, a managed session is told once to choose: close to
-  finishing, leave it running and record its result; otherwise write its row. Either way it starts no other. A hold older than the cap puts one card on the board and stays. A sprint's
+  finishing, leave it running and record its result; otherwise write its row. Either way it starts no other: a new one is
+  refused (*No new work while due*, below). A hold older than the cap puts one card on the board and stays. A sprint's
   rotation holds the same way, without the notice.
-- **Uncommitted builder work.** Apart from the subagent list, a rotation is also refused (`rotation held: uncommitted work in <worktrees>`) while
+- **Uncommitted builder work.** Apart from the subagent list, a rotation is also held (`rotation held: uncommitted work in <worktrees>`) while
   a worktree of an open order this window owns has changed or untracked files. Git is read, not the `Stop` payload, so a missing or stale
   `background_tasks` cannot let the close through. A worktree whose order a live sprint claims is that sprint's, not this window's (a sprint
-  is held only by its own builders'). The defer cap does not lift this hold; past it one board card (`rotation held: uncommitted work in ...`)
-  is raised and the hold stays. Typing `rotate now` ends it (logged `rotation hold overridden by rotate now`); so does a builder that commits.
+  is held only by its own builders'). In a managed window the hold ends 7200 s after the last change to those files and the files stay as
+  they are. Where a file's own time can be old, a folder's counts too: the folder a deleted or renamed file left, and the folder holding an
+  untracked or added one. A status or a time that cannot be read counts as changed now. A sprint's hold has no time limit. A hold that
+  has stood past the cap puts one board card (`rotation held: uncommitted work in ...`) up. Typing `rotate now`
+  ends it (logged `rotation hold overridden by rotate now`); so does a builder that commits.
+- **A worktree list that cannot be read** (git fails, or `<home>/worktrees.json` is not valid) holds a managed window too
+  (`rotation held: the worktree list, which cannot be read`, with `(worktrees.json is not valid)` when that file is the cause). The hold
+  has no time limit: it ends when the list can be read again or you type `rotate now`. A sprint reads such a list as no work, and a
+  folder outside git or a repo where git lists no linked worktree holds nothing.
+- **No new work while due.** The dispatch gate (`scripts/dispatch_guard.py`, on the tool calls `Agent` and `Workflow`) refuses a
+  lead's new agent, a fork included, and its new workflow, so that running work finishes and no more is admitted. In a managed
+  window with a live driver it starts at the second ask, when a hold on subagents, a workflow or uncommitted work has started,
+  while the last turn end saw a workflow running (its restart row written or not), or once `ROTATE` is written; the turn after the first ask is where the window checkpoints, and may still dispatch a helper. A plain
+  window, which counts no asks, is refused while it is due. Never refused: a worker's own calls (they carry `agent_id`), a sprint
+  session, a linked worktree, and any call while a typed `hold rotation` stands; an unreadable pending record also lets the call through.
+  The refusal says so and names `hold rotation`; the status line says so until `ROTATE` is written. It does not cover `SendMessage` resuming a
+  finished worker, a shell's `claude -p`, a session opened above the repo root, or the turns before the second ask.
 - **Inventory.** The checkpoint carries a `## Background inventory` table, one row per background item: `kind` (`subagent`, `workflow`,
   `watcher` or `run`; a `workflow` row only for one still running, and one for a finished run is refused), `order/slice`, `worktree`, `branch`, `last commit`, `model`, `effort`, `still valid if` and, for a watcher or a run, its
   `command`. A subagent holds the rotation; a watcher (a background shell polling something) does not; a run (a sprint or a
@@ -240,8 +294,61 @@ A rotation never cuts off a live subagent or a running workflow, and it hands th
 
 At each rotation the driver also runs the memory keeper's check and reads its plan (read only: it applies and posts nothing); the next window's start line says how many suggestions wait and how to review them (`references/upkeep.md`, *When it runs*).
 
-The driver clears both ROTATE files before every launch. After a compaction, the restore hook prints the role's own
+The driver clears both ROTATE files, the holds' records and the window's `SESSION`, `TURN` and `TYPED` files before every launch; it never removes a record of a forced close. After a compaction, the restore hook prints the role's own
 resume file into the window, with the family line (and, in the side assessor, its open asks).
+
+### Forced close
+
+A due rotation is otherwise only a request: the driver closes on `ROTATE`, which only the model writes. So a managed driver
+closes a due window with no `ROTATE`, and without the read-back, when **all** of these hold. Anything unread, missing or in
+doubt leaves the window open.
+
+1. The pending record is the current session's, or names none. `<home>/managed/SESSION-<role>` names that session: the driver's
+   first prompt creates it (which also proves the prompt hook runs), `/clear` and `/resume` move it, and so does the first prompt
+   of a new session in the window's own client, as after `/branch`. A branch is followed from that first prompt, which keeps the due
+   rotation and its count; `/clear` and `/resume` drop it unless `rotate now` asked for it. A move drops the session-before's hold
+   records on subagents and uncommitted work. Without the file nothing is forced and nothing is killed: a `ROTATE` still types `/exit`.
+   A `claude -p` run inside the window is asked nothing and writes none of these files, also when it is started with `--resume` or
+   `--continue`, the latter under the window's own session id: it is told by the client processes between the hook and the driver
+   (two or more, where the window's own has one; the process is known by the name `claude`). A resume, or a prompt of another
+   session, whose processes cannot be read moves nothing and leaves the window in doubt (`managed/UNSURE-<role>`): no turn end
+   stands, no close is forced and no session is killed after its own `ROTATE` either, until `/clear` or a relaunch. So does a
+   resume, or a prompt of another session, in a window whose client the driver's first prompt could not count (no
+   `managed/COUNTED-<role>`).
+2. The turn is over, by positive proof: a turn-end stamp of that session (`TURN-<role>`, written when the `Stop` output continues
+   nothing and removed by the next prompt) at least 60 s old, a still log, and in that log the client's row after the `Stop`
+   hooks with no continuation and no new turn after it. A quiet log alone proves nothing.
+3. Either that turn end found nothing holding and the window has been asked 3 times, or 30 minutes have passed since the later
+   of that turn end and the driver's first check that found nothing holding. The second needs no ask: an idle window counts none.
+4. Nothing holds now, and every source answered: the task list from that turn end (a client that sends none is never closed this
+   way), the hold records and git. A workflow holds here whatever restart row it has; only the typed `rotate now` cuts it.
+   A landing holds too: the merge lock held by this window's session, for 1800 s from its `since`; nobody overrides it.
+5. A relaunch is allowed (`--max-rotations`, the assessor's sprint check).
+6. The record was written and read back.
+
+From the third ask, with nothing holding, the ask and the status line say that the window closes about a minute after the turn
+ends unless the operator types `hold rotation`; before that they say that 30 idle minutes close it. No close is named while a
+workflow runs or the window is in doubt.
+
+**The record**, `<home>/managed/CUT-<role>-<UTC time>.md` (git-ignored, never overwritten): why and when, whether the resume file
+was read back, the old session's transcript, the operator's last 20 prompts (each cut at 2000 characters; a repeated one takes
+one place, and a listed scheduled wake's prompt is not one of them), every task with its command as the client sends it (up to
+1000 characters) and every scheduled wake the last turn end saw, and each open order's worktree. When a turn runs after the record is written (a prompt got in ahead of
+`/exit`), a second record is written once the session has left, with what that turn typed and left running, or saying that the
+tasks are unknown. The closing session's own read-back leaves its records unread, for the next one. Every later launch names each unread record in its first
+prompt, to be read before the resume file; a successful `read-back <role>` renames it to `*.read.md`. The log line says
+`forced close`, whether the resume file was read back, and where the transcript and the record are.
+
+A due window that has been idle 30 minutes and is still open for a reason that is not a hold (no proof of the turn's end, no
+task list, a refused relaunch, a record that cannot be written) gets one board card naming it; a fault in this code leaves the
+window open, with one card.
+
+**Accepted losses.** A turn that never ends is never rotated; after an interrupt or an API error the window waits for the next
+turn end. A background shell (a sprint or a local run started in this window too) and a scheduled wake die with the close; the
+record lists them. On a client whose process is not named `claude`, a `claude -p --continue` run inside the window is not told
+apart from it: its prompt is kept as the operator's words, and it can take the window's turn stamp and its ask. A client that is
+named `claude`, run inside such a window, is not told apart either: its prompt under a new session id, and its start with
+`--resume`, only leave the window in doubt, as the operator's own `/resume` there does, until `/clear`.
 
 ### Rotate now
 
@@ -250,13 +357,19 @@ Three ways to ask for a rotation at the next turn end:
 - Type exactly `rotate now` in the window (case and a final `.` or `!` aside). The session replies one line; typing
   also wakes a quiet window, so the notice is a chat line.
 - `python <skill>/scripts/compact_restore.py rotate orchestrator|assessor [root | --home H]`.
-- The board: **Settings -> Managed windows -> Rotate now** on the window's card. This leaves the quiet flag as it is.
+- The board: **Managed windows -> Rotate now** on the window's row. The button runs the command above and has the same
+  effect whenever it is enabled. It is disabled while the board shows a rotation pending: a due rotation until the session has been
+  asked 3 times, and one marked `rotate now` at any count.
 
-All three wait for a running workflow; only the typed words rotate over it.
+The command and the button leave the quiet flag as it is. All three end a subagents' hold and a hold on uncommitted work. The
+command and the button wait for a running workflow and for a typed `hold rotation`; the typed words rotate over the workflow and
+lift the hold.
 
-A request is refused when the window is not running (no live lock) or a rotation is already pending or under way; one
-whose earlier ask gave up re-arms. A request from the command or the board is taken by whichever session of that window
-reaches its next turn end.
+A request is refused when the window is not running (no live lock), when a rotation is under way, or when the pending one is already
+marked `rotate now`. Any other pending rotation takes the mark and keeps its count of asks. A request from the command or the board
+is taken by whichever session of that window reaches its next turn end, also after `/clear`. The count of asks, the reason, a quiet
+window's card request and the typed words' cut of a running workflow stay with the session they were made in: a new session that takes
+the mark has been asked by `rotate now` alone.
 
 ## Quiet mode
 
@@ -273,11 +386,11 @@ compaction, rotation and a driver relaunch.
   board's Wake button. The drivers' own prompts and a message another session sends it do not clear it (a message
   shaped like a side-assessor ask, or opening with an inbound-message wrapper, counts as another session's).
 - **Side assessor:** its driver sets the flag at every side launch, so the window starts quiet and an ask does not wake
-  it; its rulings go out as tool calls (`SendMessage`, `record-ruling`), not chat. The board's Managed windows card for it
+  it; its rulings go out as tool calls (`SendMessage`, `record-ruling`), not chat. The board's Managed windows row for it
   has the same Quiet / Wake button.
 
 `python <skill>/scripts/compact_restore.py windows [root | --home H]` prints both windows' state as JSON (running, pid,
-quiet, pending, rotating, rotations, resume file and age); the board's Managed windows tab reads the same.
+quiet, pending, rotating, rotations, resume file and age); the board's Managed windows page reads the same.
 
 ## Setup
 

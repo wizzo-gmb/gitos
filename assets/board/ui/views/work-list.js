@@ -41,7 +41,7 @@ class ViewList extends HTMLElement {
     this.search = h("input", { class: "input", type: "search", placeholder: "Search orders by number or title", "aria-label": "Search orders", value: this.f.q, id: "work-search" });
     this.search.addEventListener("input", () => { this.f.q = this.search.value; this.changed(); });
     const chips = (list, key, fmt) => list.map((v) => {
-      const b = h("button", { class: "chip", type: "button", "aria-pressed": this.f[key].has(v), style: { "--c": `var(--c-${v})` } }, key === "st" ? h("i", { class: "dot" }) : null, fmt(v));
+      const b = h("button", { class: "chip", type: "button", "aria-pressed": this.f[key].has(v), style: { "--c": `var(--state-${v}, var(--c-${v}))` } }, key === "st" ? h("i", { class: "dot" }) : null, fmt(v));
       b.addEventListener("click", () => { const on = !this.f[key].has(v); on ? this.f[key].add(v) : this.f[key].delete(v); b.setAttribute("aria-pressed", on); this.changed(); });
       return b;
     });

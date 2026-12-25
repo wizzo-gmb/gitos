@@ -9,7 +9,8 @@ in the repo root, the same orchestrator the operator would open by hand, and the
 context healthy: at 75 % of the window after the session's second compaction a rotation is marked pending; at the next turn end (the `Stop` hook, the session
 idle) the session writes a one-line notice, checkpoints `<home>/RESUME.md` and writes `<home>/managed/ROTATE-orchestrator`; the driver
 waits until the session's log is still (a reply is never cut), closes it with `/exit` and starts a fresh session whose prompt says to
-resume from RESUME.md. The operator ends the window by exiting the session. The log is `<home>/managed/log-orchestrator.jsonl`; its
+resume from RESUME.md. A due window whose session writes no ROTATE is closed all the same once its turn is proven over and nothing holds it, with a record
+of what was running (references/managed.md, Forced close). The operator ends the window by exiting the session. The log is `<home>/managed/log-orchestrator.jsonl`; its
 first line records each effective value and where it came from. Operator guide: references/managed.md.
 
 One managed orchestrator runs per home: a second launch is refused (`<home>/managed/LOCK-orchestrator`, a lock whose process is gone is

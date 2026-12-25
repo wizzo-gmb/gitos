@@ -4,10 +4,10 @@
    writes through the owning script, re-reads, and the panel shows what the script reports. A failed read is shown and disables save. */
 import { h, setText, toast, icon } from "../ui.js";
 import { store } from "../store.js";
-import { pageHead, hashOf, route, settingsUrl, scopeLabel } from "../shared.js";
+import { pageHead, go, hashOf, route, settingsUrl, scopeLabel, statStrip, percent } from "../shared.js";
 
 const SECTIONS = [{ value: "lenses", label: "Lenses" }, { value: "models", label: "Models" }, { value: "sessions", label: "Sessions" },
-  { value: "windows", label: "Windows" }, { value: "cleanup", label: "Cleanup" }, { value: "federation", label: "Federation" }, { value: "harness", label: "Harness" }, { value: "readonly", label: "Read-only" }];
+  { value: "cleanup", label: "Cleanup" }, { value: "federation", label: "Federation" }, { value: "harness", label: "Harness" }, { value: "readonly", label: "Read-only" }];
 
 async function api(method, section, body, scope) {
   const init = method === "GET" ? { cache: "no-store" } : { method, headers: { "Content-Type": "application/json", "X-Board-Token": store.token }, body: JSON.stringify(body) };
@@ -32,21 +32,21 @@ const sel = (options, value, onChange, label) => {
 
 /* One section: `load` reads it, `view` draws the draft, `diff` is the body of a save (null when nothing changed). */
 class Section {
-  constructor(name, src, ui) {
-    this.name = name; this.ui = ui; this.src = src; this.scope = store.scope;     // the repo this page was opened on: every call stays on it
+  constructor(name, ui) {
+    this.name = name; this.ui = ui; this.scope = store.scope;     // the repo this page was opened on: every call stays on it
     this.el = h("div", { class: "card st-card" });
     this.msg = h("div", { class: "st-msg", role: "status" });
     this.save = h("button", { class: "btn primary", type: "button", onclick: () => this.submit() }, "Save");
     this.revert = h("button", { class: "btn", type: "button", onclick: () => { this.draft = this.fresh(); this.draw(); } }, "Revert");
     this.body = h("div"); this.grants = h("div"); this.pending = null;
-    this.el.append(h("h2", { class: "st-h" }, ui.title, h("span", { class: "st-src" }, src)), h("p", { class: "muted" }, ui.hint), this.body, this.msg, this.grants,
+    this.el.append(h("h2", { class: "st-h" }, ui.title), h("p", { class: "muted" }, ui.hint), this.body, this.msg, this.grants,
       h("div", { class: "st-actions" }, h("span", { class: "muted small" }, ui.note), this.revert, this.save));
-    this.data = null; this.version = null; this.error = null; this.draft = null; this.busy = false;
+    this.data = null; this.version = null; this.error = null; this.draft = null; this.busy = false; this.reading = false;
   }
   async load() {
-    this.busy = true; this.draw();
+    this.busy = true; this.reading = true; this.draw();
     const r = await api("GET", this.name, undefined, this.scope);
-    this.busy = false;
+    this.busy = false; this.reading = false;
     if (r.ok) { this.take(r.json); this.error = null; } else { this.error = r.json.error || "The read failed."; this.data = null; }
     this.draw();
   }
@@ -61,7 +61,7 @@ class Section {
       this.pending = r.json; this.note = { text: r.json.error };
     } else if (r.ok) {
       this.take(r.json); this.msg.className = "st-msg"; this.note = null;
-      toast({ title: this.ui.title + " saved", body: "Shown as the script reports it.", kind: "action", icon: "checkc", life: 3500 });
+      toast({ title: this.ui.title + " saved", kind: "action", icon: "checkc", life: 3500 });
     } else if (r.status === 409 && r.json.current) {
       this.take(r.json.current); this.note = { bad: true, text: r.json.error + " The current value is shown." };
     } else {
@@ -73,7 +73,7 @@ class Section {
   machineNote(key) { return this.scope && this.machine?.includes(key) ? h("p", { class: "muted small" }, "Applies to the whole machine.") : null; }
   draw() {
     const failed = !!this.error, dirty = !failed && !!this.draft && !!this.diff();
-    this.body.replaceChildren(failed ? h("div", { class: "st-err" }, icon("alert"), h("span", null, h("b", null, "Could not read this setting. "), this.error, " Saving is off until it reads.")) : this.data ? this.view() : h("p", { class: "muted st-reading", "aria-busy": "true" }, "Reading from " + this.src.split(" · ").pop() + "…"));
+    this.body.replaceChildren(failed ? h("div", { class: "st-err" }, icon("alert"), h("span", null, h("b", null, "Could not read this setting. "), this.error, " Saving is off until it reads.")) : this.data ? this.view() : h("p", { class: "muted st-reading", "aria-busy": "true" }, "Reading…"));
     this.save.disabled = failed || !dirty || this.busy; this.revert.disabled = !dirty || this.busy;
     this.msg.className = "st-msg" + (this.note?.bad ? " bad" : "");
     setText(this.msg, this.note ? this.note.text : "");
@@ -84,7 +84,7 @@ class Section {
 
 class Lenses extends Section {
   constructor() {
-    super("lenses", "lenses.json · lenses.py", { title: "Lenses", hint: "A lens is extra guidance a role reads before it works. Only the lenses switched on here are read.", note: "A switch changes only this repo's lens list; your global library is never edited. Use in this repo copies a global lens into this repo." });
+    super("lenses", { title: "Lenses", hint: "A lens is extra guidance a role reads before it works. Only the lenses switched on here are read.", note: "A switch changes only this repo's lens list; your global library is never edited. Use in this repo copies a global lens into this repo." });
   }
   fresh() {
     const d = this.data, on = {};
@@ -136,7 +136,7 @@ const TIER_USE = { light: "light work: bounded judgment with reliable checks", s
 
 class Models extends Section {
   constructor() {
-    super("models", "model-optimization.json · model_optimization.py configure", { title: "Model optimization", hint: "Which model and effort each dispatch tier uses. A save is checked by the script that owns the mapping.", note: "The catalog and the session record are read-only." });
+    super("models", { title: "Model optimization", hint: "Which model and effort each dispatch tier uses.", note: "The catalog and the session record are read-only." });
     this.harness = null; this.localHere = null;
   }
   /* The Local model card's answer for this repo (WO-192): in the repo's default-local mode a tier goes to the local model, to the first endpoint in order whose highest tier allows it (WO-262). Shown read-only; local is never a choice below. */
@@ -285,7 +285,7 @@ function epValues(f) {
 
 class Local extends Section {
   constructor() {
-    super("local", "gitos-local.json · local_dispatch.py set", { title: "Local model", hint: "Send an order to a model server of your own, with the orchestrator staying on its frontier model. Off by default.", note: "Save covers the switch, run settings and this repo’s mode. Each endpoint saves itself." });
+    super("local", { title: "Local model", hint: "Send an order to a model server of your own, with the orchestrator staying on its frontier model. Off by default.", note: "Save covers the switch, run settings and this repo’s mode. Each endpoint saves itself." });
     this.save.dataset.cardSave = "";
     this.runs = []; this.runsError = ""; this.logOrder = null; this.logAfter = null; this.logLines = [];
     this.epTests = {}; this.form = null;                        /* the last test result per endpoint, and the one open Add/Edit form */
@@ -622,7 +622,7 @@ class Local extends Section {
   drawRuns() {
     const on = this.data?.machine.enabled || this.runs.length;
     if (!on) { this.runsBox.replaceChildren(); return; }
-    const head = h("h3", { class: "st-h" }, "Local runs", h("span", { class: "st-src" }, "local_dispatch.py status · stop"));
+    const head = h("h3", { class: "st-h" }, "Local runs");
     if (!this.runs.length) { this.runsBox.replaceChildren(head, h("p", { class: "muted small" }, this.runsError || "No local runs in this repo yet.")); return; }
     const rows = this.runs.map((r) => h("tr", { "data-run": r.order }, h("td", null, h("b", null, r.order)), h("td", null, h("span", { class: "st-pill" + (LIVE_RUN.includes(r.state) ? "" : FAILED_RUN.includes(r.state) ? " bad" : " off") }, r.state)),
       h("td", null, clock(r.elapsed_s)), h("td", null, r.model || "—"), h("td", { "data-run-mode": "" }, r.mode || "—"),
@@ -664,7 +664,7 @@ class Local extends Section {
    ultracode tick beside each effort. An empty field is the built-in (shown as the placeholder). A flag on the command line always wins;
    a managed window reads these at launch and again at each rotation, a sprint driver at its launch. A save goes to `gitos_supervisor.py defaults set`, which runs the drivers' own preflight on every
    row and refuses with the driver's sentence; it saves directly, with no approval card. */
-const ROLE_ROWS = [["sprint", "Sprint", "gitos-sprint.py"], ["orchestrator", "Orchestrator", "gitos-orchestrator.py"], ["assessor", "Assessor", "gitos-assessor.py"]];
+const ROLE_ROWS = [["sprint", "Sprint"], ["orchestrator", "Orchestrator"], ["assessor", "Assessor"]];
 const ROLE_KEYS = ["autocompact", "model", "effort"];
 const MODELS = ["opus", "sonnet", "fable", "haiku"], OTHER = "(other)";
 /* The model of one row: a select (built-in, the four aliases, other…); "other…" shows a text field for a pinned id. A native select
@@ -686,9 +686,28 @@ function modelPick(draft, builtin, label, changed) {
 
 class Sessions extends Section {
   constructor() {
-    super("sessions", "managed-defaults.json · gitos_supervisor.py defaults", { title: "Managed sessions", hint: "Defaults when you launch with no flags. A command-line flag always wins. A running window takes a saved change at its next rotation; a sprint driver at its next run. An empty field is the built-in.", note: "A save is checked by the drivers' own preflight and refused with their sentence." });
+    super("sessions", { title: "Managed sessions", hint: "Used when you start with no options of your own. An option you type at start always wins. A running window takes a saved change at its next rotation. A sprint takes it at its next run. An empty field keeps the built-in value.", note: "" });
     this.reset = h("button", { class: "btn", type: "button", onclick: () => { for (const [r] of ROLE_ROWS) { for (const k of ROLE_KEYS) this.draft[r][k] = ""; this.draft[r].ultracode = false; } this.draft.orchestrator.delegate = false; this.draft.orchestrator.remote_control = true; this.draw(); } }, "Reset to built-in");
     this.el.querySelector(".st-actions").insertBefore(this.reset, this.revert);
+    this.el.classList.add("st-managed");
+    this.passed = h("span", { class: "st-src" });
+    this.el.querySelector(".st-h").append(this.passed);
+    this.stats = statStrip();      // above the section switch, on this section only (the view places it)
+  }
+  draw() { super.draw(); this.count(); }
+  /* The strip and the heading's count: rows, preflights that pass, fields the form changes, ticks, and the built-ins of the
+     sprint row. Nothing while the settings are read or when the read failed. */
+  count() {
+    const d = this.reading || this.error ? null : this.data;
+    const rows = ROLE_ROWS.length, ok = d ? ROLE_ROWS.filter(([r]) => d.checks[r].ok).length : 0;
+    setText(this.passed, d ? `pass ${ok} / ${rows}` : "");
+    if (!d) { this.stats.set([]); return; }
+    const changed = Object.values(this.diff()?.rows || {}).reduce((a, x) => a + Object.keys(x).length, 0);
+    const fields = ROLE_ROWS.length * (ROLE_KEYS.length + 1) + 2;          // each row's three values and its tick, and the orchestrator's two
+    const ticked = ROLE_ROWS.filter(([r]) => this.draft[r].ultracode).length;
+    const of = (key, label, n, total) => [key, label, `${n} / ${total}`, percent(n, total)];
+    this.stats.set([["rows", "Sessions", rows, "listed"], of("pass", "Saved values pass", ok, rows), of("changed", "Fields changed", changed, fields),
+      of("ultracode", "Ultracode on", ticked, rows), ["autocompact", "Autocompact", d.builtin.sprint.autocompact, "built-in"], ["effort", "Effort", d.builtin.sprint.effort, "built-in"]]);
   }
   fresh() {
     const rows = {};
@@ -707,10 +726,10 @@ class Sessions extends Section {
     }
     return Object.keys(out).length ? { rows: out } : null;
   }
-  refresh() { const dirty = !!this.diff(); this.save.disabled = !dirty || this.busy; this.revert.disabled = !dirty || this.busy; }
+  refresh() { const dirty = !!this.diff(); this.save.disabled = !dirty || this.busy; this.revert.disabled = !dirty || this.busy; this.count(); }
   view() {
     const d = this.data, f = this.draft, ring = d.ceiling ? "An orchestrator or sprint model passes when the model mapping has a worker below it" : "Model optimization is off, so the mapping is not checked";
-    const rows = ROLE_ROWS.map(([r, label, script]) => {
+    const rows = ROLE_ROWS.map(([r, label]) => {
       const b = d.builtin[r], c = d.checks[r], draft = f[r];
       const ac = h("input", { class: "input st-ac", type: "text", size: 7, "aria-label": label + " autocompact", placeholder: b.autocompact, value: draft.autocompact, oninput: () => { draft.autocompact = ac.value; this.refresh(); } });
       const md = modelPick(draft, b.model, label, () => this.refresh());
@@ -723,62 +742,17 @@ class Sessions extends Section {
         : h("div", { class: "st-check" }, h("span", { class: "st-tag", style: { color: "var(--c-held)" } }, "refused"), h("small", { class: "muted" }, c.problems.join(" ")));
       const dg = r !== "orchestrator" ? null : h("div", { class: "st-notes" }, h("label", { class: "small" }, h("input", { type: "checkbox", "aria-label": "Delegate builds to sprints", checked: !!draft.delegate,
         onchange: (e) => { draft.delegate = e.target.checked; this.refresh(); } }), " Delegate builds to sprints"),
-        h("small", { class: "muted" }, "Off unless ticked. A sprint self-accepts its verified landings."),
+        h("small", { class: "muted" }, "Off unless ticked. A sprint accepts its own checked work."),
         h("small", { class: "muted", "data-ultracode-note": "" }, "With Ultracode ticked, builds run in this window through workflows and Delegate is ignored."),
         h("label", { class: "small" }, h("input", { type: "checkbox", "aria-label": "Start with Remote Control", checked: !!draft.remote_control,
           onchange: (e) => { draft.remote_control = e.target.checked; this.refresh(); } }), " Start with Remote Control"),
         h("small", { class: "muted" }, "Lets other machines and orchestrators reach this window."));
-      return h("tr", null, h("td", null, h("b", null, label), h("br"), h("small", { class: "muted" }, script), dg), h("td", null, ac), h("td", null, md), h("td", null, ef, uc), h("td", null, check));
+      return h("tr", null, h("td", null, h("b", null, label), dg), h("td", null, ac), h("td", null, md), h("td", null, ef, uc), h("td", null, check));
     });
     return h("div", null, h("div", { class: "st-scroll" }, h("table", { class: "st-table st-sessions" }, h("thead", null, h("tr", null, ["Session", "Autocompact", "Model", "Effort", "Saved values pass?"].map((t) => h("th", { class: t === "Autocompact" ? "st-nowrap" : null }, t)))), h("tbody", null, rows))),
-      h("p", { class: "muted small" }, "Built-in: autocompact " + d.builtin.sprint.autocompact + ", effort " + d.builtin.sprint.effort + ", model " + d.builtin.sprint.model + " (assessor " + d.builtin.assessor.model + "). " + ring + ". Each run's first log line names where every value came from: flag, repo setting or built-in."),
-      h("div", { class: "st-actions st-to-windows" }, h("span", { class: "muted small" }, "Rotate now waits for a running workflow until its restart row is written; rotate now typed in the window cuts it at once."),
-        h("button", { class: "btn", type: "button", "data-to-windows": "", onclick: () => this.el.dispatchEvent(new CustomEvent("settings-open", { bubbles: true, detail: "windows" })) }, "Rotate now (Managed windows)")));
-  }
-}
-
-/* Managed windows: the orchestrator and assessor windows the drivers keep running, read from their lock, quiet and rotation files. Rotate now
-   marks the window's rotation pending through `compact_restore.py rotate`, so the window rotates at its next turn end (never mid-reply); Quiet
-   and Wake set and clear its quiet flag through `compact_restore.py quiet`. A window that is not running refuses, with the script's sentence. */
-const WINDOW_ROWS = [["orchestrator", "Orchestrator", "gitos-orchestrator.py"], ["assessor", "Assessor", "gitos-assessor.py"]];
-
-class Windows extends Section {
-  constructor() {
-    super("windows", "managed/ · compact_restore.py rotate|quiet", { title: "Managed windows", hint: "The windows the managed drivers keep running. Each rotates itself at a turn end once it reaches 75% of its window after its second compaction. Rotate now does the same at its next turn end.", note: "A button is the owning script's own command; a window that is not running refuses." });
-    this.save.hidden = true; this.revert.hidden = true;
-  }
-  fresh() { return {}; }
-  diff() { return null; }
-  async act(role, action) {
-    if (this.busy) return;
-    this.busy = true; this.note = null; this.draw();
-    const r = await api("POST", "windows", { expect: this.version, role, action }, this.scope);
-    this.busy = false;
-    if (r.ok) {
-      this.take(r.json);
-      toast({ title: action === "rotate" ? "Rotation requested" : action === "quiet" ? "Window set quiet" : "Window woken", body: role + (action === "rotate" ? " rotates at its next turn end." : "."), kind: "action", icon: "checkc", life: 3500 });
-    } else if (r.status === 409 && r.json.current) {
-      this.take(r.json.current); this.note = { bad: true, text: r.json.error + " The current state is shown." };
-    } else {
-      this.note = { bad: true, text: r.json.error || "Nothing was done." };
-    }
-    this.draw();
-  }
-  view() {
-    const cards = WINDOW_ROWS.map(([role, label, script]) => {
-      const w = this.data.windows[role], busy = this.busy;
-      const state = w.rotating ? "rotating now" : w.deferred ? "rotation deferred: live background work" : w.pending ? "rotation pending: at the next turn end" + (w.why ? " (" + w.why + ")" : "") : w.running ? "running" : "not running";
-      const age = w.resume_at ? new Date(w.resume_at * 1000).toLocaleString() : "none yet";
-      return h("div", { class: "card st-card", "data-window": role },
-        h("h2", { class: "st-h" }, label, h("span", { class: "st-src" }, script)),
-        h("div", { class: "st-row" }, h("div", { class: "st-lbl" }, h("b", null, state), h("small", null, w.running ? "pid " + w.pid + " · since " + w.since + " · " + w.rotations + " rotation" + (w.rotations === 1 ? "" : "s") : "no driver holds this window's lock")),
-          h("span", { class: "st-pill" + (w.running ? "" : " off") }, !w.running ? "stopped" : w.quiet ? "quiet" : "talking")),
-        h("p", { class: "muted small" }, "Resume file: ", h("code", null, w.resume), " · last written " + age),
-        h("div", { class: "st-actions" },
-          h("button", { class: "btn", type: "button", disabled: busy || !w.running, onclick: () => this.act(role, w.quiet ? "wake" : "quiet") }, w.quiet ? "Wake" : "Quiet"),
-          h("button", { class: "btn primary", type: "button", disabled: busy || !w.running || w.pending || w.rotating, onclick: () => this.act(role, "rotate") }, "Rotate now")));
-    });
-    return h("div", { class: "st-stack" }, cards, h("div", { class: "st-actions" }, h("button", { class: "btn", type: "button", disabled: this.busy, onclick: () => this.load() }, "Refresh")));
+      h("p", { class: "muted small" }, "Built-in: autocompact " + d.builtin.sprint.autocompact + ", effort " + d.builtin.sprint.effort + ", model " + d.builtin.sprint.model + " (assessor " + d.builtin.assessor.model + "). " + ring + ". Each run's first log line says where each value came from: your option, this repo's setting or the built-in."),
+      h("div", { class: "st-actions st-to-windows" }, h("span", { class: "muted small" }, "Rotate now waits for a running workflow to save its restart note. Typing rotate now in the window cuts the workflow at once."),
+        h("button", { class: "btn", type: "button", "data-to-windows": "", onclick: () => go("managed") }, "Open Managed windows")));
   }
 }
 
@@ -786,7 +760,7 @@ class Windows extends Section {
    nothing is applied until the owner approves that card (then the same save goes through). */
 class Federation extends Section {
   constructor() {
-    super("federation", "federation.json · federation.py enable|set|disable", { title: "Federation", hint: "Which other repos may see, consult and file into this one. Each change waits for your approval on a card.", note: "The id is set when federation is turned on and cannot be edited." });
+    super("federation", { title: "Federation", hint: "Which other repos may see, consult and file into this one. Each change waits for your approval on a card.", note: "The id is set when federation is turned on and cannot be edited." });
   }
   fresh() {
     const d = this.data, c = d.config || {};
@@ -834,7 +808,7 @@ class Federation extends Section {
 
 class Harness extends Section {
   constructor() {
-    super("harness", "harness.json · harness.py update", { title: "Harness", hint: "What this repo has declared about its skills, plugins and hooks. Accept moves a skill's pin to the library's current content and waits for your approval on a card. Decline changes nothing and is only recorded.", note: "Whether claude.ai skills and plugins load is set under Context cleanup." });
+    super("harness", { title: "Harness", hint: "What this repo has declared about its skills, plugins and hooks. Accept moves a skill's pin to the library's current content and waits for your approval on a card. Decline changes nothing and is only recorded.", note: "Whether claude.ai skills and plugins load is set under Context cleanup." });
   }
   fresh() { return { approve: {}, decline: {} }; }
   diff() {
@@ -871,7 +845,7 @@ const when = (iso) => { const d = new Date(iso); return isNaN(d) ? "" : d.toLoca
 
 class Cleanup extends Section {
   constructor() {
-    super("cleanup", "harness.py offer --measure · audit --json · sync --confirm", { title: "Context cleanup", hint: "Trim what loads into every window's system prompt. Nothing is ticked; unticked is kept. Changes take effect in the next window (a managed window picks them up at its next rotation).", note: "Preview shows a dry run first, then raises an approval card." });
+    super("cleanup", { title: "Context cleanup", hint: "Trim what loads into every window's system prompt. Nothing is ticked; unticked is kept. Changes take effect in the next window (a managed window picks them up at its next rotation).", note: "Preview shows a dry run first, then raises an approval card." });
     this.dry = null; this.result = null;
     this.save.textContent = "Preview";
   }
@@ -967,7 +941,7 @@ class Cleanup extends Section {
 /* Board & read-only: what the board and the repo report for reference. Nothing here is edited from this page. */
 class Readonly extends Section {
   constructor() {
-    super("readonly", "board.json · federation.py · model_optimization.py", { title: "Board & read-only", hint: "Shown for reference. Nothing here is edited from this page.", note: "Change these by hand or with the script that owns them." });
+    super("readonly", { title: "Board & read-only", hint: "Shown for reference. Nothing here is edited from this page.", note: "Change these by hand or with the script that owns them." });
     this.save.hidden = true; this.revert.hidden = true;
   }
   fresh() { return {}; }
@@ -990,14 +964,15 @@ class ViewSettings extends HTMLElement {
   connectedCallback() {
     this.className = "page";
     this.head = pageHead({ title: "Settings" });
-    this.head.update((scopeLabel() ? scopeLabel() + " · " : "") + "Each save goes through the setting's own script.");
+    this.head.update(scopeLabel());
     this.seg = h("gb-segmented", { class: "ph-tabs st-tabs", "aria-label": "Settings section" });
     this.seg.options = SECTIONS; this.seg.value = SECTIONS[0].value;
     this.seg.addEventListener("change", (e) => this.open(e.detail));
     this.local = new Local(); this.local.onData = (d) => this.sections.models.setLocal(d);
-    this.sections = { lenses: new Lenses(), models: new Models(), sessions: new Sessions(), windows: new Windows(), cleanup: new Cleanup(), federation: new Federation(), harness: new Harness(), readonly: new Readonly() };
+    this.sections = { lenses: new Lenses(), models: new Models(), sessions: new Sessions(), cleanup: new Cleanup(), federation: new Federation(), harness: new Harness(), readonly: new Readonly() };
     this.holder = h("div");
-    this.append(this.head.el, h("div", { class: "page-body narrow" }, this.seg, this.holder));
+    this.append(this.head.el, h("div", { class: "page-body narrow" }, this.sections.sessions.stats.el, this.seg, this.holder));
+    this.strip = this.sections.sessions.stats.el;
     this.addEventListener("settings-open", (e) => this.open(e.detail));
     this.onHash = () => { const n = this.named(); if (n && n !== this.current) this.open(n, false); };
     addEventListener("hashchange", this.onHash);
@@ -1011,6 +986,7 @@ class ViewSettings extends HTMLElement {
     this.current = name; this.seg.value = name;
     if (write && !route.drawer) history.replaceState(null, "", hashOf("settings/" + name));
     this.holder.replaceChildren(s.el, ...(name === "models" ? [this.local.el] : []));
+    this.strip.classList.toggle("off", name !== "sessions");
     requestAnimationFrame(() => this.seg.querySelector('[aria-checked="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" }));   // a tab out of view in a narrow strip
     s.load();                                           // read on open: the owning script's current state
     if (name === "models") this.local.load();             // the Local model card sits under the optimization table

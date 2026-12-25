@@ -22,6 +22,14 @@ version exists in the range `(min_compatible_engine, target_version]`.
 
 ---
 
+## v1.11 — 2026-12-24
+breaking: no
+
+- Rotation is firm: a hold has an end, no new agent or workflow starts while a rotation is due, and a managed window is closed after the third unanswered ask (WO-280)
+- Owner board: tidier pages, a dark desk look with counts on every page, formatted plans, the order as written, and any resolved order opens from its address (BOARD_VERSION 62) (WO-281)
+
+---
+
 ## v1.10 — 2026-12-23
 breaking: no
 
@@ -290,8 +298,7 @@ breaking: no
 ## v80 — 2026-11-30
 breaking: no
 
-- Side assessor starts quiet at every side launch, an incoming ask or ruling message does not wake it, and its Managed windows card has the Quiet / Wake button (WO-188)
-- `audit_tests.py` no longer reports a generic `*_runner.py` without an entry point and test use, and skips vendored and site-packages trees (WO-189)
+- The side assessor starts quiet; `audit_tests.py` skips vendored trees (WO-188, WO-189)
 
 ## v79 — 2026-11-30
 breaking: no

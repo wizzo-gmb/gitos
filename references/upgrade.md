@@ -289,6 +289,9 @@ entry). It registers a `SessionStart` hook matched on `compact|clear|resume|star
 `compact`, `compact|clear` or `compact|clear|resume` entry has that entry's matcher widened in place (one entry, firing once per event) and
 the `Stop` and `UserPromptSubmit` entries added. The canary's `restore` category reports it missing in a scaffolded repo; this
 step is the fix. Claude Code only, and `disableAllHooks` switches it off.
+Always run `python <SKILL_DIR>/scripts/dispatch_guard.py install <repo-root>` as well: it widens the dispatch gate's matcher to
+`Agent|Workflow` in place (a machine-wide entry is widened by `install-user`, the operator's command). Then restart running
+managed windows.
 
 **4j. Worktree leftovers.**
 Run `python <SKILL_DIR>/scripts/worktree.py status <repo-root>` (read-only). Reap the reapable

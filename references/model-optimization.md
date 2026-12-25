@@ -497,7 +497,8 @@ unverifiable assertions spawned a read-only sweep with neither component set.
   that names a model with **no effort levels** and no effort passes, but only where
   the repo's Claude mapping routes that model with effort `default` and its catalog
   lists no other effort (see *Mapping + ceiling*). Any other missing effort is still
-  refused, and an unrouted dispatch always is.
+  refused, and an unrouted dispatch always is. The gate is matched to the workflow tool too, for one other refusal: while a rotation
+  of the window is due, the lead starts no new agent or workflow (`references/managed.md`, *No new work while due*).
 
 **Where the gate does not run.** Claude Code loads project hooks from the folder the session is rooted at. A session opened at a parent folder never loads this repo's `.claude/settings.json`, so the gate is silent there. Open Claude Code with the repo root as its folder; the canary's advisory `unrouted-dispatch` is the backstop that counts the dispatches that slipped through.
 

@@ -4,7 +4,8 @@
    now (the patched card), and the board refuses it with 409 when the card changed after that. */
 import { h, icon, setText, setAttr, reconcile, toast, fuzzy, highlight, confirmDialog } from "../ui.js";
 import { store } from "../store.js";
-import { pageHead, queryParams, setQuery } from "../shared.js";
+import { pageHead, queryParams, setQuery, statStrip, share } from "../shared.js";
+import { markdown } from "../md.js";
 
 const ID = /^\d{8}-\d{6}-\d{6}-[0-9a-f]{4}$/;
 const GROUPS = [["close", "Close or keep open"], ["decision", "Decisions"], ["action", "Your actions"], ["parked", "Parked work"]];
@@ -15,11 +16,20 @@ const BINDING = ["SIGNED", "RULED", "REAFFIRMED", "CHANGED"];
 const isSettled = (c) => c.settled_by === "side-assessor" && c.status === "closed";
 const RECORDS = ["records", "Records"];     // the brain's decision records: listed on the first tab only, they belong to no card tab
 const RECORD_STATUS = [["active", "Active"], ["superseded", "Superseded"]];
+const isMarkdownPlan = (c) => c.kind === "plan" && /\.md$/i.test(c.file || "") && !!c.details;     // a send goes out as raw text, a settings request is .txt
 const groupOf = (c) => (GROUPS.some(([g]) => g === c.group) ? c.group : "decision");
 const when = (s) => { const d = new Date(s); return isNaN(d) ? String(s ?? "") : d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }); };
 const optLabel = (c, v) => c.options.find((o) => o.value === v)?.label ?? v;
 const optionLocked = (c, a) => !!c.locked && !!a && a.option != null;     // the lock closes a card to a new answer only when the answer chose an option; a note alone authorises nothing (WO-229)
 const said = (c, a) => (a.option === null ? "with a note" : optLabel(c, a.option));
+/* How long an answered card waited to be closed, when both times are known. The unit goes by the whole minutes: minutes under 60,
+   hours under 48 h (2880), days from there. */
+function answerToClose(c) {
+  const ms = Date.parse(c.closed?.at) - Date.parse(c.answer?.at);
+  if (!(ms >= 0)) return "";
+  const min = Math.floor(ms / 60000);
+  return "answer to close " + (min < 60 ? `${min} min` : min < 2880 ? `${Math.round(min / 60)} h` : `${Math.round(min / 1440)} days`);
+}
 export const tabLabel = (t) => t.charAt(0).toUpperCase() + t.slice(1);
 
 /* ---------------------------------------------------------------- one card */
@@ -27,9 +37,12 @@ function makeCard() {
   const r = {};
   r.kind = h("span", { class: "tag" }); r.seat = h("span", { class: "tag" }, "proposed by a seat"); r.ref = h("span", { class: "dc-ref" });
   r.title = h("h3", { class: "dc-q" });
+  r.state = h("span", { class: "dc-state" });          // the right end of the header strip: needs you, answered or closed
   r.body = h("p", { class: "dc-ctx" }); r.where = h("p", { class: "dc-where" });
   r.table = h("div", { class: "dc-table" });
-  r.details = h("pre", { class: "dc-pre" });
+  r.swap = h("button", { class: "btn sm dc-swap", type: "button" });
+  r.doc = h("div", { class: "dc-doc" });            // a Markdown plan, formatted
+  r.details = h("pre", { class: "dc-pre" });        // the text as written
   r.tech = h("details", { class: "dc-tech" }, h("summary", null, "Technical details"), h("pre", { class: "dc-pre" }));
   r.warning = h("p", { class: "dc-warn" });
   r.sha = h("p", { class: "dc-fp" });
@@ -39,13 +52,14 @@ function makeCard() {
   r.noteRow = h("div", { class: "dc-note" }, r.note, r.save);
   r.status = h("div", { class: "dc-status" });
   const el = h("article", { class: "dcard card" },
-    h("div", { class: "dc-top" }, r.kind, r.seat, r.ref), r.title, r.body, r.where, r.table, r.details, r.tech, r.warning, r.sha, r.opts, r.noteRow, r.status);
+    h("div", { class: "dc-top" }, r.kind, r.seat, r.ref, r.state), r.title, r.body, r.where, r.table, r.swap, r.doc, r.details, r.tech, r.warning, r.sha, r.opts, r.noteRow, r.status);
   el.refs = r;
   r.note.addEventListener("input", () => { r.note.dataset.dirty = "1"; });
   r.save.addEventListener("click", () => {
     if (!r.note.value.trim()) { toast({ title: "Write a note first, or press a choice.", kind: "warn", icon: "alert", life: 3500 }); return; }
     answer(r, null);
   });
+  r.swap.addEventListener("click", () => { r.asWritten = !r.asWritten; showDetails(r); });
   r.opts.addEventListener("click", (e) => { const b = e.target.closest("button[data-v]"); if (b && !b.disabled) answer(r, b.dataset.v); });
   return el;
 }
@@ -65,6 +79,27 @@ async function answer(r, option) {
   try { await store.reload(); } catch { /* the answer is saved; the stream brings the new state */ }
 }
 
+/* A Markdown plan is shown formatted, with the text as written one click away; every other card shows its text as it is. Both follow
+   `details`: a changed card rebuilds both and keeps the view the owner chose. */
+function patchDetails(r, c) {
+  setText(r.details, c.details || "");
+  const text = isMarkdownPlan(c) ? c.details : null;
+  if (r.formatted !== text) {
+    r.formatted = text; r.failed = false;
+    r.doc.replaceChildren();
+    if (text !== null) try { r.doc.append(markdown(text)); } catch { r.failed = true; }     // then the text as written is shown
+  }
+  showDetails(r);
+}
+
+function showDetails(r) {
+  const can = r.formatted !== null && !r.failed, asWritten = !can || !!r.asWritten;
+  r.swap.hidden = !can; setText(r.swap, asWritten ? "Show formatted" : "Show as written");
+  r.doc.hidden = asWritten;
+  r.details.hidden = !r.card.details || !asWritten;
+  r.details.classList.toggle("dc-whole", r.formatted !== null);
+}
+
 function patchCard(el, c) {
   const r = el.refs; r.card = c;
   const a = c.answer, closed = c.status === "closed", off = closed || optionLocked(c, a);
@@ -82,10 +117,10 @@ function patchCard(el, c) {
       h("thead", null, h("tr", null, h("th", null, "What"), h("th", { class: "num" }, "Count"), h("th", null, "What goes there"))),
       h("tbody", null, ...c.table.map((row) => h("tr", null, h("td", null, row[0]), h("td", { class: "num" }, row[1]), h("td", null, row[2])))))] : []));
   }
-  r.details.hidden = !c.details; setText(r.details, c.details || "");
+  patchDetails(r, c);
   r.tech.hidden = !c.tech; setText(r.tech.querySelector("pre"), c.tech || "");
   r.warning.hidden = !c.warning; setText(r.warning, c.warning || "");
-  r.sha.hidden = !c.sha256; setText(r.sha, c.sha256 ? `${c.kind === "send" ? "Draft" : "Plan"} ${c.sha256.slice(0, 12)}… (full SHA-256 bound)` : "");
+  r.sha.hidden = !c.sha256; setText(r.sha, c.sha256 ? `${c.kind === "send" ? "Draft" : "Plan"} ${c.sha256.slice(0, 12)}…` : "");
 
   const osig = JSON.stringify(c.options.map((o) => [o.value, o.label, !!o.rec]));
   if (r.opts.dataset.sig !== osig) {
@@ -106,12 +141,15 @@ function patchCard(el, c) {
   }
 
   r.status.replaceChildren(...statusLines(c, a, closed));
+  const took = closed ? answerToClose(c) : "";
+  setText(r.state, c.status === "needs" ? "needs you" : c.status === "answered" ? "answered" : ["closed", when(c.closed.at), took].filter(Boolean).join(" · "));
+  r.state.dataset.s = c.status;
 }
 
 function statusLines(c, a, closed) {
   const line = (cls, ...kids) => h("p", { class: cls }, ...kids);
   if (closed) {
-    return [a ? line("dc-ans", `You answered ${said(c, a)} at ${when(a.at)}`) : null, line("dc-reply", `Claude: ${c.closed.outcome}`), line("dc-ans", `Closed ${when(c.closed.at)}`)];
+    return [...(a ? [line("dc-ans", `You answered ${said(c, a)} at ${when(a.at)}`)] : []), line("dc-reply", `Claude: ${c.closed.outcome}`), line("dc-ans", `Closed ${when(c.closed.at)}`)];
   }
   if (c.voided) return [line("dc-warn", icon("alert", "ic-sm"), "This card changed after your answer, so your answer no longer counts. Read it again and answer.")];
   if (a && optionLocked(c, a)) {
@@ -151,8 +189,9 @@ class ViewDecisions extends HTMLElement {
       h("div", { class: "dc-note" }, this.freeNote, this.freeSave), h("div", { class: "dc-copy" }, this.copyBtn));
     this.cardsBody = h("div", { class: "dc-cards" }, h("div", { class: "toolbar" }, this.chips), this.list, this.empty, this.emptyOther, note);
     this.records = this.buildRecords();
+    this.stats = statStrip();
     this.settledEl = h("section", { class: "card", "aria-label": SETTLED[1], "data-settled": "" });
-    this.append(this.head.el, h("div", { class: "page-body narrow" }, this.problems, this.cardsBody, this.records, this.settledEl));
+    this.append(this.head.el, h("div", { class: "page-body narrow" }, this.stats.el, this.problems, this.cardsBody, this.records, this.settledEl));
     this.unsub = store.subscribe(() => this.render());
     this.render();
   }
@@ -248,13 +287,23 @@ class ViewDecisions extends HTMLElement {
     } catch (err) { toast({ title: "Not saved", body: err.message, kind: "warn", icon: "alert", life: 7000 }); }
   }
 
+  /* The counts of the switch above, with the share of each among the cards that wait, were answered or are closed. */
+  strip(count, locked) {
+    const sum = STATUS.reduce((a, [k]) => a + count(k), 0), first = this.sections()[0][1];
+    this.stats.set([...STATUS.map(([k, l]) => [k, k === "needs" ? first : l, count(k), share(count(k), sum)]),
+      [SETTLED[0], "With assessor", count(SETTLED[0]), "settled"],
+      ...(this.tab === store.state.tabs[0] ? [[RECORDS[0], "Records", store.state.records.length, "on file"]] : []),
+      ["locked", "Locked", locked, "cards"]]);
+  }
+
   render() {
     const st = store.state;
     if (!st.tabs.includes(this.tab)) { this.tab = st.tabs[0]; this.head.title(tabLabel(this.tab)); }
     const inTab = st.cards.filter((c) => c.tab === this.tab);
     const count = (k) => (k === SETTLED[0] ? st.rulings.length : inTab.filter((c) => c.status === k && !(k === "closed" && isSettled(c))).length);
-    const answered = inTab.filter((c) => c.status !== "closed" && c.answer).length, locked = inTab.filter((c) => c.status !== "closed" && optionLocked(c, c.answer)).length;
-    this.head.update(`${count("needs")} need you, ${answered} answered, ${locked} locked` + (this.tab === st.tabs[0] ? `, ${st.records.length} record${st.records.length === 1 ? "" : "s"}` : ""));
+    const locked = inTab.filter((c) => c.status !== "closed" && optionLocked(c, c.answer)).length;
+    this.head.update(`${locked} locked`);
+    this.strip(count, locked);
 
     if (!this.sections().some(([k]) => k === this.sub)) { this.sub = "needs"; this.persist(); }
     const opts = this.sections().map(([k, l]) => ({ value: k, label: `${l} ${k === RECORDS[0] ? st.records.length : count(k)}` }));

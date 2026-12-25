@@ -1,6 +1,6 @@
 /* shared.js - the small amount of app glue the engine views share: routing state and the page header. A repo view needs
    none of it: it imports only ui.js, store.js and, to ask for an owner action, actions.js. */
-import { h, setText, toast, confirmDialog } from "./ui.js";
+import { h, setText, setAttr, toast, confirmDialog } from "./ui.js";
 import { store } from "./store.js";
 
 /* ---------------------------------------------------------------- routing state */
@@ -48,6 +48,27 @@ export function workSummary() {
   const open = os.filter((o) => !o.parked).length, parked = os.filter((o) => o.parked).length, active = os.filter((o) => o.status === "active").length;
   const n = store.state.looseEnds.count;
   return `${open} open, ${active} in progress, ${parked} parked, ${n} loose end${n === 1 ? "" : "s"}`;
+}
+
+/* ---------------------------------------------------------------- number strips
+   One bordered row of `gb-stat` cells that wraps. `set` takes [key, label, value, detail] per cell and patches the cells in
+   place, so a live change moves only its own number; no cells hides the strip. A share reads "n / N · p%"; with N = 0 it is
+   "0 / 0" and no percent. */
+export const percent = (n, of) => (of ? (100 * n / of).toFixed(1) + "%" : "");
+export const share = (n, of) => (of ? `${n} / ${of} · ${percent(n, of)}` : "0 / 0");
+export function statStrip() {
+  const el = h("div", { class: "stats", hidden: true });
+  const set = (cells) => {
+    cells.forEach(([key, label, value, detail], i) => {
+      let c = el.children[i];
+      if (!c) el.append(c = h("gb-stat"));
+      c.dataset.stat = key;
+      setAttr(c, "label", label); setAttr(c, "value", String(value)); setAttr(c, "hint", detail || null);
+    });
+    while (el.children.length > cells.length) el.lastChild.remove();
+    el.hidden = !cells.length;
+  };
+  return { el, set };
 }
 
 /* ---------------------------------------------------------------- stopping a sprint

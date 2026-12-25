@@ -103,7 +103,8 @@ export function relTime(ms) {
   if (s < 60) return s + " s ago";
   const m = Math.round(s / 60);
   if (m < 60) return m + " min ago";
-  return Math.round(m / 60) + " h ago";
+  const hrs = Math.round(m / 60);
+  return hrs < 48 ? hrs + " h ago" : Math.round(hrs / 24) + " days ago";
 }
 
 export function fuzzy(q, text) {
@@ -451,8 +452,16 @@ export function toast({ title, body, kind = "info", icon: ic = "bell", action, l
       h("button", { class: "btn sm icon ghost", type: "button", "aria-label": "Dismiss", onclick: () => dismiss() }, icon("x"))),
     h("i", { class: "timer" }));
   const dismiss = () => { if (el.classList.contains("out")) return; el.classList.add("out"); setTimeout(() => el.remove(), 300); };
-  const t = setTimeout(dismiss, life);
-  el.addEventListener("mouseenter", () => clearTimeout(t), { once: true });
+  // Only a pointer that moves over the toast holds it (one that appears under a resting pointer goes as usual), and the pointer
+  // leaving starts its time again. The bar follows the timer, not the style sheet's :hover.
+  const bar = el.querySelector(".timer");
+  let t = setTimeout(dismiss, life);
+  bar.style.animationPlayState = "running";
+  el.addEventListener("pointermove", () => { clearTimeout(t); bar.style.animationPlayState = "paused"; });
+  el.addEventListener("pointerleave", () => {
+    clearTimeout(t); t = setTimeout(dismiss, life);
+    bar.style.animation = "none"; void bar.offsetWidth; bar.style.animation = ""; bar.style.animationPlayState = "running";
+  });
   host.append(el);
   return dismiss;
 }

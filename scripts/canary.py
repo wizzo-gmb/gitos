@@ -2817,7 +2817,7 @@ def side_reframe_items(home: Path, text: str) -> list[dict]:
         at = f"assessments/RESUME.md:{line}" if line else "goal-sources.json"
         return {"kind": "side-resume-reframe", "advisory": True, "source": sid, "file": "assessments/RESUME.md",
                 "finding": f"goal source `{sid}` ({at}) {why} -> the side assessor frames again before its next ruling "
-                           f"(the board's Re-frame, or a `reframe requested` line in assessments/RESUME.md) and records `fp:<hex>` "
+                           f"(the board's Read the goals again, or a `reframe requested` line in assessments/RESUME.md) and records `fp:<hex>` "
                            f"from `canary.goal_fingerprint(<path>)` on each Framing line"}
 
     for src in framing_sources(text):

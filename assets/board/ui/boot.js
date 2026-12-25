@@ -3,6 +3,6 @@
 (function () {
   var t = null;
   try { t = new URLSearchParams(location.search).get("theme") || localStorage.getItem("gb-theme"); } catch (e) {}
-  if (t !== "light" && t !== "dark") t = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  if (t !== "light" && t !== "dark") t = "dark";   // the board opens dark, whatever the computer is set to; a stored or asked-for choice wins
   document.documentElement.setAttribute("data-theme", t);
 })();

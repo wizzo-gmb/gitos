@@ -14,6 +14,7 @@ in the driver, which passes its prompt and environment in. Its command line is `
 from __future__ import annotations
 
 import argparse
+import calendar
 import contextlib
 import ctypes
 import json
@@ -52,6 +53,12 @@ QUIET_SECONDS = 6.0          # the session's log must be this still before it is
 QUIET_CAP_SECONDS = 90.0
 EXIT_WAIT_SECONDS = 20.0     # how long /exit gets before the process tree is killed
 KEY_GAP_SECONDS = 0.4
+CLOSE_STAMP_SECONDS = 60.0     # forced close: a turn end at least this old
+CLOSE_CHECK_SECONDS = 60.0     # forced close: git and the transcript are read at most this often
+CLOSE_IDLE_SECONDS = 1800.0    # forced close: the silent window, closed this long after its turn end and its last hold
+LANDING_HOLD_SECONDS = 1800.0  # forced close: how long a merge lock this session holds puts it off
+UNTYPED_WAIT_SECONDS = 20.0    # a turn that ended after the `/exit` and the session still runs this long: that `/exit` never ran
+CONTROL_RUN_RE = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]+")    # what a record folds out of a command: the rest stays as typed
 STOP_IDS = ("operator-decision", "outward-action", "implementer-blocker", "part0-no-go", "verify-failed-twice",
             "no-open-order", "stop-card", "guard-failed")
 HARNESS_PREFIXES = ("CLAUDE", "MCP_")
@@ -955,37 +962,69 @@ def mid_turn(transcript: "Path | None", ops: Ops, quiet: float = QUIET_SECONDS) 
     return m is not None and ops.now() - m < quiet
 
 
-def close_session(proc, ops: Ops, wait_s: float = EXIT_WAIT_SECONDS, transcript: "Path | None" = None) -> dict:
-    """Close the session: `/exit` into the console, up to `wait_s` for it to leave, else kill its process tree; then check
-    that nothing it started is left (killing what is). A session that is mid-turn (its `transcript` not quiet) is not
-    typed into: it goes straight to the kill. What was ended by force is named at the end of `method`, which every driver logs.
-    -> {method, seconds, survivors: {pid: name}}."""
+TURN_TAIL_BYTES = 8 << 20     # how much of a transcript's end is read for the proof that its last turn ended
+TURN_REPORTS = ("<task-notification", "<agent-message", "<cross-session-message", "<teammate-message", "Stop hook feedback")   # in a `meta` row: it starts a turn all the same
+LOCAL_OUTPUT = ("<local-command-stdout>", "<local-command-stderr>", "<local-command-caveat>")
+NON_BLOCKING_ERROR = "Failed with non-blocking status code"     # a `Stop` hook that failed without sending the session back
+
+
+def turn_over(transcript: "Path | None") -> bool:
+    """Whether the session's log shows that its last turn ended, by positive proof: the client's row after the `Stop` hooks
+    (`system`, `stop_hook_summary`), showing no continuation, with no `assistant` row and no turn-starting `user` row after it. Meta
+    rows, the compaction summary and a local command's rows (`/model`, `/compact`) start no turn; a meta row that carries a report, or
+    a prompt the client sent itself (a scheduled wake, an automatic continuation), does, and so does a scheduled task's firing. A quiet log proves nothing:
+    an unreadable log, a torn line, a row of another shape and a missing end row are all False."""
+    try:
+        with open(transcript, "rb") as fh:
+            size = fh.seek(0, os.SEEK_END)
+            fh.seek(max(0, size - TURN_TAIL_BYTES))
+            lines = fh.read().split(b"\n")
+        if size > TURN_TAIL_BYTES:
+            lines = lines[1:]                       # the first one is the end of a line
+        output = False                              # a local command's output was seen: the command row before it is that command's
+        for line in reversed(lines):
+            if not line.strip():
+                continue
+            row = json.loads(line)
+            kind = row.get("type")
+            if kind == "assistant":
+                return False
+            if kind == "system":
+                if row.get("subtype") == "stop_hook_summary":
+                    errors = row.get("hookErrors")
+                    return (row.get("hookAdditionalContext") == [] and isinstance(errors, list)
+                            and all(str(e).startswith(NON_BLOCKING_ERROR) for e in errors))
+                if row.get("subtype") == "scheduled_task_fire":
+                    return False
+                output = output or row.get("subtype") == "local_command"
+            elif kind == "user" and not row.get("isCompactSummary"):
+                content = (row.get("message") or {}).get("content")
+                if isinstance(content, list):
+                    if any(b.get("type") == "tool_result" for b in content):
+                        return False
+                    content = "\n".join(str(b.get("text") or "") for b in content)
+                text = str(content or "").lstrip()
+                if row.get("isMeta"):
+                    origin = row.get("origin")
+                    if (row.get("promptSource") == "system" or (isinstance(origin, dict) and origin.get("kind") == "auto-continuation")
+                            or any(mark in text[:200] for mark in TURN_REPORTS)):
+                        return False
+                elif text.startswith(LOCAL_OUTPUT):
+                    output = True
+                elif output and "<command-name>" in text:
+                    output = False
+                else:
+                    return False
+        return False
+    except (OSError, ValueError, TypeError, AttributeError):
+        return False
+
+
+def sweep(before: dict, born: dict, ops: Ops) -> "tuple[dict, list]":
+    """End what a closed session left behind (`before` {pid: image}, `born` {pid: creation time}, named while it ran).
+    -> (the survivors that would not die, what was ended)."""
     created = getattr(ops, "created", process_created)
-    mine = compact_restore.real_descendants(proc.pid, ops.table(), created=created)     # named now: the root may be gone later
-    before, born = {p: n for p, (n, _) in mine.items()}, {p: t for p, (_, t) in mine.items()}
-    ended = []
-    t0 = ops.now()
-    if proc.poll() is not None:
-        method = "already-exited"
-    else:
-        busy = mid_turn(transcript, ops)
-        if not busy:
-            try:
-                ops.send_exit()
-            except Exception:
-                pass
-            while proc.poll() is None and ops.now() - t0 < wait_s:
-                ops.sleep(0.25)
-        if proc.poll() is None:
-            ended += ops.kill_tree(proc.pid) or []
-            method = "tree-kill" + (" (session mid-turn, /exit not typed)" if busy else "")
-            for _ in range(20):
-                if proc.poll() is not None:
-                    break
-                ops.sleep(0.25)
-        else:
-            method = "graceful-/exit"
-    left = {}
+    left, ended = {}, []
     for _ in range(12):
         left = survivors_of(before, ops.table(), born, created)
         if not left:
@@ -996,6 +1035,49 @@ def close_session(proc, ops: Ops, wait_s: float = EXIT_WAIT_SECONDS, transcript:
     if left:
         ops.sleep(1.0)
         left = survivors_of(before, ops.table(), born, created)
+    return left, ended
+
+
+def close_session(proc, ops: Ops, wait_s: float = EXIT_WAIT_SECONDS, transcript: "Path | None" = None, may_kill=None) -> dict:
+    """Close the session: `/exit` into the console, up to `wait_s` for it to leave, else kill its process tree; then check
+    that nothing it started is left (killing what is). A session that is mid-turn (its `transcript` not quiet) is not
+    typed into: it goes straight to the kill. What was ended by force is named at the end of `method`, which every driver logs.
+    With `may_kill` (a managed window) a busy session is not typed into either, and after the wait it is killed only when
+    `may_kill()` is true; a session left running returns at once, before the clean-up (which would end its children).
+    -> {method, seconds, survivors: {pid: name}}, and for a session left running {left: True, typed, tree: (before, born)}."""
+    created = getattr(ops, "created", process_created)
+    mine = compact_restore.real_descendants(proc.pid, ops.table(), created=created)     # named now: the root may be gone later
+    before, born = {p: n for p, (n, _) in mine.items()}, {p: t for p, (_, t) in mine.items()}
+    ended = []
+    t0 = ops.now()
+    if proc.poll() is not None:
+        method = "already-exited"
+    else:
+        typed = False
+        busy = mid_turn(transcript, ops)
+        if not busy:
+            try:
+                ops.send_exit()
+                typed = True
+            except Exception:
+                pass
+        if not busy or may_kill is not None:
+            while proc.poll() is None and ops.now() - t0 < wait_s:
+                ops.sleep(0.25)
+        if proc.poll() is None:
+            if may_kill is not None and not may_kill():
+                return {"method": "left running" + (" (session mid-turn, /exit not typed)" if busy else " (its turn is not over)"),
+                        "seconds": round(ops.now() - t0, 1), "survivors": {}, "left": True, "typed": typed, "tree": (before, born)}
+            ended += ops.kill_tree(proc.pid) or []
+            method = "tree-kill" + (" (session mid-turn, /exit not typed)" if busy else "")
+            for _ in range(20):
+                if proc.poll() is not None:
+                    break
+                ops.sleep(0.25)
+        else:
+            method = "graceful-/exit"
+    left, swept = sweep(before, born, ops)
+    ended += swept
     if ended:
         method += f"; ended {ended_text(ended)}"
     return {"method": method, "seconds": round(ops.now() - t0, 1), "survivors": left}
@@ -1009,6 +1091,15 @@ def parse_signal(text: str) -> "tuple[str, str]":
     if m and m.group(1) in STOP_IDS:
         return m.group(1), m.group(2)
     return "", line
+
+
+def read_record(path: Path) -> "dict | None":
+    """The JSON object in a small file under `managed/`, None when it cannot be read or is none."""
+    try:
+        rec = json.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return None
+    return rec if isinstance(rec, dict) else None
 
 
 def read_first_line(path: Path) -> str:
@@ -1549,6 +1640,7 @@ class ManagedWindow:
         self.rotations = 0
         self.rotated_at: list = []                        # when each rotation of the last 24 hours was: what --max-rotations counts
         self.keeper_note = ""
+        self.reset_close()
 
     def log(self, kind: str, msg: str, session: str = "") -> None:
         managed_log(self.home, self.role, kind, msg, session)
@@ -1601,8 +1693,11 @@ class ManagedWindow:
         """A new session: the signal files of the one before are cleared first, so its ROTATE can never close this one."""
         for f in (self.rotate_file, self.pending_file):
             remove_file(f)
-        for f in (self.gate.defer, self.gate.nudge, self.gate.bg, self.gate.ctx, self.gate.readback):
+        for f in (self.gate.defer, self.gate.nudge, self.gate.bg, self.gate.dirty, self.gate.typed, self.gate.ctx, self.gate.readback):
             remove_file(f)
+        for kind in ("SESSION", "TURN", "TYPED", "UNSURE", "COUNTED"):   # the session before them is gone; a forced close's records stay
+            remove_file(compact_restore.managed_file(self.home, kind, self.role))
+        self.reset_close()
         sid = str(uuid.uuid4())
         self.sessions.append(sid)
         text = self.prompt(self.rotations)
@@ -1620,6 +1715,12 @@ class ManagedWindow:
         if self.rotations:
             text += (f" This session was started with model {self.args.model}, effort {self.args.effort}"
                      + (", ultracode on." if ultracode else "."))
+        records = compact_restore.unread_records(self.home, self.role)
+        if records:          # no quote or command-shell operator character: this is a command-line argument
+            text += (" One thing comes before the resume file, whatever is said above: a window was closed without its own rotation, and the "
+                     f"record of it is {', '.join(self.rel(p) for p in records)}. Read each record before the resume file, carry what is "
+                     "missing into the resume file, read git status and the diff of each worktree it lists, then dispatch, and tell the "
+                     "operator in one line.")
         proc = self.ops.launch(build_command(self.claude, self.args, sid, text, self.name, bool(self.remote_control)), self.session_env())
         self.live = proc
         return proc, sid
@@ -1627,18 +1728,336 @@ class ManagedWindow:
     def idle(self, proc, sid: str) -> bool:
         """Wait until the session's log has been still `QUIET_SECONDS` (its turn is over): a reply is never cut. There is no cap: a session
         in a long turn is waited for. -> False when the session exited meanwhile."""
-        log = self.transcript(sid)
         while proc.poll() is None:
+            log = self.transcript(self.current(sid))
             if wait_quiet(log, self.ops) and not mid_turn(log, self.ops):
                 return True
         return False
 
-    def close(self, proc, sid: str, why: str) -> dict:
-        info = close_session(proc, self.ops, transcript=self.transcript(sid))
+    def current(self, sid: str) -> str:
+        """The window's session now: the one the hooks recorded (`/clear` moves it), else the one this driver launched."""
+        return compact_restore.current_session(self.home, self.role) or sid
+
+    def rel(self, path: Path) -> str:
+        """`path` as the session, started in the repo root, reads it."""
+        try:
+            return Path(path).relative_to(self.root).as_posix()
+        except ValueError:
+            return Path(path).as_posix()
+
+    def close(self, proc, sid: str, why: str, proven: bool = False) -> dict:
+        """Close the session. `proven` (a rotation): it is killed only when its turn is proved over (`proof`); see `close_session`."""
+        log = self.transcript(self.current(sid))
+        info = close_session(proc, self.ops, transcript=log, may_kill=self.proof(log) if proven else None)
+        if info.get("left"):
+            self.log("note", f"close ({why}): {info['method']}")
+            return info
+        return self.closed_log(why, info)
+
+    def proof(self, log: Path):
+        """What allows a rotation's kill, fixed before `/exit` is typed: the window's session is on record, its log shows the turn over,
+        the turn stamp that stands now still stands (a submitted prompt removes it before the log has its row) and nothing has put that
+        session in doubt (`UNSURE`, looked at when the kill is due)."""
+        current = compact_restore.current_session(self.home, self.role)
+        if not current:
+            return lambda: False        # which log is the window's is not known: nothing proves a turn over
+        path = compact_restore.managed_file(self.home, "TURN", self.role)
+        before = read_record(path)
+        stamped = before is not None and before.get("session") == current
+        unsure = compact_restore.managed_file(self.home, "UNSURE", self.role)
+        return lambda: stamped and not unsure.exists() and read_record(path) == before and turn_over(log)
+
+    def closed_log(self, why: str, info: dict) -> dict:
         left = info["survivors"]
         self.log("error" if left else "note", f"closed ({why}) by {info['method']} in {info['seconds']} s; "
                  + (f"{len(left)} process(es) survived: {', '.join(map(str, left))}" if left else "no process left"))
         return info
+
+    # -------------------------------------------------------------------------------- a rotation's close, and the forced close
+    def reset_close(self) -> None:
+        """What is remembered of the session's close: cleared at every launch (one card per rotation)."""
+        self.closing = None          # an `/exit` typed and not yet taken
+        self.free_since = None       # the first check that found nothing holding, since the last one that did
+        self.next_check = 0.0        # git and the transcript are not read again before this
+        self.carded, self.noted = False, ""
+
+    def rotate_close(self, proc, sid: str, why: str, reason: str, cut: "dict | None" = None) -> "tuple | None":
+        """Close for a rotation, never over a running turn -> (info, reason) once the session is gone, else None. An `/exit` that is
+        typed and not yet taken is remembered, so that the exit it brings is this rotation. `cut`: a forced close's facts, as its
+        record was written from them."""
+        at = self.ops.now()
+        info = self.close(proc, sid, why, proven=True)
+        if not info.get("left"):
+            self.late_record(cut, reason)
+            return info, reason
+        if info["typed"]:
+            self.closing = {"at": at, "reason": reason, "why": why, "tree": info["tree"], "newer": None, "cut": cut}
+        return None
+
+    def late_record(self, cut: "dict | None", reason: str) -> None:
+        """A session gone after a forced close: when something ran in it after its record was written (the turn stamp is another, or
+        gone), that turn is in no record and the next launch drops the typed prompts: a second record, before it."""
+        if cut is None:
+            return
+        stamp = read_record(compact_restore.managed_file(self.home, "TURN", self.role))
+        if stamp == cut["stamp"]:
+            return
+        mine = stamp if stamp and stamp.get("session") == cut["session"] else None
+        try:
+            record, _read = self.write_record({**cut, "stamp": mine}, reason, late=True)
+            self.log("note", f"something ran after the record of the forced close: a second record {record}")
+        except Exception as e:  # noqa: BLE001 -- the session is gone: the relaunch goes on, and the first record stands
+            why = f"a turn ran after the record of the forced close and no second record could be written ({type(e).__name__}: {e})"
+            self.log("error", why)
+            self.card_once(why)
+
+    def after_exit(self, proc, sid: str) -> "tuple | None":
+        """A session left running after its `/exit` -> (info, reason) once it is gone. When a newer turn has ended and the session
+        still runs UNTYPED_WAIT_SECONDS later, with that turn end still standing, that `/exit` never ran (it joined half-typed
+        text): the close is dropped."""
+        c = self.closing
+        if proc.poll() is not None:
+            self.closing = None
+            info = close_session(proc, self.ops)
+            left, ended = sweep(*c["tree"], self.ops)
+            info["survivors"].update(left)
+            info["method"] = f"graceful-/exit, after its turn{f'; ended {ended_text(ended)}' if ended else ''}"
+            self.late_record(c["cut"], c["reason"])
+            return self.closed_log(c["why"], info), c["reason"]
+        now, stamp = self.ops.now(), read_record(compact_restore.managed_file(self.home, "TURN", self.role))
+        ended_at = stamp.get("at") if stamp and stamp.get("session") == self.current(sid) else None
+        if not isinstance(ended_at, (int, float)) or ended_at <= c["at"]:
+            c["newer"] = None                        # no newer turn end stands: a prompt is under way, or none has come
+            if now - c["at"] >= CLOSE_IDLE_SECONDS and self.silent_for(sid) >= CLOSE_IDLE_SECONDS:
+                self.card_once("the /exit typed to close it has not been taken")
+        elif c["newer"] is None or c["newer"][0] != ended_at:
+            c["newer"] = (ended_at, now)
+        elif now - c["newer"][1] >= UNTYPED_WAIT_SECONDS:
+            self.closing = None
+            self.log("note", "the /exit never ran (a turn ended after it and the session still runs): the close is dropped")
+        return None
+
+    def silent_for(self, sid: str) -> float:
+        """How long the session's log has not been written (the pending record's age when there is no log)."""
+        changed = self.ops.mtime(self.transcript(self.current(sid)))
+        if changed is None:
+            changed = self.ops.mtime(self.pending_file)
+        return 0.0 if changed is None else self.ops.now() - changed
+
+    def card_once(self, reason: str) -> None:
+        """One board card per rotation for a due window that stays open for a reason that is not a hold."""
+        if self.carded:
+            return
+        self.carded = True
+        self.log("note", f"not rotated: {reason}; one board card")
+        self.gate.card(f"{self.role} window not rotated",
+                       f"A rotation of the {self.role} window is due and the driver does not close it: {plain_line(reason)[:400]}. The window "
+                       "stays open. It closes at a later turn end once this is resolved, or exit the session and start the driver again.")
+
+    def note_once(self, kind: str, msg: str) -> None:
+        if msg != self.noted:
+            self.noted = msg
+            self.log(kind, msg)
+
+    def forced(self, proc, sid: str) -> "tuple | None":
+        """The close of a due window that wrote no ROTATE (references/managed.md) -> (info, reason) once it is closed, else None. A
+        fault anywhere in it leaves the window open and the driver running."""
+        try:
+            verdict, reason, facts = self.forced_check(proc, sid)
+            if verdict == "doubt":
+                self.note_once("note", f"no forced close: {reason}")
+                if self.silent_for(sid) >= CLOSE_IDLE_SECONDS:
+                    self.card_once(reason)
+            if verdict != "close":
+                return None
+            return self.forced_close(proc, sid, reason, facts)
+        except Exception as e:  # noqa: BLE001 -- the window stays
+            why = f"the forced close failed ({type(e).__name__}: {e})"
+            self.note_once("error", f"{why}; the window stays open")
+            self.card_once(why)
+            return None
+
+    def forced_check(self, proc, sid: str) -> tuple:
+        """The forced close's checklist. Every line can say no; anything unread, missing or in doubt leaves the window open.
+        -> (verdict, reason, facts): `close` (all of it holds), `doubt` (a source did not answer, or a proof is missing), `hold`
+        (something holds), `wait` (only time is missing), "" (no rotation is due, or not read again yet)."""
+        if not self.pending_file.exists():
+            return "", "", None
+        now = self.ops.now()
+        if self.gate.held_until(now):                                                     # the operator's typed hold
+            self.free_since = None
+            return "hold", "the operator's hold", None
+        # 1. the due record is the current session's, or names none
+        current = compact_restore.current_session(self.home, self.role)
+        if not current:
+            return "doubt", "no session is on record for this window (did the prompt hook run?)", None
+        if compact_restore.managed_file(self.home, "UNSURE", self.role).exists():
+            return "doubt", "another session could not be told from a run inside the window, so the window's session is not known: /clear in the window settles it", None
+        rec = read_record(self.pending_file)
+        if rec is None:
+            return "doubt", "the pending rotation cannot be read", None
+        if rec.get("session") not in (None, current):
+            return "", "", None                                                           # a leftover of an earlier session
+        # 2. the turn is over, by positive proof
+        stamp = read_record(compact_restore.managed_file(self.home, "TURN", self.role))
+        if stamp is None or stamp.get("session") != current or not isinstance(stamp.get("at"), (int, float)):
+            return "doubt", "no turn end is on record (a turn that has not ended, an interrupt or an API error)", None
+        log = self.transcript(current)
+        if mid_turn(log, self.ops) or now < self.next_check:            # the holds are looked at before the stamp is old enough
+            return "", "", None
+        self.next_check = now + CLOSE_CHECK_SECONDS
+        if not turn_over(log):
+            return "doubt", "the session's log does not show that its last turn ended", None
+        # 4. nothing holds now, and every source answers
+        tasks = stamp.get("tasks")
+        if not isinstance(tasks, list):
+            return "doubt", "the client sent no list of running tasks at the last turn end", None
+        why, text = self.gate.holding(tasks, now, rows=False)
+        if not why:
+            rot = compact_restore.rotation()
+            if rot.is_unlisted(self.gate.builder_work(rot, self.home)):
+                return "doubt", "the worktree list cannot be read, so uncommitted work cannot be ruled out", None
+            text = self.landing(proc, now)
+        if why or text:
+            self.free_since = None
+            return "hold", text, None
+        self.free_since = now if self.free_since is None else self.free_since
+        # 3. asked three times at a turn end that held nothing, or silent for 30 minutes since it ended and since its holds did
+        asked = compact_restore.counted_asks(rec, current)
+        if now - stamp["at"] < CLOSE_STAMP_SECONDS:
+            return "wait", "", None
+        if stamp.get("holding") is False and asked >= compact_restore.MANAGED_ASK_MAX:
+            reason = f"asked {asked} times and no ROTATE"
+        elif now - max(stamp["at"], self.free_since) >= CLOSE_IDLE_SECONDS:
+            reason = f"{CLOSE_IDLE_SECONDS / 60:g} idle minutes after the turn end and the last hold"
+        else:
+            return "wait", "", None
+        # 5. a relaunch is allowed
+        if len([t for t in self.rotated_at if now - t < 86400]) + 1 > self.args.max_rotations:
+            return "doubt", f"--max-rotations {self.args.max_rotations} within 24 hours is reached, so nothing would be relaunched", None
+        bad = self.rotation_problems() if self.rotation_problems else []
+        if bad:
+            return "doubt", "a relaunch would be refused: " + "; ".join(plain_line(b) for b in bad), None
+        return "close", reason, {"session": current, "log": log, "stamp": stamp}
+
+    def landing(self, proc, now: float) -> str:
+        """Why a landing holds the forced close, "" when none does: a live merge lock whose holder is this session or a descendant of
+        it, for LANDING_HOLD_SECONDS from the lock's `since`. A lock that cannot be read raises."""
+        wt = compact_restore.rotation()._worktree()
+        rec, state = wt._read_lock(wt.lock_path(wt.main_home(self.root, self.home)))
+        if state == "free":
+            return ""
+        if state != "held":
+            raise RuntimeError("the merge lock cannot be read")
+        if not compact_restore.record_alive(rec):
+            return ""
+        if rec["pid"] != proc.pid:
+            table = self.ops.table()
+            if not table:
+                raise RuntimeError("the process table cannot be read, so the merge lock's holder is unknown")
+            if rec["pid"] not in compact_restore.real_descendants(proc.pid, table, created=getattr(self.ops, "created", process_created)):
+                return ""
+        try:
+            since = calendar.timegm(time.strptime(str(rec.get("since")), "%Y-%m-%dT%H:%M:%SZ"))
+        except ValueError:
+            since = now                       # no readable start: it counts from now
+        return "a landing holds it (the merge lock)" if now - since < LANDING_HOLD_SECONDS else ""
+
+    def write_record(self, facts: dict, reason: str, late: bool = False) -> "tuple[Path, str]":
+        """The record of a forced close, `managed/CUT-<role>-<UTC time>.md`: each source is read or this raises (never an empty list for
+        a failed read), written whole to a new file and read back equal. `late`: the record of what ran after the first one; the session
+        is gone, so a source that cannot be read is named as unread instead. -> (the file, whether the resume file was read back)."""
+        stamp, when = facts["stamp"], time.gmtime(self.ops.now())
+
+        def source(read_it, unread):
+            try:
+                return read_it()
+            except Exception as e:  # noqa: BLE001
+                if not late:
+                    raise
+                return unread(f"not read ({type(e).__name__}: {plain_line(e)})")
+
+        def resume_state():
+            state = self.gate.state
+            if state.exists():
+                state.read_bytes()
+            digest, rec = self.gate.state_digest(), compact_restore._file_json(self.gate.readback)
+            if digest is None:
+                return "there is none"
+            if rec.get("sha") != digest:
+                return "NOT read back as it stands"
+            return "skipped, not read back" if rec.get("waived") else "read back as it stands"
+
+        def typed_lines():
+            typed_file = compact_restore.managed_file(self.home, "TYPED", self.role)
+            typed = json.loads(typed_file.read_text(encoding="utf-8-sig")) if typed_file.exists() else []
+            if not isinstance(typed, list):
+                raise ValueError(f"{typed_file.name} does not hold the list of typed prompts")
+            lines = []
+            for row in typed:
+                lines += [f"- at {time.strftime('%H:%M:%S', time.gmtime(row['at']))} UTC", ""]
+                lines += [f"      {line}" for line in str(row["text"]).splitlines()] + [""]
+            return lines
+
+        def running():
+            if stamp is None:                # `late` only: no turn end of this session stands
+                return ["- unknown: the last turn had not ended, so the tasks and wakes it started are not listed"]
+            crons = stamp.get("crons")
+            if not isinstance(crons, list):
+                raise ValueError("the client sent no list of scheduled wakes at the last turn end")
+            tasks = [f"- {t['kind']}: {plain_line(t.get('description') or t.get('id'))}"
+                     + (f" | command: {CONTROL_RUN_RE.sub(' ', t.get('full') or t['command'])}" if t.get("command") else "")
+                     for t in stamp["tasks"]]
+            return (tasks or ["- no task"]) + ([f"- scheduled wake: {json.dumps(c)}" for c in crons] or ["- no scheduled wake"])
+
+        read = source(resume_state, str)
+        why = (f"Why: a turn ran after the record of the forced close ({reason}) was written and before the session left. This adds to "
+               "that record." if late else
+               f"Why: {reason}. The session wrote no ROTATE, so this stands in for what it did not write down.")
+        out = [f"# Forced close of the {self.role} window, {time.strftime('%Y-%m-%d %H:%M:%S', when)} UTC", "", why,
+               f"Resume file: {self.rel(self.gate.state)}, {read}.", f"Old session: {facts['session']}", f"Old transcript: {facts['log']}",
+               "", "## What the operator typed (newest last)", ""]
+        out += source(typed_lines, lambda note: [f"- {note}"])
+        out += ["## Running or scheduled at the last turn end (ended by the close)", ""]
+        out += source(running, lambda note: [f"- {note}"])
+        out += ["", "## Open orders' worktrees", ""] + source(self.worktree_rows, lambda note: [f"- {note}"])
+        data = ("\n".join(out) + "\n").encode("utf-8", errors="replace")
+        folder, base = ensure_managed_dir(self.home), f"{compact_restore.RECORD_PREFIX}{self.role}-{time.strftime('%Y%m%dT%H%M%SZ', when)}"
+        path, n = folder / f"{base}.md", 1
+        while path.exists() or path.with_name(f"{path.stem}.read.md").exists():
+            n += 1
+            path = folder / f"{base}-{n}.md"
+        with open(path, "xb") as fh:
+            fh.write(data)
+        if path.read_bytes() != data:
+            raise OSError(f"{path.name} does not read back as written")
+        return path, read
+
+    def worktree_rows(self) -> list:
+        """One line per open order's worktree: path, branch, uncommitted or not. A list that cannot be read raises."""
+        rot = compact_restore.rotation()
+        wt = rot._worktree()
+        inv = wt.inventory(self.root, self.home)
+        if not inv:
+            if rot._unlisted(wt, self.root) is None:
+                raise OSError("the worktree list cannot be read")
+            return ["- none"]
+        rows = [f"- {i['path']} (branch {i['branch']}): "
+                + ("not read, the worktree is locked" if i["locked"] else
+                   f"uncommitted changes, {i['dirty']} file(s)" if i["dirty"] else "nothing uncommitted")
+                for i in inv["items"] if i["kind"] == "wo" and i["wo"] == "open" and i["path"]]
+        return rows or ["- none"]
+
+    def forced_close(self, proc, sid: str, reason: str, facts: dict) -> "tuple | None":
+        """6. The record is written and read back; then the close, as for a ROTATE."""
+        record, read = self.write_record(facts, reason)
+        line = f"forced close: {reason}; resume file {read}; old transcript {facts['log']}; record {record}"
+        if read_record(compact_restore.managed_file(self.home, "TURN", self.role)) != facts["stamp"]:
+            self.log("note", f"a turn began while the record was written, nothing closed ({line})")
+            return None
+        self.log("note", line)
+        self.say(f"forced close: {reason}")
+        return self.rotate_close(proc, sid, "forced close", f"forced close ({reason})", cut=facts)
 
     def end(self, kind: str, msg: str, code: int) -> int:
         self.log(kind, msg)
@@ -1676,39 +2095,50 @@ class ManagedWindow:
             self.say(self.start_text(sid))
             while True:
                 self.ops.sleep(POLL_SECONDS)
-                if self.rotate_file.exists():
+                if self.closing is not None:     # an `/exit` is typed and the session still runs its turn: its exit is this rotation
+                    closed = self.after_exit(proc, sid)
+                    if closed is None:
+                        continue
+                elif self.rotate_file.exists():
                     reason = read_first_line(self.rotate_file) or "no reason given"
                     if not self.idle(proc, sid):
                         return self.end("stop", "the session ended while a rotation was pending (the operator closed it)", 0)
                     if not self.rotate_file.exists():
                         continue                 # the turn-end hook refused it while the session finished its reply
-                    why, text = self.gate.blocker()
+                    why, text = self.gate.blocker(now=self.ops.now())
                     if why:                      # live subagents, or a checkpoint without a row for each: never closed over them
                         self.gate.refuse(why, text)
                         continue
-                    info = self.close(proc, sid, "ROTATE")
-                    if info["survivors"]:
-                        return self.end("error", "rotation stopped with processes left", 1)
-                    self.rotations += 1
-                    self.log("rotate", f"rotation {self.rotations}: {reason}", sid)
-                    now = self.ops.now()
-                    self.rotated_at = [t for t in self.rotated_at if now - t < 86400] + [now]
-                    if len(self.rotated_at) > a.max_rotations:
-                        return self.end("stop", f"--max-rotations {a.max_rotations} within 24 hours reached; run it again to resume from the checkpoint", 1)
-                    bad = self.rotation_problems() if self.rotation_problems else []
-                    if bad:
-                        return self.end("error", "refused at a rotation: " + "; ".join(plain_line(b) for b in bad), 1)
-                    self.reread()
-                    self.keeper_note = self.keeper_at_rotation()
-                    proc, sid = self.launch()
-                    self.log("note", f"relaunched after rotation {self.rotations}: session {sid} {effective_text(self.args, self.sources)}", sid)
-                    self.say(f"rotation {self.rotations}: {plain_line(reason)[:100]}; fresh session {sid} resumes from the checkpoint")
+                    closed = self.rotate_close(proc, sid, "ROTATE", reason)
+                    if closed is None:
+                        continue
                 elif proc.poll() is not None:
                     code = proc.returncode - (1 << 32) if proc.returncode > 0x7FFFFFFF else proc.returncode
                     self.close(proc, sid, "exited")
                     if code == 0:
                         return self.end("stop", "the session ended (the operator closed it)", 0)
                     return self.end("error", f"the session exited with code {code}", 1)
+                else:
+                    closed = self.forced(proc, sid)
+                    if closed is None:
+                        continue
+                info, reason = closed
+                if info["survivors"]:
+                    return self.end("error", "rotation stopped with processes left", 1)
+                self.rotations += 1
+                self.log("rotate", f"rotation {self.rotations}: {reason}", sid)
+                now = self.ops.now()
+                self.rotated_at = [t for t in self.rotated_at if now - t < 86400] + [now]
+                if len(self.rotated_at) > a.max_rotations:
+                    return self.end("stop", f"--max-rotations {a.max_rotations} within 24 hours reached; run it again to resume from the checkpoint", 1)
+                bad = self.rotation_problems() if self.rotation_problems else []
+                if bad:
+                    return self.end("error", "refused at a rotation: " + "; ".join(plain_line(b) for b in bad), 1)
+                self.reread()
+                self.keeper_note = self.keeper_at_rotation()
+                proc, sid = self.launch()
+                self.log("note", f"relaunched after rotation {self.rotations}: session {sid} {effective_text(self.args, self.sources)}", sid)
+                self.say(f"rotation {self.rotations}: {plain_line(reason)[:100]}; fresh session {sid} resumes from the checkpoint")
         except KeyboardInterrupt:
             if proc is not None:
                 self.close(proc, self.sessions[-1], "Ctrl-C")

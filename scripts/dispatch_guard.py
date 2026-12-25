@@ -48,6 +48,9 @@ correctly routed dispatch in an enabled repo was refused. The binding is therefo
 opt-in, and an ABSENT opt-in is OFF - every repo that installed the gate before the opt-in
 existed has no such key, so reading absence as on would refuse all of their dispatches again.
 
+A DUE ROTATION is the one other refusal: while a rotation of the window is due, the lead starts no new agent and no new
+workflow (`compact_restore.rotation_refusal`). It reads no model or effort, and it fails open like the rest.
+
 WHAT THIS DOES NOT COVER, stated rather than implied:
   * CLAUDE ONLY. The tool-call event is a Claude Code surface. A Codex session never runs this,
     so there the requirement is prose and nothing refuses a violation.
@@ -72,6 +75,7 @@ import tempfile
 import time
 
 TOOL = "Agent"
+WORKFLOW_TOOL = "Workflow"          # judged for a due rotation only; it never reaches the model and effort floor
 EVENT = "PreToolUse"
 # A full-context fork inherits the lead's pair and `select` refuses to route one, so demanding a
 # route for a fork would redden on correct behaviour.
@@ -118,6 +122,23 @@ def _engine():
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         return module
+    except Exception:
+        return None
+
+
+def _restore():
+    """`compact_restore.py`, loaded from beside this file by path. Raises when it cannot be."""
+    path = Path(__file__).resolve().parent / "compact_restore.py"
+    spec = importlib.util.spec_from_file_location("_gitos_guard_compact_restore", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def rotation_refusal(payload):
+    """What `compact_restore.rotation_refusal` says of this call, or None, also when it cannot be asked."""
+    try:
+        return _restore().rotation_refusal(payload)
     except Exception:
         return None
 
@@ -412,6 +433,12 @@ def decide(payload, engine=None, now=None):
     """
     if not isinstance(payload, dict):
         return None
+    # A DUE ROTATION, before anything that could let the call through: the lead's own calls only (a worker's carry `agent_id`;
+    # `agent_type` is never judged, since a lead started with an agent type carries one too). No passing pairs: none would pass.
+    if payload.get("tool_name") in (TOOL, WORKFLOW_TOOL) and not payload.get("agent_id"):
+        reason = rotation_refusal(payload)
+        if reason:
+            return deny(reason)
     # BLAST RADIUS. A gate that reaches past its own tool is a defect in itself, so anything
     # that is not this tool's call is none of this gate's business.
     if payload.get("tool_name") != TOOL:
@@ -537,7 +564,7 @@ HOOK_BOOTSTRAP = (
     "except BaseException:\n"
     "    pass\n"
 )
-HOOK_MATCHERS = {EVENT: TOOL}
+HOOK_MATCHERS = {EVENT: f"{TOOL}|{WORKFLOW_TOOL}"}
 
 
 def hook_entry():
@@ -560,12 +587,20 @@ def ensure_hook(root, engine=None):
 
     REUSES the optimization helper's writer rather than carrying a second one: that writer is
     parameterized by entry and events exactly so a sibling gate passes two arguments instead of
-    copying it, and it registers BESIDE whatever it finds without losing either hook.
+    copying it, and it registers BESIDE whatever it finds without losing either hook. An entry of
+    this gate still matched on the dispatch tool alone has its matcher widened in place.
     """
     engine = _engine() if engine is None else engine
     if engine is None:
         return "skipped", "model_optimization.py not found beside dispatch_guard.py"
-    return engine.ensure_settings_hook(root, entry=hook_entry(), matchers=HOOK_MATCHERS)
+    status, detail = engine.ensure_settings_hook(root, entry=hook_entry(), matchers=HOOK_MATCHERS)
+    if status == "skipped":
+        return status, detail
+    try:
+        widened = _restore()._widen_matcher(root, engine, EVENT, hook_entry(), (TOOL,), HOOK_MATCHERS[EVENT])
+    except Exception as exc:
+        return status, f"{detail}; an older matcher was not widened ({type(exc).__name__})"
+    return ("appended", f"matcher widened to {HOOK_MATCHERS[EVENT]}") if widened else (status, detail)
 
 
 def receipt_from_select(decision, uses=1):

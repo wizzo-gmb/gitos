@@ -9,7 +9,6 @@ import { store } from "../store.js";
 import { pageHead, openOrder, stopSprint, stopCardOf, stopRequested } from "../shared.js";
 
 const STATE_NOTE = {
-  running: "Working through its orders, one merge and one gate at a time.",
   closing: "Stop requested. It finishes the order in hand, then ends.",
   stopped: "Its remaining orders stay in the ledger.",
   stale: "Its log says running, but no driver is alive. It may have crashed or been closed.",
@@ -63,7 +62,7 @@ function patchSprint(el, sp) {
   el.dataset.state = sp.state;
   el.dataset.live = isLive(sp) ? "1" : "";
   const note = stopping ? `Stopping after ${orderOf(sp.current) ? "WO-" + orderOf(sp.current) : "the order in hand"}. Its remaining orders stay in the ledger.` : STATE_NOTE[sp.state] || "";
-  setText(r.note, note);
+  setText(r.note, note); r.note.hidden = !note;
   r.state.title = isLive(sp) ? "" : STATE_NOTE[sp.state] || "";
   // Stop is offered while the sprint runs and its Stop card is open and unanswered
   r.stop.hidden = sp.state === "stopped" || sp.state === "stale";

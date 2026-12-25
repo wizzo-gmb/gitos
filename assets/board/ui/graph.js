@@ -221,9 +221,9 @@ class GbGraph extends HTMLElement {
   #makeNode(n) {
     const z = SIZE[n.kind] || SIZE.order;
     const g = s("g", { class: "gn " + n.kind, tabindex: 0, role: "button", "data-id": n.id });
-    g.append(s("rect", { class: "gn-bg", width: z.w, height: z.h, rx: n.kind === "order" ? 12 : 9 }),
-      s("rect", { class: "gn-bar", x: 11, y: 12, width: 3.5, height: z.h - 24, rx: 1.75 }),
-      s("rect", { class: "gn-lod", x: 5, y: 5, width: z.w - 10, height: z.h - 10, rx: n.kind === "order" ? 8 : 6 }),
+    g.append(s("rect", { class: "gn-bg", width: z.w, height: z.h }),
+      s("rect", { class: "gn-bar", x: 11, y: 12, width: 3.5, height: z.h - 24 }),
+      s("rect", { class: "gn-lod", x: 5, y: 5, width: z.w - 10, height: z.h - 10 }),
       s("text", { class: "gn-id", x: 25, y: n.kind === "order" ? 25 : 23 }),
       s("text", { class: "gn-t", x: 25, y: n.kind === "order" ? 44 : 41 }),
       s("g", { class: "gn-strip", transform: `translate(25 ${z.h - 17})` }),
@@ -252,7 +252,7 @@ class GbGraph extends HTMLElement {
       const w = (z.w - 50 - (want.length - 1) * 2) / want.length;
       while (st.children.length > want.length) st.lastChild.remove();
       want.forEach((sv, i) => {
-        let r = st.children[i]; if (!r) { r = s("rect", { class: "gs", height: 6, rx: 1.5 }); st.append(r); }
+        let r = st.children[i]; if (!r) { r = s("rect", { class: "gs", height: 6 }); st.append(r); }
         r.setAttribute("x", i * (w + 2)); r.setAttribute("width", w);
         if (r.dataset.s !== sv) { const w2 = r.dataset.s; r.dataset.s = sv; if (w2 && sv === "landed") { r.classList.remove("pop"); void r.getBoundingClientRect(); r.classList.add("pop"); } }
       });

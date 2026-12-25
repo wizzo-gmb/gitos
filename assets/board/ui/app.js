@@ -4,7 +4,7 @@ import { h, icon, setText, viewTransition, toast, fuzzy, LABELS } from "./ui.js"
 import "./graph.js";
 import { store, acceptCount, proposalCount } from "./store.js";
 import { route, go, openOrder, viewHash, hashOf } from "./shared.js";
-import { createOrderPanel } from "./drawer.js";
+import { createOrderPanel, oldOrder } from "./drawer.js";
 import { actionLabel, orderActionItems } from "./actions.js";
 
 /* ---------------------------------------------------------------- route table
@@ -114,7 +114,7 @@ const toggleTheme = () => setTheme(theme() === "dark" ? "light" : "dark");
 
 /* ---------------------------------------------------------------- static chrome */
 $("menu-btn").append(icon("menu", "ic-md"));
-$("palette-btn").append(icon("search"), h("span", null, "Search or jump to"), h("span", { class: "keys" }, h("kbd", null, /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl"), h("kbd", null, "K")));
+$("palette-btn").append(icon("search"), h("span", null, "Search or jump to"), h("span", { class: "keys" }, (/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl") + " K"));
 $("theme-btn").append(icon(theme() === "dark" ? "sun" : "moon", "ic-md"));
 $("theme-btn").setAttribute("aria-label", theme() === "dark" ? "Switch to light theme" : "Switch to dark theme");
 $("theme-btn").addEventListener("click", toggleTheme);
@@ -190,7 +190,8 @@ function syncNav() {
   const cur = items.find((i) => !i.abs && isCurrent(i));
   const repoName = route.scope ? store.state.repos.find((r) => r.tab === route.scope)?.name || route.scope : "";
   const parts = [...(repoName ? [repoName] : []), ...(d ? (cur?.sub ? [d.label, cur.label] : d.crumb) : ["Board"])];
-  $("crumbs").replaceChildren(h("span", { class: "dim" }, "gitos"), icon("right"), ...parts.flatMap((p, i) => [...(i ? [icon("right")] : []), h("span", { class: i === parts.length - 1 ? "cur" : "dim" }, p)]));
+  const sep = () => h("span", { class: "sep", "aria-hidden": "true" }, "/");
+  $("crumbs").replaceChildren(h("span", { class: "dim" }, "gitos"), sep(), ...parts.flatMap((p, i) => [...(i ? [sep()] : []), h("span", { class: i === parts.length - 1 ? "cur" : "dim" }, p)]));
   document.title = `${cur ? cur.label : d ? d.label : "Board"}${repoName ? " · " + repoName : ""} · ${BASE_TITLE}`;
 }
 
@@ -208,7 +209,7 @@ function syncFoot() {
 }
 
 /* ---------------------------------------------------------------- routing */
-let mounted = null, drawerDepth = 0, drawerBase = "", panel = null, panelId = null, panelUnsub = null, panelTick = null;
+let mounted = null, drawerDepth = 0, drawerBase = "", panel = null, panelId = null, panelScope = null, panelUnsub = null, panelTick = null;
 const DEFAULT = "work/list", CARDS = "decisions";
 
 /* The repo a hash is in (`#/r/<tab>/...`): the tab, or null. The first state is fetched for it before the page knows which tabs exist. */
@@ -226,17 +227,20 @@ function parseHash() {
   const [pth, qs = ""] = (raw || "/" + dflt).split("?");
   const parts = pth.split("/").filter(Boolean);
   if (parts[0] === "order" && parts[1]) return { kind: "order", id: parts[1].replace(/^WO-/i, ""), scope, fix };
+  if (parts.join("/") === "settings/windows") return { kind: "view", path: "managed", query: "", scope, fix: true };   // the old Windows tab
   const path = parts[0] === "settings" && parts.length === 2 ? "settings" : parts.join("/");   // `#/settings/<section>`: the view reads the section itself
   return defFor(path) ? { kind: "view", path, query: qs, scope, fix } : { kind: "view", path: dflt, query: "", fix: true, scope };
 }
 
+let viewRoute = 0;     // counts view routes, one that keeps the view on screen too: a view whose module arrives after a later one is dropped
 async function mountView(path, animate) {
-  const def = defFor(path);
+  const def = defFor(path), mine = viewRoute, stale = () => mine !== viewRoute;
   await def.load();
+  if (stale()) return;
   let el;
   const bad = def.repo ? repo.get(def.repo).error : null;
   try { el = bad ? viewError(def.repo, bad) : document.createElement(def.tag); } catch (err) { el = viewError(def.repo, String(err?.message || err)); }
-  const swap = () => { mounted = { path, el, repo: def.repo }; viewEl.replaceChildren(el); main.scrollTop = 0; syncNav(); };   // `mounted` first: a view that throws as it connects is caught as this one
+  const swap = () => { if (stale()) return; mounted = { path, el, repo: def.repo }; viewEl.replaceChildren(el); main.scrollTop = 0; syncNav(); };   // `mounted` first: a view that throws as it connects is caught as this one
   if (animate) viewTransition(swap); else swap();
 }
 
@@ -253,10 +257,16 @@ async function onRoute(first) {
     drawerDepth = first ? 0 : drawerDepth + 1;
     if (!route.drawer) drawerBase = route.query;
     route.drawer = r.id;
-    if (!mounted) { route.view = route.view || DEFAULT; await mountView(route.view, false); syncNav(); }
+    if (!mounted) {
+      const mine = viewRoute;
+      route.view = route.view || DEFAULT; await mountView(route.view, false);
+      if (mine !== viewRoute) return;                        // a view was chosen meanwhile: the order is no longer the address
+      syncNav();
+    }
     showOrder(r.id);
     return;
   }
+  viewRoute++;
   const sameScope = route.scope === r.scope;
   route.scope = r.scope;
   const wasDrawer = !!route.drawer, was = route.query, sameView = !!mounted && mounted.path === r.path && sameScope;
@@ -274,16 +284,17 @@ async function onRoute(first) {
 
 function showOrder(id) {
   const o = store.order(id);
-  if (panelId !== id || !panel) {
+  // built afresh for another order, for the same number in another repo of a hub, and each time the drawer is opened
+  if (panelId !== id || panelScope !== store.scope || !panel || !drawer.isOpen) {
     panelUnsub?.(); clearInterval(panelTick);
-    if (!o) { drawer.body.replaceChildren(h("div", { class: "od-body" }, h("gb-empty", { icon: "search", title: `No order WO-${id}`, desc: "The ledger has no open or parked order with that number." }, h("button", { class: "btn sm", type: "button", onclick: () => closeDrawer() }, "Close")))); panel = null; panelId = null; }
+    if (!o) { drawer.body.replaceChildren(oldOrder(id, { onClose: () => closeDrawer() })); drawer.body.scrollTop = 0; panel = null; panelId = null; }     // the state keeps only the newest resolved orders: the board is asked
     else {
-      panel = createOrderPanel(id, { onClose: () => closeDrawer() }); panelId = id;
+      panel = createOrderPanel(id, { onClose: () => closeDrawer() }); panelId = id; panelScope = store.scope;
       drawer.body.replaceChildren(panel.el); drawer.body.scrollTop = 0;
       panelUnsub = store.subscribe(() => panel?.patch());
     }
   }
-  drawer.open(o ? `Order WO-${id}` : "Order not found");
+  drawer.open(`Order WO-${id}`);
 }
 function cleanupPanel() { panelUnsub?.(); clearInterval(panelTick); panel = null; panelId = null; }
 function hideOrder() { drawer.close(false); cleanupPanel(); }
@@ -390,6 +401,12 @@ addEventListener("keydown", (e) => {
 });
 
 /* ---------------------------------------------------------------- boot */
+/* An address that names no view opens on what waits for the owner: the first card tab with a card that needs them. At boot only. */
+function openOnWaiting() {
+  if ((location.hash || "#") !== "#") return;
+  const tab = store.state.tabs.find((t) => needs(t) > 0);
+  if (tab) history.replaceState(null, "", hashOf(CARDS + (tab !== store.state.tabs[0] ? "?tab=" + tab : ""), null));
+}
 async function boot() {
   syncConn();
   // first paint: a skeleton while the first state arrives
@@ -401,6 +418,7 @@ async function boot() {
   syncTheme();
   seen = snapshotOf(store.state);
   buildNav(); syncCounts(); syncFoot(); syncConn();
+  openOnWaiting();
   await onRoute(true);
 }
 boot();

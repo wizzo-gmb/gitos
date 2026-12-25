@@ -9,7 +9,7 @@ tabs, routes) are tracked; data/, inbox/ and outbox/ are git-ignored.
 Agent side. No command here records an answer: only the board page does, through POST /api/answer.
   ensure [--tab T]             start this home's board when it is not answering, then print one line:
                                board: http://127.0.0.1:<port>/ · N open · A new answers · M new notes
-                               (a warning goes to stderr when Docker is present and `host` is 127.0.0.1)
+                               (a warning goes to stderr when Docker is present and board.json states no `host`)
   serve                        run the board in the foreground (`ensure` starts this detached)
   url                          print the board's address
   add-decision TITLE BODY value=Label... [--details FILE] [--tech FILE] [--tab T] [--replaces ID] [CARD]
@@ -99,6 +99,8 @@ A sprint's Stop card (sprint tab, a `stop` option) is a control: the page's stat
 lists of the owner's cards leave it out; the CLI and the driver still see it as a card.
 GET /api/events is a text/event-stream of that state (event `state`, the version as its id, honouring Last-Event-ID), a comment
 every 15 s, at most 16 open and a seventeenth gets 503. One watcher thread notices changes in the files the state is built from.
+GET /api/order?id=NNN is one order's files as written (a folder order's slices with it), read on request and never part of the
+state; a file is read only once its resolved path is inside that repo's work-orders folder.
 The readers are found beside this file's repo (the engine's own checkout) or in the installed skill; with none, `errors` says so.
 `canary` is {total, at, unrouted}: the engine's canary run in its own process every 5 minutes (the first a few seconds after the start), a
 failed run an `errors` entry. `unrouted` is the count of the canary's advisory `unrouted-dispatch` (Agent dispatches of the last 7 days with no model or effort), 0 when it has none.
@@ -143,7 +145,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import NamedTuple
 
-BOARD_VERSION = 48
+BOARD_VERSION = 62
 DEFAULT_HOST = "127.0.0.1"
 PORT_LO, PORT_HI = 8800, 8999
 BASE_TABS = ("decisions",)
@@ -333,9 +335,9 @@ def docker_present() -> bool:
 
 
 def docker_warning(cfg: dict) -> "str | None":
-    """The `ensure` warning: this board listens on 127.0.0.1 and Docker is here, so a container can read the page (token
-    included) and answer. None when `host` is another loopback address or there is no Docker."""
-    if host_of(cfg) == DEFAULT_HOST and docker_present():
+    """The `ensure` warning: board.json states no `host`, so this board listens on 127.0.0.1, and Docker is here, so a container
+    can read the page (token included) and answer. None when `host` is stated (127.0.0.1 too) or there is no Docker."""
+    if "host" not in cfg and docker_present():
         return ("board: warning: Docker is present and this board listens on 127.0.0.1, which a container reaches through "
                 f'its host gateway; set "host": "127.0.0.2" in {CONFIG} and restart the board')
     return None
@@ -3005,7 +3007,7 @@ def settings_save_windows(body: dict, client: dict, rp: "Repo") -> dict:
 
 
 # ------------------------------------------------------------------ managed windows (WO-180 S6)
-# The Managed windows page: the family line, a card per window (side assessor, orchestrator, sprint), what the side assessor works from and
+# The Managed windows page: the family line, a table row per window (side assessor, orchestrator, sprint), what the side assessor works from and
 # has done, the ask timings, Start/Stop into a new console or a terminal PID, and Run assessment. Every read and every change goes through
 # the owning script (gitos_supervisor.py start|stop|ping|targets, side_ask.py, side_assessor.py, compact_restore.py); the board writes no
 # managed file. The one thing the board starts itself is the assessment console, on the owner's click.
@@ -3120,7 +3122,7 @@ def settings_save_managed(body: dict, client: dict, rp: "Repo") -> dict:
         if role not in MANAGED_ROLES or target not in MANAGED_TARGETS:
             raise SettingsRefused(400, "role is side-assessor, orchestrator or sprint; target is console or pid")
         if running[role] and role != "sprint":
-            raise SettingsRefused(409, "that window is running; stop it on its card first")
+            raise SettingsRefused(409, "that window is running; stop it on its row first")
         args = ["start", role, "--target", target, "--wait", "0" if role == "sprint" else SUPERVISOR_WAIT]   # a sprint writes no lock to wait for
         if target == "pid":
             if not isinstance(pid, int) or isinstance(pid, bool) or not PID_MIN <= pid <= PID_MAX:
@@ -3223,7 +3225,7 @@ def settings_consent(section: str, version: str, change: dict, lines: list, gran
                             "Nothing changes until you pick Apply it, and then only exactly this change.",
                             [{"value": "apply", "label": "Apply it"}, {"value": "change", "label": "Change it (say how in the note)"},
                              {"value": "skip", "label": "Skip"}],
-                            details=text, extra={"sha256": sha, "file": str(stored), "item": item, "table": [[g[:60], 1, "granted"] for g in grants[:8]]})
+                            details=text, extra={"sha256": sha, "file": str(stored), "item": item})
             for c in state()["cards"]:                     # an older, unanswered request for this section is replaced by the new one
                 if c["id"] != card["id"] and c["kind"] == "plan" and str(c.get("item", "")).startswith(f"settings:{key}:") and c["status"] != "closed":
                     consume(c["id"], f"replaced by {card['id']}")
@@ -3502,6 +3504,57 @@ def settings_save_cleanup(body: dict, client: dict, rp: "Repo") -> dict:
     return new
 
 
+# ------------------------------------------------------------------ an order as written (GET /api/order)
+ORDER_LINKED = "Not shown: this file is a link, or leads outside this repo's work-orders folder."
+
+
+def inside(path: Path, folder: Path) -> "Path | None":
+    """`path` resolved, when that is inside `folder` and, for a file, its only name (a hard link is a link too); else None.
+    `folder` is taken as given, so a link at any level of it refuses as well."""
+    try:
+        real = path.resolve()
+        if not real.is_relative_to(folder) or (real.is_file() and real.stat().st_nlink > 1):
+            return None
+    except (OSError, RuntimeError):
+        return None
+    return real
+
+
+def order_files(rp: Repo, oid: str) -> "list | None":
+    """The files of order `oid` of one repo as [{key, title, text, error?}]: the order, then a folder order's slices in ledger
+    order; None when the repo has no such order. Files are named by listing alone, and one is read only once its resolved path
+    is inside that repo's own work-orders folder. A title comes from the file's name; the text is as written, never cleaned."""
+    li, sl = engine("ledger_index.py"), engine("slice.py")
+    wo = rp.home / "work-orders"
+    found = next((f for d in (wo, wo / "resolved") for n, f in li._orders(d) if n == oid), None)
+    if found is None:
+        return None
+    base = rp.root.resolve() / rp.home.relative_to(rp.root) / "work-orders"
+
+    def entry(key: str, title: str, path: Path) -> dict:
+        out = {"key": key, "title": clean(title), "text": ""}
+        real = inside(path, base)
+        if real is None:                             # a refused order's name may be an outside file's: only its number is told
+            return dict(out, title=f"WO-{oid}" if key == "order" else out["title"], error=ORDER_LINKED)
+        try:
+            return dict(out, text=real.read_bytes().decode("utf-8-sig", errors="replace"))
+        except OSError:
+            return dict(out, error="Not shown: the file could not be read.")
+
+    folder = found.name == "order.md"
+    files = [entry("order", found.parent.name if folder else found.stem, found)]
+    if not folder:
+        return files
+    slices = inside(found.parent / "slices", base)      # before it is listed
+    if slices is None:
+        return files + [{"key": "slices", "title": "slices", "text": "", "error": ORDER_LINKED}]
+    named = [(sl.slice_label(m.group(1)), p) for p in (slices.iterdir() if slices.is_dir() else ())
+             for m in [sl.SLICE_FILE_RE.match(p.name)] if m]
+    for label, p in sorted(named, key=lambda t: (sl.slice_key(t[0]), t[1].name)):
+        files.append(entry(f"S{label}", (p.stem.split("-", 1)[1] if "-" in p.stem else p.stem).replace("-", " "), p))
+    return files
+
+
 class Handler(BaseHTTPRequestHandler):
     token = ""
     host = DEFAULT_HOST
@@ -3569,6 +3622,20 @@ class Handler(BaseHTTPRequestHandler):
             if got is None:
                 return self._err(404, "not found")
             return self._send(200, got[0], got[1])
+        if path == "/api/order":                          # a number, never a path: `?id=NNN`, and on a hub `&tab=T`
+            try:
+                repo = settings_repo(query_tab(self.path))
+                ids = parse_qs(self.path.partition("?")[2], keep_blank_values=True).get("id") or []
+                if len(ids) != 1 or not ORDER_ID_RE.fullmatch(ids[0]):
+                    return self._err(400, "id is a three-digit order number.")
+                files = order_files(repo, ids[0])
+                if files is None:
+                    return self._err(404, "No order with that number.")
+                return self._send(200, json.dumps({"id": ids[0], "files": files}))
+            except SettingsRefused as e:
+                return self._err(e.code, e.msg)
+            except (BoardError, OSError) as e:
+                return self._err(503, clean(e))
         if path in ("/api/local/runs", "/api/local/log"):
             try:
                 tab = query_tab(self.path)

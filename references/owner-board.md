@@ -86,7 +86,9 @@ output. <!-- rule:guide-ensure-line -->
   output goes in `--tech`, folded. Options: Apply it / Change it / Skip. A plan or draft must be UTF-8 text, so the
   card shows exactly the bytes it binds; one holding bidi or zero-width characters is flagged on the card ("this file
   contains invisible characters"; any format character, or a control
-  character other than tab and line breaks).
+  character other than tab and line breaks). A plan saved as a `.md` file is shown formatted: headings, lists and
+  tables. *Show as written* shows the file's exact text, which is what your answer binds; anything the page does not
+  format appears as typed.
 - **A send** (`add-send`) stores the draft at `data/drafts/<sha256>.<ext>` the same way and shows the whole draft.
   Options: Send it / Change it / Don't send.
 - A newer plan or send card for the same item (`--item`, default the file's name) closes the older open ones (created
@@ -152,19 +154,30 @@ changed after your answer", `approved()` refuses it and Copy skips it.
 ## The page
 
 The board page is an app under `<home>/board/ui/`: a sidebar (the engine's views, then the repo's own), the order detail
-as a drawer over the current view, a command palette (Ctrl or Cmd-K) and shortcuts (`?` lists them). Addresses are
+as a drawer over the whole window (while it is open the sidebar and the top bar are behind it, and a click outside closes
+it), a command palette (Ctrl or Cmd-K) and shortcuts (`?` lists them). Addresses are
 hashes, so a link and the back button work: `#/work/list`, `#/work/board`, `#/work/graph`, `#/sprints`, `#/decisions`,
-`#/loose-ends`, `#/order/153` (the drawer) and `#/repo/<name>` (a repo's view). It runs in light and dark, down to a phone
+`#/loose-ends`, `#/order/153` (the drawer; it opens any resolved order, also one older than the newest 20 the lists keep, with
+its files as written and no actions) and `#/repo/<name>` (a repo's view). It runs in light and dark, down to a phone
 width, and everything is reachable from the keyboard.
+The board opens dark. The button at the top right switches to light and is remembered for that address.
+
+An opened order has two views. *Summary* shows acceptance, dependencies, slices and your actions. *The order* shows the
+work-order file from its first section on, formatted, and each slice opens to its own file. A file with no `##` section is
+shown whole, the file's path and its copy button sit under both views, and a file the board would not read says why.
 
 - **Work**: the **list** (sort, filter by severity and status, search; slices done of total per order), the **board**
-  (columns in progress, awaiting accept, can start, waiting, held, parked; an order card shows its slices) and the
+  (a strip counting all open and parked orders by state, and the loose ends; columns in progress, awaiting accept, can start,
+  waiting, held, parked; an order card shows its slices; under the columns an **Orders** table of the orders the filter lists,
+  in the columns' order, then severity, then number, and beside it **By severity** with each severity's share) and the
   **graph** (every open and parked order with its slices and their `depends_on` edges; pan, zoom, focus an order to
   light what it waits on and what waits on it). An order with `landed:` in its front matter, or with every slice landed, is
   *awaiting accept*, never *can start*.
 - **Sprints**: each sprint's state, orders, last activity and its Stop card.
 - **Decisions**: open cards first, answerable in place; then answered cards with their answer and outcome; then the brain's
-  decision records (title, description, date, status, superseded-by, from the page's front matter, never its body).
+  decision records (title, description, date, status, superseded-by, from the page's front matter, never its body). An address that
+  names no view (no `#`) opens here, on the first card tab with a card that needs the owner; with none, on the list (a hub: on all
+  repos). A named address is kept.
 - **Loose ends**: the count and the rows.
 - **Proposals** (`#/proposals`, key `p`; only for a federated repo): *Incoming* lists the proposals other repos filed into this repo's
   intake (a pending one has Accept and Decline; one its sender superseded or withdrew is listed as not live, with neither) and
@@ -173,7 +186,7 @@ width, and everything is reachable from the keyboard.
 - **Settings** (`#/settings`, key `t`): the repo's settings in one place; the board never writes a settings file, each save
   calls the owning script (`lenses.py`, `model_optimization.py configure`, `federation.py`, `harness.py update`,
   `gitos_supervisor.py defaults set`) and a refusal shows that script's own sentence. Each section is a tab with its own
-  address, `#/settings/<tab>` (`lenses`, `models`, `sessions`, `windows`, `cleanup`, `federation`, `harness`, `readonly`; an
+  address, `#/settings/<tab>` (`lenses`, `models`, `sessions`, `cleanup`, `federation`, `harness`, `readonly`; an
   unknown name is the first tab), so a link opens it. Sections: Lenses (a global lens saves
   through `select`/`deselect`, a repo lens through `repo-on`/`repo-off`, and a global lens's **Use in this repo** copies it
   into the repo's agents folder as `lenses.py import` does, never over a repo lens of that name), Model optimization (the lead row
@@ -212,14 +225,15 @@ width, and everything is reachable from the keyboard.
   tokens the client reports for it. The two numbers do not compare: the budget is characters at 1% of the window, while
   `/context` reports tokens after the client has applied its own budget, so a measured listing is shown with its share of the
   window and no budget or headroom. An unreadable or slow client changes nothing and says why.
-- **Managed windows** (inside Settings): each managed orchestrator / assessor window's state, with Rotate now (at the
-  end of its current turn), Quiet and Wake; each runs `compact_restore.py rotate|quiet`, logged to `data/settings-audit.jsonl`
-  (`references/managed.md`).
-- **Managed windows** (`#/managed`, under System): the family line (the first 6 characters of the federation id, else the
-  canary's `family.json`); a card per window (side assessor, orchestrator, sprint) with its state, where it last ran,
-  rotations, **Check** (a liveness check, no message), **Rotate now**, Stop; **Start** per window into a new console or into a terminal named by its
+- **Managed windows** (`#/managed`, below the groups): the family line (the first 6 characters of the federation id, else the
+  canary's `family.json`); a strip of counts (running, stopped, rotation pending, open asks, today's rulings and cards); a table
+  with a row per window (side assessor, orchestrator, sprint), not cards, with its state (rotating now, rotation
+  deferred, rotation pending at the next turn end or *held until HH:MM* under a typed `hold rotation`, running, stopped), where it last ran, when its resume file was written,
+  rotations, **Check** (a liveness check, no message), **Quiet** / **Wake**, **Rotate now** (at the end of the window's current
+  turn; both run `compact_restore.py quiet|rotate`, see `references/managed.md`), Stop; in assessment mode the side assessor's row
+  shows the assessment window's pid and state, with Quiet, Wake and Rotate now on and Check off; **Start** per window into a new console or into a terminal named by its
   PID (a running window's Start is disabled, a stopped one pre-fills its last PID); what the side assessor works from (goal
-  sources, framed date) with **Re-frame** (writes `reframe requested <date> (owner)` into `assessments/RESUME.md` through
+  sources, the date they were read) with **Read the goals again** (writes `reframe requested <date> (owner)` into `assessments/RESUME.md` through
   `side_assessor.py reframe`); its activity (open asks, last ruling, rulings today); the ask timings and the auto-start
   switch, and the assessor's **model** and **effort** (`managed/side-settings.json`, written by `side_ask.py write-settings`; empty = the
   repo's `managed-defaults.json` row, else fable / medium; they apply to the side assessor and to Run assessment); and **Run assessment**, which runs
@@ -245,6 +259,7 @@ and scroll position, an open drawer and the filters stay (a filter is kept in th
 | `GET /ui/<file>` | the engine's page code and styles |
 | `GET /views/<file>` | a repo's own view (`<name>.js`) or `theme.css`, nothing else |
 | `GET /api/state` | the whole state as JSON |
+| `GET /api/order?id=NNN[&tab=T]` | one order as written: `{"id", "files": [{"key", "title", "text", "error"?}]}`, the order first (`key` `order`), then a folder order's slices (`S1`, ...); found in `work-orders/`, then `resolved/`. The client names a number, never a path. A file is read only when its resolved path is inside that repo's `work-orders/`: a symbolic link or junction leading elsewhere, or a file that has a second hard link, is an entry with `error` and no text; a refused `slices` folder is one entry with key `slices`. `title` is from the file name (a folder order's own entry takes the folder's name; a refused `order` entry's is `WO-NNN`). No token, as `/api/state`; on a hub `tab` picks the repo |
 | `GET /api/events` | `text/event-stream`: a `state` event (the whole state, its version as the event id) when anything changes, a comment every 15 s of quiet. `EventSource` reconnects by itself and sends `Last-Event-ID`. At most 16 streams are open; the 17th gets 503 |
 | `GET /api/identity` | the `board_id`, home path and the `BOARD_VERSION` served, for `ensure` |
 | `POST /api/answer`, `/api/action`, `/api/note` | the owner's answer, action and note, with the checks in *Security* |
@@ -255,6 +270,7 @@ and the board's card code): orders (id, title, severity, status, parked trigger,
 metadata, the canary's summary line, the owner's actions, for a federated repo its `proposals` (`incoming` and `outgoing`: id,
 the other repo's name, title, filed date, age and state, **metadata only**; absent when the repo has no `federation.json`) and for
 a repo its `views`, `theme` and `ext` (provider output).
+An order's text is not in the state: `GET /api/order` reads it when the page asks.
 Never a raw file, a brain page body or an intake body: a proposal's body is not read, and its summary is not in the state. A reader that fails is an entry in `errors`, and the rest of the state
 is still served. One watcher thread notices changes by file times and builds the state once per change for every connection.
 
@@ -322,6 +338,8 @@ and `scaffold.py` never touch them). Nothing is configured: the board lists the 
 - **Look**: `views/theme.css`, CSS only, loaded after the engine's styles in a `theme` layer, so a rule there wins without a
   selector contest. It follows the file live. The engine's design tokens are CSS custom properties (`--accent`, the radii,
   the colors; dark mode is `:root[data-theme="dark"]`).
+  A rule on `:root` in `theme.css` applies to both themes. Put a rule meant for one under `:root[data-theme="light"]` or
+  `:root[data-theme="dark"]`.
 
 **The module.** A view imports only the engine's modules, `/ui/ui.js`, `/ui/store.js` and `/ui/actions.js` (and `/ui/graph.js`
 for `<gb-graph>`):
@@ -409,7 +427,7 @@ every command takes `--tab <tab>`, `approved()` and `claim()` take `tab=`, and t
 1. Install gitos in a folder outside the seats' reach: that home's board is the hub. Set `"host": "127.0.0.2"` in its
    `board.json` and restart the board: Docker Desktop's host gateway forwards a container to 127.0.0.1 only, and a
    container can send any header, so a board on 127.0.0.1 can be read (the page token with it) and answered by a seat.
-   `ensure` warns on stderr when Docker is present and `host` is 127.0.0.1, and the canary reports `board-exposed`
+   `ensure` warns on stderr when Docker is present and `board.json` states no `host`, and the canary reports `board-exposed`
    (advisory).
 2. In each repo write `board-route.json` and run `scaffold.py <root> --git skip`. It builds no board there; it runs the
    hub's own `board.py register-tab <tab> --repo <root>` (adds the tab and its route to the hub's `board.json`, makes

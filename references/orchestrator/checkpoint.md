@@ -140,8 +140,10 @@ both), and exactly what to type to resume. Then stop — opening the window is t
 **Never rotate with a subagent running.** A rotation (a managed window's, a sprint's, and yours when you tell the operator a fresh window is
 ready) waits for the hand-back of every subagent you dispatched with the Agent tool: the hook defers a managed window's and refuses a
 sprint's ROTATE while one runs, the operator's `rotate now` overrides and a cap (`GITOS_ROTATE_DEFER_MAX_S`, 7200 s) ends the wait
-(`references/managed.md`, *Rotation*). A builder's worktree with uncommitted files also holds the rotation (read from git, not lifted by the cap;
-only `rotate now` ends it): let the builder commit and hand back first. **A running workflow** holds the same way with no cap:
+(`references/managed.md`, *Rotation*). A builder's worktree with uncommitted files also holds the rotation, read from git: in a managed
+window until the same cap after the last change to those files, in a sprint until the commit. Let the builder commit and hand back
+first. The operator's typed `hold rotation` puts a managed or plain window's rotation off for 7200 s, and their typed `rotate now`
+ends that hold sooner. **A running workflow** holds with no cap:
 let it finish if it is close, or write its `workflow` inventory row (`order/slice` its name; `command` the script path, run id,
 journal location and the instruction that restarts the remaining work, since another session cannot resume a run id; `still valid if`
 what finished and what remains; `worktree`, `branch` of each editing agent) and the rotation goes ahead. Without the row only

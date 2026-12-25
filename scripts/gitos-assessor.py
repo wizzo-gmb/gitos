@@ -16,7 +16,8 @@ in it. The driver only keeps its context healthy: at 75 % of the window after th
 (the `Stop` hook, the session idle) the session writes a one-line notice, checkpoints `<home>/assessments/RESUME.md` (its own resume file:
 the assessment folder, the phase, the open questions for the operator, the findings so far; it is never `<home>/RESUME.md`) and writes
 `<home>/managed/ROTATE-assessor`; the driver waits until the session's log is still (a reply is never cut), closes it with `/exit` and
-starts a fresh session whose prompt says to resume from that file. The operator ends the window by exiting the session. The log is
+starts a fresh session whose prompt says to resume from that file. A due window whose session writes no ROTATE is closed all the same once its turn is proven over and nothing holds it, with a record
+of what was running (references/managed.md, Forced close). The operator ends the window by exiting the session. The log is
 `<home>/managed/log-assessor.jsonl`; its first line records each effective value and where it came from. Operator guide:
 references/managed.md.
 

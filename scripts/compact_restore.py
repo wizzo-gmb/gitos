@@ -17,7 +17,7 @@ turn end, and that `hookSpecificOutput.additionalContext` from a `Stop` hook con
 
 A managed window (the driver sets GITOS_MANAGED_ROLE and GITOS_MANAGED_PID; `gitos-orchestrator.py`, `gitos-assessor.py`) is an interactive session the operator
 works in: once it has compacted twice and its context reaches ROTATE_PERCENT of the window (WO-215), or at its third compaction whatever the size, the `Stop` hook marks a rotation pending
-(`<home>/managed/ROTATE-PENDING-<role>`), and at every turn end while it is pending and not held (the turn is over, the session idle) the hook asks for a notice line, the resume checkpoint and `<home>/managed/ROTATE-<role>`; the
+(`<home>/managed/ROTATE-PENDING-<role>`), and at every turn end while it is pending and nothing holds it (`RotationGate.holding`: the operator's typed `hold rotation`, running agents or workflows, uncommitted builder work) the hook asks for a notice line, the resume checkpoint and `<home>/managed/ROTATE-<role>`; the
 driver then closes the idle session and starts a fresh one. That check runs before the `Stop` hook's orchestrator-marker gate. While a rotation is due, every turn end of a managed or plain window also shows the operator one status line (`status_line`, the `Stop` output's `systemMessage`).
 Its restore prints the role's own resume file (`MANAGED_RESUME`), never another role's.
 The driver also sets GITOS_MANAGED_MODE (`side` or `assessment` for the assessor): in a side-assessor window every start, compaction and
@@ -127,7 +127,7 @@ SIDE_MODE = "side"
 ASK_CAP = 8                                  # open asks a side-assessor restore names
 MANAGED_DIR = "managed"                     # `<home>/managed/`: the managed drivers' lock, rotation and (later) quiet files
 MANAGED_RESUME = {"orchestrator": RESUME_FILENAME, "assessor": "assessments/RESUME.md"}     # role -> its resume file, relative to the home
-MANAGED_ASK_MAX = 3                         # times a sprint session is asked to rotate before the hook stops; a managed window is asked at every turn end, and its board mark ends at this count
+MANAGED_ASK_MAX = 3                         # times a sprint session is asked to rotate before the hook stops. A managed window is asked at every turn end that nothing holds and its count only climbs; from this count the ask calls itself the last one and the board stops showing an unmarked rotation as pending
 WINDOW_ENV = "GITOS_WINDOW_TOKENS"          # the auto-compact window, in tokens, the driver launched a managed or sprint session with: the first yardstick of the window
 STARTED_ENV = "GITOS_STARTED_PAIR"           # `<model> <effort>[ ultracode]` a managed driver started its session with: what a change made in the session is told against
 COMPACT_MARGIN = 33_000                      # an automatic compaction runs about this far under the compaction window (WO-204 probe)
@@ -140,6 +140,9 @@ PROMPT_MATCHERS = {PROMPT_EVENT: None}
 DRIVER_PROMPT = "/gitos resume, managed "   # how every prompt a managed driver sends begins: it is not the operator typing
 ROTATE_WORD = "rotate now"                  # the operator's prompt, exactly this (case and a final . or ! aside), marks the window's rotation pending
 ROTATE_WHY_NOW = "rotate now"               # the reason a rotation asked for by the operator (typed, or the board) carries in its pending record
+ROTATE_WHY_ASKED = "operator asked to rotate, then held"   # the reason of one only `rotate now` had asked for, after `hold rotation` withdrew it
+HOLD_WORD = "hold rotation"                 # the operator's prompt, exactly this (case and a final . or ! aside), puts the rotation off (`rotation_gate.HOLD_S`)
+HOLD_PREFIX = "gitos-rotation-hold-"        # a plain window's hold record, a per-user temp file (a managed window's is `<home>/managed/HOLD-<role>`)
 QUIET_WORD = "quiet"                        # the operator's prompt, exactly this (case and a final . or ! aside), sets the window's quiet flag
 # The engine's detection order (model_optimization.HOMES).
 HOMES = (".gitos", "outputs/debug", ".pipeline", "docs/agents")
@@ -681,6 +684,284 @@ def managed_driver_alive():
     return raw.isdigit() and int(raw) > 0 and pid_alive(int(raw))
 
 
+# ------------------------------------------------------------------------------------------------ what the forced close reads
+# A managed driver may close a window that never wrote its ROTATE (`gitos_supervisor.ManagedWindow`, references/managed.md). What it
+# goes by is written here: which session is the window's (`SESSION-<role>`), that its turn is over (`TURN-<role>`) and what the operator
+# typed (`TYPED-<role>`).
+TYPED_KEEP = 20                  # operator prompts kept, the newest
+TYPED_CHARS = 2000               # each cut at this length, with a mark
+TYPED_CUT = " [cut]"
+NOT_TYPED = ("<task-notification", "<agent-message", "<cross-session-message", "<teammate-message",   # reports the client submits as prompts
+             "Another Claude session sent a message")
+CLIENT_IMAGE = "claude"          # the client's process name, any extension aside: how a run inside the window is told from the window
+RECORD_PREFIX = "CUT-"           # `CUT-<role>-<UTC time>.md`, a forced close's record; `.read.md` once a read-back succeeded
+
+
+def current_session(home, role):
+    """The session id `managed/SESSION-<role>` names, "" when there is no such file or it cannot be read."""
+    try:
+        return managed_file(home, "SESSION", role).read_text(encoding="utf-8-sig").strip()
+    except OSError:
+        return ""
+
+
+def foreign_session(home, role, session):
+    """Whether `session` is not the window's own: a `claude -p` started inside the window inherits its environment."""
+    current = current_session(home, role)
+    return bool(current) and isinstance(session, str) and session != current
+
+
+def _window_of(payload):
+    """(role, home, session) of a hook in a managed window with a live driver, else None."""
+    role = managed_role()
+    if not role or in_sprint() or not isinstance(payload, dict) or not managed_driver_alive():
+        return None
+    found, session = locate(payload), payload.get("session_id")
+    return (role, found[0], session) if found is not None and isinstance(session, str) and session else None
+
+
+def client_depth(driver) -> "int | None":
+    """How many client processes stand between this hook and the managed driver `driver`: 1 in the window's own session, 2 or more in a
+    `claude` run inside it. None when that cannot be told: the walk does not reach the driver, or it meets no client."""
+    table, cur, found = process_table(), os.getpid(), 0
+    for _ in range(ANCESTOR_CAP * 2):
+        parent = table.get(cur, (0, ""))[0]
+        if parent == driver:
+            return found or None
+        if parent not in table or parent <= 4:
+            return None
+        found += Path(table[parent][1]).stem.casefold() == CLIENT_IMAGE
+        cur = parent
+    return None
+
+
+def window_depth() -> "int | None":
+    raw = os.environ.get(MANAGED_PID_ENV, "")
+    return client_depth(int(raw)) if raw.isdigit() else None
+
+
+def nested_run(home, role) -> bool:
+    """Whether this hook belongs to a client run inside the window: `claude -p --continue` keeps the window's own session id, so the id
+    alone does not tell. Only once a session is on record, which a run inside the window never creates."""
+    return bool(current_session(home, role)) and (window_depth() or 0) >= 2
+
+
+def _own_window(payload):
+    """`_window_of` for the window's own session only: the one on record, and not a run inside the window."""
+    window = _window_of(payload)
+    if window is None or current_session(window[1], window[0]) != window[2] or nested_run(window[1], window[0]):
+        return None
+    return window
+
+
+def foreign_payload(payload):
+    """Whether a hook's payload is another session's inside a managed window: it writes nothing for the window and is asked nothing."""
+    window = _window_of(payload)
+    return window is not None and (foreign_session(window[1], window[0], window[2]) or nested_run(window[1], window[0]))
+
+
+def put_record(path, text):
+    """Replace a small file under `managed/` whole, so that a reader never sees half of it."""
+    make_rotation_folder(path.parent, runtime=True)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(text)
+    for attempt in range(DENIED_TRIES):
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:          # a reader holds it open (Windows)
+            if attempt == DENIED_TRIES - 1:
+                raise
+            time.sleep(0.05)
+
+
+def clear_turn(payload):
+    """Remove the turn stamp of the window's own session: a turn is under way, or its end is still being judged."""
+    window = _own_window(payload)
+    if window is not None:
+        managed_file(window[1], "TURN", window[0]).unlink(missing_ok=True)
+
+
+def stamp_turn(payload, now=None):
+    """After a `Stop` whose output continues nothing: keep when the turn ended, what it saw running and scheduled, and whether anything
+    held a pending rotation then."""
+    window = _own_window(payload)
+    if window is None:
+        return
+    role, home, session = window
+    gate, rot = RotationGate.managed(home, role), rotation()
+    tasks = rot.tasks_of(payload) if rot else None
+    if tasks:                      # the record of a forced close wants each command as the client sends it: the list cuts it
+        whole = {str(t.get("id")): str(t.get("command") or "") for t in payload["background_tasks"] if isinstance(t, dict) and t.get("id")}
+        for t in tasks:
+            if len(whole.get(t["id"], "")) > len(t["command"]):
+                t["full"] = whole[t["id"]]
+    held =bool(gate.pending.is_file() and gate.holding(tasks, now, rows=False)[0])
+    crons = payload.get("session_crons")
+    put_record(managed_file(home, "TURN", role), json.dumps(
+        {"session": session, "at": time.time() if now is None else now, "tasks": tasks,
+         "crons": crons if isinstance(crons, list) else None, "holding": held}) + "\n")
+
+
+def keep_typed(home, role, prompt, now=None):
+    """Append an operator's prompt to `TYPED-<role>`. A driver's prompt, another session's message and an agent's or task's report are
+    not typed. A file that cannot be read is left as it is, so that the record that needs it fails."""
+    if prompt.startswith(DRIVER_PROMPT) or is_inbound_message(prompt) or prompt.lstrip().startswith(NOT_TYPED):
+        return
+    path = managed_file(home, "TYPED", role)
+    rows = json.loads(path.read_text(encoding="utf-8-sig")) if path.exists() else []
+    if not isinstance(rows, list):
+        return
+    text = prompt if len(prompt) <= TYPED_CHARS else prompt[:TYPED_CHARS] + TYPED_CUT
+    rows = [r for r in rows if not (isinstance(r, dict) and r.get("text") == text)]     # a repeated prompt takes one slot
+    put_record(path, json.dumps([*rows, {"at": time.time() if now is None else now, "text": text}][-TYPED_KEEP:]) + "\n")
+
+
+CRON_CUT = re.compile(r"\u2026 \[\+\d+ chars\]$")   # how the client marks a scheduled wake's prompt that its `Stop` list cut
+
+
+def woke(prompt, crons) -> bool:
+    """Whether `prompt` is a scheduled wake's own: one the last turn end listed, or one that starts as a listed prompt the list cut."""
+    text = prompt.strip()
+    for cron in crons or []:
+        listed = str(cron.get("prompt") or "").strip() if isinstance(cron, dict) else ""
+        head = CRON_CUT.sub("", listed)
+        if text == listed or (head and head != listed and text.startswith(head)):
+            return True
+    return False
+
+
+def note_prompt(home, role, payload):
+    """The `UserPromptSubmit` part of the window's records. The driver's own first prompt names the window's session (which also proves
+    that this hook runs) and records, as `COUNTED`, that the window's own client can be counted. A prompt of another session moves the
+    record to it when both that prompt and the first one could count the client (`/branch` fires no `SessionStart` this hook takes);
+    any other leaves the window in doubt. A prompt of the session on record ends its turn stamp and, when typed, is kept. A scheduled
+    wake's prompt is submitted bare: it is told by the wakes the last turn end listed."""
+    session, prompt = payload.get("session_id"), payload["prompt"]
+    if not isinstance(session, str) or not session or not managed_driver_alive() or nested_run(home, role):
+        return
+    path = managed_file(home, "SESSION", role)
+    with contextlib.suppress(OSError, ValueError):
+        if prompt.startswith(DRIVER_PROMPT) and not path.exists():
+            if window_depth() == 1:
+                put_record(managed_file(home, "COUNTED", role), session + "\n")
+            put_record(path, session + "\n")
+    current = current_session(home, role)
+    if not current:
+        return
+    stamp = _file_json(managed_file(home, "TURN", role))      # read before it goes: it lists the scheduled wakes
+    if current != session:
+        # only the window's own client moves the record, and only where it can be told from a client run inside the window
+        if window_depth() != 1 or not managed_file(home, "COUNTED", role).is_file():
+            doubt_session(home, role, session)
+            return
+        take_session(home, role, session, carry=True)          # a run inside the window returned above
+    with contextlib.suppress(OSError):
+        managed_file(home, "TURN", role).unlink(missing_ok=True)
+    with contextlib.suppress(OSError, ValueError):
+        if not woke(prompt, stamp.get("crons")):
+            keep_typed(home, role, prompt)
+
+
+def doubt_session(home, role, session):
+    """The turn end on record proves nothing from here on, and `UNSURE` keeps every kill away until the window's session is known."""
+    try:
+        managed_file(home, "TURN", role).unlink(missing_ok=True)
+    finally:
+        put_record(managed_file(home, "UNSURE", role), session + "\n")
+
+
+def take_session(home, role, session, carry=False):
+    """The window's session is now this one; it stays in doubt until every step is done, so that a failed one closes nothing. The holds'
+    records and the list of running tasks of the session before go, as at a launch. With `carry` (a new session's prompt, as after
+    `/branch`, which copies the context) the due rotation goes with it and keeps its count, not the typed cut. Without it the operator's
+    own `rotate now` mark reaches the new session (the count and the typed cut stayed with the session they were made in) and any other
+    pending record of the session before goes."""
+    before = current_session(home, role)
+    doubt_session(home, role, session)
+    gate = RotationGate.managed(home, role)
+    gate.defer.unlink(missing_ok=True)
+    gate.dirty.unlink(missing_ok=True)
+    gate.bg.unlink(missing_ok=True)
+    put_record(managed_file(home, "SESSION", role), session + "\n")
+    managed_file(home, "UNSURE", role).unlink(missing_ok=True)
+    pending = managed_file(home, "ROTATE-PENDING", role)
+    rec = _file_json(pending) if pending.is_file() else None
+    if rec is None or rec.get("session") == session:
+        return
+    if carry and rec and (rec.get("session") or rec.get("counted")) in (None, before):     # an unreadable record is not carried
+        kept = {k: v for k, v in rec.items() if k not in ("counted", "cut")}
+        put_record(pending, json.dumps({**kept, "session": session}) + "\n")
+        return
+    if rec.get("why") != ROTATE_WHY_NOW:
+        pending.unlink(missing_ok=True)
+        managed_note(home, role, "note", "the pending rotation of the session before is dropped: the window has a new session")
+        return
+    was = ROTATE_WHY_ASKED if rec.get("session") or rec.get("counted") else rec.get("was")
+    put_record(pending, json.dumps({"session": session, "asked": 0, "why": ROTATE_WHY_NOW, **({"was": was} if was else {})}) + "\n")
+
+
+def move_session(payload):
+    """`SessionStart` on `/clear` or `/resume`: the window's session is now this one (`take_session`). A `claude -p --resume` or
+    `--continue` run inside the window starts with `resume` too and moves nothing. A `resume` whose process cannot be told from such a
+    run (it cannot be counted, or the window's own client could not be: no `COUNTED`) moves and drops nothing, and leaves the window
+    in doubt (`doubt_session`)."""
+    window = _window_of(payload)
+    if window is None:
+        return
+    role, home, session = window
+    path = managed_file(home, "SESSION", role)
+    if not path.is_file() or current_session(home, role) == session:
+        return
+    depth = window_depth()
+    if (depth or 0) >= 2:
+        return
+    if not managed_file(home, "COUNTED", role).is_file():
+        depth = None                  # the window's own client could not be counted, so this count tells nothing
+    if depth is None and payload.get("source") == "resume":
+        doubt_session(home, role, session)
+        return
+    take_session(home, role, session)
+
+
+def unread_records(home, role):
+    """The records of forced closes of this role's window that no read-back has marked read, oldest first."""
+    return sorted(p for p in (Path(home) / MANAGED_DIR).glob(f"{RECORD_PREFIX}{role}-*.md") if not p.name.endswith(".read.md"))
+
+
+def mark_records_read(home, role):
+    """A read-back succeeded: each unread record becomes `*.read.md`. Nothing is overwritten or removed. A record of the current
+    session's own forced close stays unread: the session being closed may still be asked to read back, and the next one must be
+    told. -> how many were marked."""
+    done, current = 0, current_session(home, role)
+    for path in unread_records(home, role):
+        with contextlib.suppress(OSError):
+            if current and f"\nOld session: {current}\n" in path.read_text(encoding="utf-8", errors="replace"):
+                continue
+        target, n = path.with_name(f"{path.stem}.read.md"), 1
+        while target.exists():
+            n += 1
+            target = path.with_name(f"{path.stem}-{n}.read.md")
+        with contextlib.suppress(OSError):
+            path.rename(target)
+            done += 1
+    return done
+
+
+def close_line(home, role, tasks, asked, held=False):
+    """What the ask and the status line say of the forced close, "" when none can follow: no session on record or one in doubt, a client
+    that sends no task list, or a workflow running."""
+    if (not current_session(home, role) or managed_file(home, "UNSURE", role).exists() or tasks is None
+            or any(t["kind"] == "workflow" for t in tasks)):
+        return ""
+    if held:
+        return "30 idle minutes after the hold ends close it"
+    if asked >= MANAGED_ASK_MAX:
+        return f"this window closes about a minute after this turn ends unless you type `{HOLD_WORD}`"
+    return "30 idle minutes close it"
+
+
 def quiet_file(home, role):
     return managed_file(home, "QUIET", role)
 
@@ -782,13 +1063,14 @@ def read_back_ask(home, state, who):
             f"--home \"{home}\"`, which prints the file and records that read-back (run it again after any later edit).{listed}")
 
 
-def managed_rotation_text(home, role, why="", live=None, card=True):
+def managed_rotation_text(home, role, why="", live=None, card=True, asked=1, close=""):
     """What a managed session is told at the turn end of a pending rotation (references/managed.md). `why` is ROTATE_WHY_NOW for a rotation
-    the operator asked for, ROTATE_WHY_CONTEXT for one the context backstop marked, "" for the third compaction. `live` are the background
-    items the turn end saw; `card` is False once a quiet window has been asked for its board card."""
+    the operator asked for, ROTATE_WHY_ASKED for one asked for and then held, ROTATE_WHY_CONTEXT for one the context backstop marked, ""
+    for the third compaction. `live` are the background
+    items the turn end saw; `card` is False once a quiet window has been asked for its board card; `asked` is this ask's number."""
     resume = Path(home) / MANAGED_RESUME[role]
-    now, ctx = why == ROTATE_WHY_NOW, why == ROTATE_WHY_CONTEXT
-    reason = "operator asked to rotate now" if now else ROTATE_WHY_CONTEXT if ctx else "third compaction"
+    now, ctx, held = why == ROTATE_WHY_NOW, why == ROTATE_WHY_CONTEXT, why == ROTATE_WHY_ASKED
+    reason = "operator asked to rotate now" if now else why if ctx or held else "third compaction"
     if is_quiet(home, role):
         notice = (f"(1) the window is quiet, so no chat line: put the notice on the owner board as one card (`python <home>/board/board.py "
                   f"add-decision \"{role} window rotating\" \"{reason.capitalize()}: the window restarts and resumes from {resume.name}.\" seen=Seen`) "
@@ -796,23 +1078,30 @@ def managed_rotation_text(home, role, why="", live=None, card=True):
                   "(1) the window is quiet and its board card was already asked for, so no chat line and no further card: reply with your marker line only; ")
     else:
         notice = (f"(1) say one line to the operator, `[gitos \u00b7 {role} \u00b7 rotating] "
-                  f"{'This window restarts now, as you asked,' if now else 'This window is full: it restarts now'} and the fresh one resumes from {resume.name}.`; ")
+                  f"{'This window restarts now, as you asked,' if now or held else 'This window is full: it restarts now'} and the fresh one resumes from {resume.name}.`; ")
     cut = "; ".join(t.get("command") or t.get("id") or "a workflow" for t in live or [] if t["kind"] == "workflow")
     cut = f"; this cuts {cut}; " + ("record it as cut" if now else "keep its workflow row") if cut else ""      # typed, or its row is written
     lead = ("was asked to rotate now, so it rotates" if now else
+            "was asked to rotate now and then held, so it rotates now" if held else
             "has grown past its context budget, so it rotates now" if ctx else "has reached its third compaction, so it rotates now")
+    count = "last ask" if asked >= MANAGED_ASK_MAX else f"ask {asked} of {MANAGED_ASK_MAX}"
     return (f"gitos compact_restore: this {role} window {lead}, at the end of this turn and not in the middle of "
-            f"one. Do exactly this, in order, and nothing else: {notice}(2) checkpoint {resume} (edit its records and sections in place; {inventory_ask(live)}{cut}); "
+            f"one ({count}). To carry on in this window instead, the operator must type `{HOLD_WORD}` exactly. "
+            + (f"In the operator's words: {close}. " if close else "") +
+            f"Do exactly this, in order, and nothing else: {notice}(2) checkpoint {resume} (edit its records and sections in place; {inventory_ask(live)}{cut}); "
             f"(3) {read_back_ask(home, resume, role)} {'This rotation is not refused without it.' if now else 'The rotation is refused without it.'} "
             f"(4) write {managed_file(home, 'ROTATE', role)} with one line, the reason: {reason}; (5) end your turn. "
             "The managed driver closes this window once it is idle and starts the next one; do not start any other work.")
 
 
-def managed_rotation_output(payload):
+def managed_rotation_output(payload, now=None):
     """The `Stop` JSON asking a managed session to rotate, or None. A rotation is pending (`ROTATE-PENDING-<role>` for this session), no
-    ROTATE is written yet and the driver is alive; the ask is made at every such turn end until the session rotates, and is counted and
-    logged before it is printed, so a record that cannot be written asks nothing. Runs before the orchestrator-marker gate: a managed
-    window rotates whether or not its last reply carried a marker."""
+    ROTATE is written yet, the driver is alive and nothing holds it (`RotationGate.holding`); the ask is made at every such turn end until
+    the session rotates, and is counted and logged before it is printed, so a record that cannot be written asks nothing. The count only
+    goes up within a session. A mark from the command or the board that names no session is taken here by the session whose turn ended.
+    The count, the reason, the quiet window's card request and the typed cut stay with the session they were made in (`counted`): another
+    session has only been asked by `rotate now`. Runs before the orchestrator-marker gate: a managed window rotates whether or not its
+    last reply carried a marker."""
     role = managed_role()
     if not role or in_sprint() or not managed_driver_alive():
         return None
@@ -831,17 +1120,32 @@ def managed_rotation_output(payload):
     session = payload.get("session_id")
     if isinstance(session, str) and isinstance(rec.get("session"), str) and rec["session"] != session:
         return None                          # a leftover of an earlier session
+    owner = rec.pop("counted", None)
+    if owner is not None and isinstance(session, str):
+        if owner != session:
+            rec["asked"] = 0
+            rec.pop("cut", None)
+            rec.pop("carded", None)
+            # the reason the mark replaced, or the one `hold rotation` already put back, was the earlier session's
+            rec["was" if rec.get("why") == ROTATE_WHY_NOW else "why"] = ROTATE_WHY_ASKED
+        rec["session"] = session
+        try:
+            pending.write_text(json.dumps(rec) + "\n", encoding="utf-8")   # before the holds are judged: they read the mark
+        except OSError:
+            return None
+    now = time.time() if now is None else now
     gate = RotationGate.managed(home, role)
-    tasks = gate.record(payload)             # a deferral is re-checked at every turn end and spends no ask
-    wait = gate.workflow_wait(tasks)         # once per new workflow: what to do while it runs
-    if wait:
-        return json.dumps({"hookSpecificOutput": {"hookEventName": STOP_EVENT, "additionalContext": wait}}, ensure_ascii=False)
-    if tasks is not None and gate.hold_now(tasks):
-        return None
+    tasks = gate.record(payload)
+    held = gate.holding(tasks, now)[0]       # every hold is judged before an ask is counted, at every turn end
+    if held:
+        wait = gate.workflow_wait(tasks, now) if held == "defer" else ""     # once per new workflow: what to do while it runs
+        return json.dumps({"hookSpecificOutput": {"hookEventName": STOP_EVENT, "additionalContext": wait}}, ensure_ascii=False) if wait else None
     live = list(tasks or [])
     asked = rec.get("asked") if isinstance(rec.get("asked"), int) and not isinstance(rec.get("asked"), bool) else 0
     rec["asked"] = asked + 1
-    card = not rec.get("carded")             # a flag of its own: a refused signal resets `asked`, and must not ask for a second card
+    if isinstance(session, str):
+        rec["session"] = session             # the count is this session's from here on
+    card = not rec.get("carded")             # a flag of its own: one board card for the whole session, however many asks
     if is_quiet(home, role):
         rec["carded"] = True
     try:
@@ -849,15 +1153,113 @@ def managed_rotation_output(payload):
     except OSError:
         return None
     managed_note(home, role, "note", f"the session is asked to rotate (ask {rec['asked']})")
-    why = rec.get("why") if rec.get("why") in (ROTATE_WHY_NOW, ROTATE_WHY_CONTEXT) else ""
+    why = rec.get("why") if rec.get("why") in (ROTATE_WHY_NOW, ROTATE_WHY_ASKED, ROTATE_WHY_CONTEXT) else ""
+    close = close_line(home, role, tasks, rec["asked"])
     return json.dumps({"hookSpecificOutput": {"hookEventName": STOP_EVENT,
-                                              "additionalContext": managed_rotation_text(home, role, why, live, card)}}, ensure_ascii=False)
+                                              "additionalContext": managed_rotation_text(home, role, why, live, card, rec["asked"], close)}},
+                      ensure_ascii=False)
 
 
-def status_line(payload):
+def clock_text(moment) -> str:
+    """A time of the clock as the operator reads it: local HH:MM."""
+    return time.strftime("%H:%M", time.localtime(moment))
+
+
+def plain_hold_path(root, session_id):
+    """A plain window's `hold rotation` record."""
+    return _session_file(root, session_id, HOLD_PREFIX)
+
+
+def plain_held_until(payload, root, now=None) -> float:
+    """When a plain window's typed hold ends, 0.0 when none stands. The record is the project's (`project_home`), `root` without one."""
+    rot = rotation()
+    session = payload.get("session_id")
+    if rot is None:
+        return 0.0
+    found = project_home(payload)
+    path = plain_hold_path(found[1] if found else root, session if isinstance(session, str) else "")
+    return rot.typed_until(path, time.time() if now is None else now)
+
+
+def _linked_by_files(root) -> bool:
+    """`is_linked_worktree` read from the files alone: the nearest `.git` is a file whose git dir holds a `commondir`."""
+    top = Path(root).resolve()
+    for folder in (top, *top.parents):
+        dot = folder / ".git"
+        if dot.is_dir():
+            return False
+        if dot.is_file():
+            text = dot.read_text(encoding="utf-8-sig").strip()
+            return text.startswith("gitdir:") and (folder / text[len("gitdir:"):].strip() / "commondir").is_file()
+    return False
+
+
+def project_home(payload, or_cwd=False):
+    """(home, repo root) of the session's project, by `CLAUDE_PROJECT_DIR`, else the payload's `cwd`; None with no home or in a linked
+    worktree. A lead that changed folder keeps one record: the refusal reads it, and the typed `hold rotation` and `rotate now` write it.
+    With `or_cwd` (those typed words) a project folder with no home, a window opened above the repo root, gives way to the `cwd`."""
+    found = _home_root(os.environ.get("CLAUDE_PROJECT_DIR") or payload.get("cwd")) or (_home_root(payload.get("cwd")) if or_cwd else None)
+    if found is None or _linked_by_files(found[1]):
+        return None
+    return found
+
+
+ROTATION_REFUSAL = ("a rotation of this window is due, so no new agent or workflow starts. Finish what runs (`SendMessage` still reaches a "
+                    "running worker), checkpoint, and record this dispatch as an Owed item. To carry on here instead, the operator types "
+                    f"`{HOLD_WORD}` (two hours): tell them so, they do not see this text.")
+
+
+def counted_asks(rec, session) -> int:
+    """The asks a pending record holds for `session`: none while its count is another session's (`counted`)."""
+    return rec.get("asked") if isinstance(rec.get("asked"), int) and rec.get("counted") in (None, session) else 0
+
+
+def rotation_refusal(payload, now=None):
+    """Why a lead may start no new agent or workflow now, or None (the dispatch gate asks; `agent_id` is its business). Refused: a
+    managed window with a live driver whose ROTATE is written, or whose pending record (this session's or none) has been asked twice,
+    has a hold on record (`DEFER`, a cue-only one too, or `DIRTY`) or stands while the last turn end saw a workflow running; a plain
+    window that is due (`plain_measure`). Only a typed
+    `hold rotation` lifts it. Never in a sprint session or a linked worktree. Reads files only, runs no git, and any error is None."""
+    try:
+        if in_sprint():
+            return None
+        found = project_home(payload)
+        if found is None:
+            return None
+        home, root = found
+        now = time.time() if now is None else now
+        role, session = managed_role(), payload.get("session_id")
+        if not role:
+            due = plain_measure(payload, home, root)[4] and not plain_held_until(payload, root, now)
+            return ROTATION_REFUSAL if due else None
+        if not managed_driver_alive() or foreign_session(home, role, session):
+            return None
+        gate = RotationGate.managed(home, role)
+        if gate.held_until(now):
+            return None
+        if gate.signal.exists():
+            return ROTATION_REFUSAL
+        if not gate.pending.is_file():
+            return None
+        rec = json.loads(gate.pending.read_text(encoding="utf-8-sig"))
+        if isinstance(session, str) and isinstance(rec.get("session"), str) and rec["session"] != session:
+            return None                          # a leftover of an earlier session
+        if counted_asks(rec, session) >= 2 or gate.defer.is_file() or gate.dirty.is_file():
+            return ROTATION_REFUSAL
+        # a restart row drops the hold's record and the ask counts from 1: the workflow the last turn end saw still runs
+        return ROTATION_REFUSAL if any(t["kind"] == "workflow" for t in gate.tasks() or []) else None
+    except Exception:
+        return None
+
+
+REFUSED_LINE = "New agents and workflows are refused."
+
+
+def status_line(payload, now=None):
     """The one line the operator is shown at a turn end (the `Stop` output's `systemMessage`) while a rotation is due, or while a plain
-    window's size cannot be judged after ROTATE_AT compactions; else None. Read only, continuation turn ends too, no role-marker gate;
-    never in a sprint or a linked worktree. Never raises."""
+    window's size cannot be judged after ROTATE_AT compactions; else None. It names `hold rotation` while a rotation is due, says
+    until when one holds, and says when new agents and workflows are refused (`rotation_refusal`). Read only, continuation turn ends
+    too, no role-marker gate; never in a sprint or a linked worktree. Never raises."""
     try:
         if not isinstance(payload, dict) or in_sprint():
             return None
@@ -871,17 +1273,31 @@ def status_line(payload):
             if not pending.is_file() or managed_file(home, "ROTATE", role).exists() or not managed_driver_alive():
                 return None
             rec, session = _file_json(pending), payload.get("session_id")
-            if isinstance(session, str) and isinstance(rec.get("session"), str) and rec["session"] != session:
+            if foreign_session(home, role, session) or (isinstance(session, str) and isinstance(rec.get("session"), str)
+                                                        and rec["session"] != session):
                 return None
-            waiting = RotationGate.managed(home, role).waits(payload)
-            asked = rec.get("asked") if isinstance(rec.get("asked"), int) else 0
-            state = ("waiting for running or uncommitted work" if waiting else
-                     f"asked {asked} time{'' if asked == 1 else 's'}" if asked else "not yet asked")
-            return f"gitos: a rotation of this {role} window is due, {state}."
+            now = time.time() if now is None else now
+            gate = RotationGate.managed(home, role)
+            waiting = gate.waits(payload, now)
+            asked = counted_asks(rec, session)
+            state = waiting or (f"asked {asked} time{'' if asked == 1 else 's'}" if asked else "not yet asked")
+            hint = (f"Typing `{ROTATE_WORD}` ends the hold." if gate.held_until(now) else
+                    f"To put it off for 2 hours, type `{HOLD_WORD}`.")
+            refused = f" {REFUSED_LINE}" if rotation_refusal(payload, now) else ""
+            rot = rotation()
+            close = close_line(home, role, rot.tasks_of(payload) if rot else None, asked, bool(waiting))
+            if close.startswith("this window closes"):
+                hint = f"{close[0].upper()}{close[1:]}."
+            elif close:
+                hint = f"{hint} {close[0].upper()}{close[1:]}."
+            return f"gitos: a rotation of this {role} window is due, {state}.{refused} {hint}"
         count, tokens, window, source, due = plain_measure(payload, home, root)
         if due:
-            return (f"gitos: a rotation is due ({count} compactions; {size_text(tokens, window, source)}). "
-                    "Checkpoint, then open a fresh window.")
+            until = plain_held_until(payload, root, now)
+            how = (f", held until {clock_text(until)} (you typed `{HOLD_WORD}`). Typing `{ROTATE_WORD}` ends the hold." if until else
+                   f". Checkpoint, then open a fresh window, or type `{HOLD_WORD}` to put it off for 2 hours.")
+            refused = f" {REFUSED_LINE}" if rotation_refusal(payload, now) else ""
+            return f"gitos: a rotation is due ({count} compactions; {size_text(tokens, window, source)}){how}{refused}"
         if count >= ROTATE_AT and (not window or tokens is None):
             return (f"gitos: {count} compactions; {size_text(tokens, window, source)}, so it cannot be judged by size; "
                     f"a rotation is due at compaction {ROTATE_DUE_AT}.")
@@ -928,13 +1344,15 @@ def _file_json(path):
 
 def window_status(home, role):
     """What the board shows of one managed window, read from its files only: whether its driver runs, whether it is quiet, whether a rotation
-    is pending (marked until the session has been asked MANAGED_ASK_MAX times; the hook goes on asking) or under way (ROTATE written), its resume file's age and how
-    many rotations its driver has made."""
+    is pending (a pending record asked fewer than MANAGED_ASK_MAX times, or marked `rotate now` at any count; the hook goes on asking
+    either way) or under way (ROTATE written), its resume file's age, how many rotations its driver has made, and when the operator's
+    typed hold ends (`held_until`, epoch seconds, 0 when none stands)."""
     lock = window_running(home, role)
     pending = managed_file(home, "ROTATE-PENDING", role)
     rec = _file_json(pending) if pending.is_file() else None
     resume = Path(home) / MANAGED_RESUME[role]
     rotations = 0
+    gate = RotationGate.managed(home, role)
     try:
         lines = managed_log_path(home, role).read_text(encoding="utf-8").splitlines()[-400:]
         for line in lines:
@@ -943,10 +1361,10 @@ def window_status(home, role):
     except OSError:
         pass
     return {"role": role, "running": lock is not None, "pid": lock.get("pid") if lock else None, "since": str(lock.get("since", ""))[:30] if lock else "",
-            "mode": lock.get("mode") if lock else None, "name": lock.get("name") if lock else None, "quiet": is_quiet(home, role), "pending": rec is not None and int(rec.get("asked") or 0) < MANAGED_ASK_MAX,
-            "why": "" if rec is None else (rec["why"] if rec.get("why") in (ROTATE_WHY_NOW, ROTATE_WHY_CONTEXT) else "third compaction"),
-            "context": context_status(RotationGate.managed(home, role).ctx),
-            "rotating": managed_file(home, "ROTATE", role).exists(), "deferred": managed_file(home, "DEFER", role).is_file(), "rotations": rotations, "resume": MANAGED_RESUME[role],
+            "mode": lock.get("mode") if lock else None, "name": lock.get("name") if lock else None, "quiet": is_quiet(home, role), "pending": rec is not None and (int(rec.get("asked") or 0) < MANAGED_ASK_MAX or rec.get("why") == ROTATE_WHY_NOW),
+            "why": "" if rec is None else (rec["why"] if rec.get("why") in (ROTATE_WHY_NOW, ROTATE_WHY_ASKED, ROTATE_WHY_CONTEXT) else "third compaction"),
+            "context": context_status(gate.ctx), "held_until": int(gate.held_until(time.time())),
+            "rotating": managed_file(home, "ROTATE", role).exists(), "deferred": "since" in _file_json(managed_file(home, "DEFER", role)), "rotations": rotations, "resume": MANAGED_RESUME[role],
             "resume_at": int(resume.stat().st_mtime) if resume.is_file() else 0}
 
 
@@ -993,7 +1411,7 @@ class RotationGate:
     def __init__(self, signal, state, folder, tag, log, pending=None, sprint_root=None, sid="", home=None, who="", runtime=False):
         self.home, self.who, self.runtime = home, who, runtime            # the ledger's home and the `read-back` command's argument for this window
         self.signal, self.state, self.pending, self.log, self.sid, self.sprint_root = Path(signal), Path(state), pending, log, sid, sprint_root
-        self.bg, self.defer, self.nudge, self.ctx, self.dirty, self.readback = (Path(folder) / (f"{n}{tag}" if tag else f"ROTATE-{n}.json") for n in ("BG", "DEFER", "NUDGE", "CTX", "DIRTY", "READBACK"))   # a sprint's are not valid ids
+        self.bg, self.defer, self.nudge, self.ctx, self.dirty, self.readback, self.typed = (Path(folder) / (f"{n}{tag}" if tag else f"ROTATE-{n}.json") for n in ("BG", "DEFER", "NUDGE", "CTX", "DIRTY", "READBACK", "HOLD"))   # a sprint's are not valid ids
 
     @classmethod
     def managed(cls, home, role):
@@ -1013,13 +1431,64 @@ class RotationGate:
                 pass
         return cls(sdir / "ROTATE", sdir / STATE_REL.name, sdir, "", log, sprint_root=home, sid=sid, home=Path(home), who=f"sprint {sid}".rstrip(), runtime=True)
 
+    def own_pending(self) -> dict:
+        """The pending record when it is the current session's or names none; {} for one an earlier session left."""
+        rec, current = _file_json(self.pending), current_session(self.home, self.who)
+        return {} if current and isinstance(rec.get("session"), str) and rec["session"] != current else rec
+
     def override(self):
         """Whether the operator's `rotate now` is what asked for this rotation (a sprint has no operator to type it)."""
-        return self.pending is not None and _file_json(self.pending).get("why") == ROTATE_WHY_NOW
+        return self.pending is not None and self.own_pending().get("why") == ROTATE_WHY_NOW
 
     def cut(self):
         """Whether the word typed in the window asked for this rotation: the one thing that cuts a running workflow."""
-        return self.pending is not None and _file_json(self.pending).get("cut") is True
+        if self.pending is None:
+            return False
+        rec, current = self.own_pending(), current_session(self.home, self.who)
+        return rec.get("cut") is True and (not current or rec.get("counted") in (None, current))
+
+    def held_until(self, now) -> float:
+        """When the operator's typed `hold rotation` ends, 0.0 when none stands (a sprint has no operator to type it)."""
+        rot = rotation()
+        return rot.typed_until(self.typed, now) if rot is not None and self.pending is not None else 0.0
+
+    def grant_hold(self, now) -> float:
+        """The operator typed `hold rotation`: record it (typed again it starts over), withdraw an earlier `rotate now` (its mark and its
+        cut) and restart the subagents' clock. The rotation keeps the reason it had before that mark, and a workflow's cue and card are
+        not sent again. -> when the hold ends, 0.0 when it could not be recorded."""
+        rot = rotation()
+        if rot is None:
+            return 0.0
+        try:
+            make_rotation_folder(self.typed.parent, self.runtime)
+        except OSError:
+            return 0.0
+        until = rot.put_typed(self.typed, now)
+        if not until:
+            return 0.0
+        rec = _file_json(self.pending)
+        if rec.get("why") == ROTATE_WHY_NOW or "cut" in rec:
+            was = rec.pop("was", "")
+            rec = {k: v for k, v in rec.items() if k != "cut" and not (k == "why" and v == ROTATE_WHY_NOW)}
+            if was and "why" not in rec:
+                rec["why"] = was
+            try:
+                self.pending.write_text(json.dumps(rec) + "\n", encoding="utf-8")
+            except OSError:
+                pass
+        kept = {k: v for k, v in _file_json(self.defer).items() if k in ("told", "carded", "flowed")}    # no clock and no `capped`
+        with contextlib.suppress(OSError):
+            if "told" in kept or "carded" in kept:
+                self.defer.write_text(json.dumps(kept) + "\n", encoding="utf-8")
+            else:
+                self.defer.unlink()
+        self.log("note", f"hold rotation granted until {clock_text(until)}")
+        return until
+
+    def lift_hold(self):
+        """The typed `rotate now` ends a typed hold."""
+        with contextlib.suppress(OSError):
+            self.typed.unlink()
 
     def record(self, payload):
         """At a turn end: keep what the client says still runs. -> the tasks, or None when the payload carries no such list."""
@@ -1035,30 +1504,32 @@ class RotationGate:
         snap = rot.read_snapshot(self.bg) if rot else None
         return snap["tasks"] if snap and float(snap.get("at", 0)) >= newer_than else None
 
-    def hold_now(self, tasks):
-        """Whether live subagents or workflows hold the rotation now; the deferral's log lines are written as they come."""
+    def hold_now(self, tasks, now=None, rows=True):
+        """Whether live subagents or workflows hold the rotation now; the deferral's log lines are written as they come. Without `rows`
+        a workflow's restart row ends nothing."""
         rot = rotation()
         if rot is None or tasks is None:
             return False
+        now = time.time() if now is None else now
         ready = False
-        if self.pending is not None:         # a sprint's hold is unchanged: its sessions run no ultracode
+        if self.pending is not None and rows:   # a sprint's hold is unchanged: its sessions run no ultracode
             try:
                 ready = rot.rowed(self.state.read_text(encoding="utf-8-sig", errors="replace"), tasks)
             except OSError:
                 pass
-        held, lines = rot.hold(self.defer, tasks, time.time(), self.override(), rot.defer_max(), self.cut(), ready)
+        held, lines = rot.hold(self.defer, tasks, now, self.override(), rot.defer_max(), self.cut(), ready)
         for line in lines:
             self.log("note", line)
         flows = [t for t in tasks if t["kind"] == "workflow"]
         if held and flows:
-            self.card_long_workflow(rot, flows)
+            self.card_long_workflow(rot, flows, now)
         return held
 
-    def card_long_workflow(self, rot, flows):
+    def card_long_workflow(self, rot, flows, now):
         """A workflow holds with no cap, so a hold older than the subagent cap puts one card on the board and stays."""
         rec = _file_json(self.defer)
         cap = rot.defer_max()
-        if rec.get("carded") or not rec or time.time() - float(rec.get("first") or time.time()) < cap:
+        if rec.get("carded") or not rec or now - float(rec.get("first") or now) < cap:
             return
         try:
             self.defer.write_text(json.dumps({**rec, "carded": True}) + "\n", encoding="utf-8")
@@ -1081,11 +1552,11 @@ class RotationGate:
         except (OSError, subprocess.SubprocessError):
             pass
 
-    def workflow_wait(self, tasks) -> str:
+    def workflow_wait(self, tasks, now=None) -> str:
         """The cue a managed session is given the first time its due rotation waits on a workflow, once for each new one: let it finish,
         or write the inventory row that brings it back; "" otherwise."""
         flows = [t for t in tasks or [] if t["kind"] == "workflow"]
-        if not flows or not self.hold_now(tasks):
+        if not flows or not self.hold_now(tasks, now):
             return ""
         rec = _file_json(self.defer)
         told, ids = set(rec.get("told") or []), {t["id"] for t in flows}
@@ -1096,7 +1567,7 @@ class RotationGate:
         except OSError:
             return ""
         return (f"gitos compact_restore: a rotation of this window is due and waits for {', '.join(t['command'] for t in flows)}. Choose one, "
-                "and start no other workflow or agent. (a) It is close to finishing: leave it running; when it returns, record its result in "
+                f"and start no other workflow or agent: a new one is refused (to carry on here instead, the operator types `{HOLD_WORD}`). (a) It is close to finishing: leave it running; when it returns, record its result in "
                 f"{self.state} and end your turn. The rotation waits for it, with no cap. (b) It is not: in {self.state}, write one "
                 "`Background inventory` row per running workflow (kind `workflow`; `order/slice`: the workflow's name; `worktree` and `branch` "
                 "of each agent that edits files; `still valid if`: what has finished and what remains; `command`: the script path, the run id, "
@@ -1151,10 +1622,38 @@ class RotationGate:
         self.record_read_back(waived=True)
         return "", ""
 
-    def blocker(self, tasks="snapshot", ask=False):
-        """-> ("", "") when the signal file may stand, else (why, text): `defer` (subagents in flight or a workflow running), `dirty` (uncommitted builder work: read
-        from git, held past the defer cap, lifted only by `rotate now`), `inventory` (rows missing) or, for the hook (`ask`), `readback`
-        (`read_back_blocker`)."""
+    def holding(self, tasks, now=None, rows=True):
+        """-> ("", "") when nothing holds this rotation now, else (why, text), judged in this order: `hold` (the operator's typed `hold
+        rotation`), `defer` (subagents in flight or a workflow running), `dirty` (uncommitted builder work, read from git). `tasks` is
+        the client's list, or None when there is none: the checkpoint's subagent rows and the workflows the last turn end saw then
+        stand in for it, so no answer is never read as nothing running. The forced close asks without `rows`: there a listed workflow
+        holds whatever restart row it has (the typed `rotate now` still cuts it), and that answer writes no hold record."""
+        rot = rotation()
+        if rot is None:
+            return "", ""
+        now = time.time() if now is None else now
+        until = self.held_until(now)
+        if until:
+            return "hold", f"the operator holds the rotation until {clock_text(until)}"
+        held_tasks = tasks if tasks is not None else self.row_tasks()
+        if tasks is None:     # no current list: a workflow the last turn end saw still holds (a checkpoint row never does: with no cap a stale one would hold for ever)
+            held_tasks = [*(held_tasks or []), *[t for t in (self.tasks() or []) if t["kind"] == "workflow"]]
+        flows = [t for t in held_tasks or [] if t["kind"] == "workflow"]
+        # a record written without `rows` would restart the subagents' clock at the next check that reads the restart rows
+        if (flows and not rows and not (self.override() and self.cut())) or self.hold_now(held_tasks, now, rows):
+            subs = [t for t in held_tasks if t["kind"] == "subagent"]
+            if flows:
+                return "defer", (f"workflow(s) still running ({', '.join(t['command'] for t in flows)})"
+                                 + (f" and {len(subs)} agent(s) in flight" if subs else ""))
+            return "defer", f"{len(subs)} agent(s) are still in flight ({rot.orders_text(subs)})"
+        items = self.dirty_items(rot, now)
+        if items is not None:
+            return "dirty", rot.held_by(items)
+        return "", ""
+
+    def blocker(self, tasks="snapshot", ask=False, now=None):
+        """-> ("", "") when the signal file may stand, else (why, text): what `holding` says (`hold`, `defer`, `dirty`), `inventory`
+        (rows missing) or, for the hook (`ask`), `readback` (`read_back_blocker`)."""
         rot = rotation()
         if rot is None:
             return "", ""
@@ -1163,19 +1662,9 @@ class RotationGate:
                 tasks = self.tasks(self.signal.stat().st_mtime - 2)
             except OSError:
                 tasks = None
-        held_tasks = tasks if tasks is not None else self.row_tasks()
-        if tasks is None:     # no current list: a workflow the last turn end saw still holds (a checkpoint row never does: with no cap a stale one would hold for ever)
-            held_tasks = [*(held_tasks or []), *[t for t in (self.tasks() or []) if t["kind"] == "workflow"]]
-        if self.hold_now(held_tasks):
-            subs = [t for t in held_tasks if t["kind"] == "subagent"]
-            flows = [t for t in held_tasks if t["kind"] == "workflow"]
-            if flows:
-                return "defer", (f"workflow(s) still running ({', '.join(t['command'] for t in flows)})"
-                                 + (f" and {len(subs)} agent(s) in flight" if subs else ""))
-            return "defer", f"{len(subs)} agent(s) are still in flight ({rot.orders_text(subs)})"
-        items = self.dirty_items(rot)
-        if items is not None:
-            return "dirty", f"uncommitted work in {rot.dirty_text(items)}"
+        why, text = self.holding(tasks, now)
+        if why:
+            return why, text
         try:
             text = self.state.read_text(encoding="utf-8-sig", errors="replace")
         except OSError:
@@ -1198,45 +1687,90 @@ class RotationGate:
         except Exception:  # noqa: BLE001 -- a row that cannot be read holds nothing
             return []
 
-    def dirty_items(self, rot):
-        """The dirty builder worktrees that hold the rotation now, or None when nothing does. One board card per hold, once the hold is
-        past the defer cap (a board that does not answer changes nothing)."""
-        home = Path(self.sprint_root) if self.sprint_root is not None else self.bg.parent.parent
+    def builder_work(self, rot, home):
+        """`rotation_gate.dirty_worktrees` for this window. A worktree list that cannot be read holds a managed window's rotation, as an
+        unreadable status does; a sprint reads it as no work."""
         items = rot.dirty_worktrees(None, home, self.sid)
-        held, lines, card = rot.dirty_hold(self.dirty, items, time.time(), self.override(), rot.defer_max())
+        if items is None:
+            return [rot.unlisted(home)] if self.pending is not None else []
+        return items
+
+    def dirty_items(self, rot, now):
+        """The dirty builder worktrees that hold the rotation now, or None when nothing does. A managed window's hold ends a cap after the
+        last change of their files; a sprint's does not. One board card per hold, once the hold is past the defer cap (a board that does
+        not answer changes nothing)."""
+        home = Path(self.sprint_root) if self.sprint_root is not None else self.bg.parent.parent
+        items = self.builder_work(rot, home)
+        managed = self.pending is not None
+        held, lines, card = rot.dirty_hold(self.dirty, items, now, self.override(), rot.defer_max(), managed)
         for line in lines:
             self.log("note", line)
         if card:
-            self.card(f"rotation held: uncommitted work in {', '.join(i['name'] for i in items)}",
-                      f"A rotation has been held for {rot.defer_max():g} s because a builder worktree has uncommitted work ({rot.dirty_text(items)}). "
-                      "The hold stays until the builder commits and hands back, or you type `rotate now`.")
+            if rot.is_unlisted(items):
+                fault = items[0]["fault"]
+                title = rot.held_by(items)
+                why = f"the worktree list cannot be read{f' ({fault})' if fault else ''}, so uncommitted work cannot be ruled out"
+                fix = f" (correct {home / 'worktrees.json'})" if fault else ""
+                ends = f"The hold ends when the list can be read again{fix}. Typing `{ROTATE_WORD}` in the window ends it at once."
+            else:
+                title = f"uncommitted work in {', '.join(i['name'] for i in items)}"
+                why = f"a builder worktree has uncommitted work ({rot.dirty_text(items)})"
+                ends = (f"The hold ends {rot.defer_max():g} s after the last change to those files, or when they are committed or removed. "
+                        f"Typing `{ROTATE_WORD}` in the window ends it at once." if managed else
+                        "The hold stays until the builder commits and hands back, or you type `rotate now`.")
+            self.card(f"rotation held: {title}", f"A rotation has been held for {rot.defer_max():g} s because {why}. {ends}")
         return items if held else None
 
-    def waits(self, payload):
-        """For the status line (read only): whether running or uncommitted work holds this rotation now. A hold's record is dropped only
-        when a ROTATE or a task list is next judged, so it can outlive the work: uncommitted work is read from the tree again, and a
-        deferral stands only while the list in `payload` (with none, a checkpoint row or a workflow last seen) names a subagent or a
-        workflow that `rotation_gate.hold` would still hold for."""
+    def waits(self, payload, now=None) -> str:
+        """For the status line (read only): what holds this rotation now, in the words the line prints (`held until HH:MM (reason)`, or
+        `held while <workflow> runs` or `held while the worktree list cannot be read`), "" when nothing does. The holds are read in `holding`'s
+        order."""
         rot = rotation()
         if rot is None:
-            return False
-        if self.dirty.is_file() and not self.override() and rot.dirty_worktrees(None, self.home, self.sid):
-            return True
-        if not self.defer.is_file() or _file_json(self.defer).get("capped"):
-            return False
+            return ""
+        now = time.time() if now is None else now
+        until = self.held_until(now)
+        if until:
+            return f"held until {clock_text(until)} (you typed `{HOLD_WORD}`)"
+        return self.deferral_wait(rot, payload, now) or self.uncommitted_wait(rot, now)
+
+    def deferral_wait(self, rot, payload, now) -> str:
+        """The subagents' or workflow's part of `waits`. A deferral's record is dropped only when a ROTATE or a task list is next judged,
+        so it can outlive the work: it stands only while the list in `payload` (with none, a checkpoint row or a workflow last seen)
+        names a subagent or a workflow that `rotation_gate.hold` would still hold for."""
+        rec = _file_json(self.defer)
+        if not self.defer.is_file() or rec.get("capped"):
+            return ""
         live = rot.tasks_of(payload)
         if live is None:
             live = self.row_tasks() + [t for t in self.tasks() or [] if t["kind"] == "workflow"]
         live = [t for t in live if t["kind"] in ("subagent", "workflow")]
-        flows = any(t["kind"] == "workflow" for t in live)
+        flows = [t for t in live if t["kind"] == "workflow"]
+        subs = [t for t in live if t["kind"] != "workflow"]
         if self.override() and (self.cut() or not flows):
-            return False
+            return ""
         try:
             if flows and rot.rowed(self.state.read_text(encoding="utf-8-sig", errors="replace"), live):
-                return any(t["kind"] == "subagent" for t in live)       # a workflow with its restart row holds nothing
+                flows = []                      # a workflow with its restart row holds nothing
         except OSError:
             pass
-        return bool(live)
+        if flows:
+            return f"held while {', '.join(t['command'] for t in flows)} {'runs' if len(flows) == 1 else 'run'}"
+        if not subs:
+            return ""
+        since = now if rec.get("flowed") else float(rec.get("since", now))     # after a workflow the clock starts at the next check
+        end = since + rot.defer_max()
+        return f"held until {clock_text(end)} ({len(subs)} agent(s) running)" if now < end else ""
+
+    def uncommitted_wait(self, rot, now) -> str:
+        """The uncommitted work's part of `waits`: the tree is read again, since the hold's record can outlive the work."""
+        if self.dirty.is_file() and not self.override() and (items := self.builder_work(rot, self.home)):
+            if rot.is_unlisted(items):
+                return f"held while the worktree list cannot be read{' (worktrees.json is not valid)' if items[0]['fault'] else ''}"
+            end = rot.dirty_ends(items, now, rot.defer_max())
+            if now < end:
+                return f"held until {clock_text(end)} (uncommitted work in {', '.join(i['name'] for i in items[:6])})"
+        return ""
 
     def refuse(self, why, text):
         """Remove the rotation signal, log it, and -> how many times the session has now been sent back for this (the hook nudges at most
@@ -1245,13 +1779,6 @@ class RotationGate:
             self.signal.unlink()
         except OSError:
             pass
-        if self.pending is not None and why in ("defer", "dirty", "readback"):
-            rec = _file_json(self.pending)
-            rec["asked"] = 0                         # the deferral is not a failed ask: the ask is made again once the agents hand back
-            try:
-                self.pending.write_text(json.dumps(rec) + "\n", encoding="utf-8")
-            except OSError:
-                pass
         path, key = (self.readback, "refused") if why == "readback" else (self.nudge, "n")     # the read-back has its own count
         rec = _file_json(path) if why == "readback" else {}
         n = int(_file_json(path).get(key) or 0) + 1
@@ -1280,13 +1807,21 @@ def refusal_text(gate, why, text, sprint=False):
     rot = rotation()
     if why == "readback":
         fix = f"Now {read_back_ask(gate.home, gate.state, gate.who)} Then write {gate.signal} again"
+    elif why == "hold":
+        fix = f"Carry on with your work: the rotation is asked for again after that. Only the operator typing `{ROTATE_WORD}` ends the hold sooner"
+    elif why == "dirty" and text.startswith(rot.UNREAD):
+        fix = (f"correct what keeps it from being read ({Path(gate.home) / 'worktrees.json'} when the reason names that file, else what git "
+               f"reports), then write {gate.signal} again; the operator's `{ROTATE_WORD}` overrides")
     else:
         fix = (f"wait for them: their hand-back wakes you; then checkpoint {gate.state} and write {gate.signal} again" if why == "defer" else
                f"let the builder commit and hand back (never close over its worktree), then write {gate.signal} again; the operator's `rotate now` overrides" if why == "dirty" else
                f"add the rows to the `{rot.INVENTORY_HEADING}` section of {gate.state} (one row per background item: kind, order, worktree, branch, last commit, "
                f"model, effort, still valid if, and for a watcher or a run its command), then write {gate.signal} again")
+    kept = ("Do not tell the operator anything. A subagent or a running workflow is never cut off by a rotation" if sprint else
+            f"A rotation never cuts a reply; a running workflow is cut only by the operator's typed `{ROTATE_WORD}` or over its restart rows, "
+            f"and a subagent only past its hold or after `{ROTATE_WORD}`")
     return (f"gitos compact_restore: the rotation was refused and {gate.signal.name} removed: {text}. {fix}. "
-            f"{'Do not tell the operator anything. ' if sprint else ''}A subagent or a running workflow is never cut off by a rotation (references/orchestrator/checkpoint.md).")
+            f"{kept} (references/orchestrator/checkpoint.md).")
 
 
 def snapshot_stop(payload):
@@ -1561,48 +2096,70 @@ def context_backstop(payload):
         return None
 
 
-def request_rotation(home, role, source, session="", cut=False):
+def request_rotation(home, role, source, session="", cut=False, now=None):
     """Rotate now: mark the rotation of the managed `role` window pending, so that the next `Stop` (the turn end, never mid-turn) asks the
     session for the notice, the resume checkpoint and ROTATE, exactly as the second compaction does. `source` names who asked (the log
-    line); `session`, when known, binds the mark to that session. A running workflow holds the rotation all the same; only `cut` (the word
-    `rotate now` typed in the window, never the board or the command) rotates over it. Writes nothing for a window whose driver is not
-    running. -> (True, sentence) or (False, why not)."""
+    line); `session`, when known, binds the mark to that session. The command and the board know none: their mark names no session, so
+    whichever session of the window next ends a turn takes it. A record already pending is marked `rotate now` whatever its count, and
+    keeps the count for the session it was made in; another session starts from none. `was` keeps the reason the mark replaces. The mark
+    ends a subagents' hold and one on uncommitted work. A running workflow holds all the same, and so does a typed `hold rotation`: only `cut` (the word `rotate now` typed in the window, never the board or the command) rotates over the one and
+    lifts the other. Writes nothing for a window whose driver is not running. -> (True, sentence) or (False, why not)."""
     if role not in MANAGED_RESUME:
         return False, f"no managed role {role!r}"
     if window_running(home, role) is None:
         return False, f"no managed {role} window is running for this home, so nothing was marked"
+    gate = RotationGate.managed(home, role)
+    if cut:
+        gate.lift_hold()
     if managed_file(home, "ROTATE", role).exists():
         return False, f"the {role} window is already rotating"
-    gate = RotationGate.managed(home, role)
     flows = [t for t in gate.tasks() or [] if t["kind"] == "workflow"]
-    mark = {"cut": True} if cut else {}
-    waits = f"the {role} window rotates when the running workflow returns; type rotate now in the window to cut it"
+    held = gate.held_until(time.time() if now is None else now)
     pending = managed_file(home, "ROTATE-PENDING", role)
-    if pending.is_file() and int(_file_json(pending).get("asked") or 0) < MANAGED_ASK_MAX:
-        if (gate.defer.is_file() and not gate.override()) or (cut and flows and not gate.cut()):
-            rec = {**_file_json(pending), "asked": 0, "why": ROTATE_WHY_NOW, **mark}      # the operator's word ends a deferral
+    old = _file_json(pending) if pending.is_file() else None
+    owner = (old or {}).get("session") or (old or {}).get("counted")
+    if session and owner and owner != session:
+        old = None                              # a leftover of an earlier session: this one counts from the start
+    elif old is not None and old.get("session") and not session:     # the session may be gone (`/clear`): the mark is not left on it
+        old = {**{k: v for k, v in old.items() if k != "session"}, "counted": old["session"]}
+    if old is not None and old.get("why") == ROTATE_WHY_NOW and (old.get("cut") or not cut):
+        if not session:
             try:
-                pending.write_text(json.dumps(rec) + "\n", encoding="utf-8")
+                pending.write_text(json.dumps(old) + "\n", encoding="utf-8")
             except OSError as e:
                 return False, f"could not mark the rotation ({e.__class__.__name__})"
-            if flows and not cut:
-                managed_note(home, role, kind="rotate-requested", msg=f"rotate now asked by {source}; it waits for the running workflow")
-                return True, waits
-            managed_note(home, role, kind="rotate-requested", msg=f"rotate now asked by {source}; it overrides the deferral and happens at the next turn end"
-                         + (" (a running workflow is cut)" if flows else ""))
-            return True, f"the {role} window rotates at its next turn end, subagents in flight or not" + (" (a running workflow is cut)" if flows else "")
-        return False, f"a rotation of the {role} window is already pending: it happens " + ("when the running workflow returns" if flows and not gate.cut()
-                                                                                           else "at the next turn end")
-    rec = {"asked": 0, "why": ROTATE_WHY_NOW, **({"session": session} if session else {}), **mark}
+        when = (f"after {clock_text(held)}, when `{HOLD_WORD}` ends" if held else
+                "when the running workflow returns" if flows and not gate.cut() else "at the next turn end")
+        return False, f"a rotation of the {role} window is already pending: it happens {when}"
+    deferred, uncommitted = "since" in _file_json(gate.defer), gate.dirty.is_file() and not _file_json(gate.dirty).get("released")
+    was = ROTATE_WHY_ASKED if old is None else old.get("was") if old.get("why") == ROTATE_WHY_NOW else old.get("why")
+    rec = {**(old or {"asked": 0}), "why": ROTATE_WHY_NOW, **({"was": was} if was else {}), **({"session": session} if session else {}),
+           **({"cut": True} if cut else {})}
+    if session:
+        rec.pop("counted", None)
     try:
         pending.parent.mkdir(parents=True, exist_ok=True)
         pending.write_text(json.dumps(rec) + "\n", encoding="utf-8")
     except OSError as e:
         return False, f"could not mark the rotation ({e.__class__.__name__})"
-    waiting, over = flows and not cut, " (a running workflow is cut)" if flows and cut else ""
-    managed_note(home, role, "rotate-requested", f"rotate now asked by {source}; " + ("it waits for the running workflow" if waiting else
-                 f"it happens at the next turn end{over}"))
-    return True, waits if waiting else f"the {role} window rotates at its next turn end{over}"
+    over = " (a running workflow is cut)" if flows and cut else ""
+    if held:
+        note = "it waits for the typed hold"
+        said = f"`{HOLD_WORD}` holds the {role} window until {clock_text(held)}, so it rotates after that; type {ROTATE_WORD} in the window to rotate sooner"
+    elif flows and not cut:
+        note = "it waits for the running workflow"
+        said = f"the {role} window rotates when the running workflow returns; type {ROTATE_WORD} in the window to cut it"
+    elif deferred:
+        note = f"it overrides the deferral and happens at the next turn end{over}"
+        said = f"the {role} window rotates at its next turn end, subagents in flight or not{over}"
+    elif uncommitted:
+        note = f"it ends the hold on uncommitted work and happens at the next turn end{over}"
+        said = f"the {role} window rotates at its next turn end; the uncommitted files stay as they are{over}"
+    else:
+        note = f"it happens at the next turn end{over}"
+        said = f"the {role} window rotates at its next turn end{over}"
+    managed_note(home, role, "rotate-requested", f"rotate now asked by {source}; {note}")
+    return True, said
 
 
 def _take_home(argv):
@@ -1751,6 +2308,8 @@ def read_back_command(argv):
         print(f"gitos compact_restore: the read-back could not be recorded in {gate.readback}", file=sys.stderr)
         return 1
     print("Recorded as read back, exactly as printed above. Judge each line against the ledger and git; if you change anything, run this again.")
+    if not sprint and (marked := mark_records_read(home, rest[0])):
+        print(f"{marked} record(s) of a forced close marked read.")
     return 0
 
 
@@ -2390,6 +2949,9 @@ def build_output(payload):
     if found is None:
         return None
     home, root = found
+    if source in ("clear", "resume"):
+        with contextlib.suppress(OSError):       # the restore text must be printed whatever happens here
+            move_session(payload)
     if source == "resume":
         return owner_action_line(home)
 
@@ -2478,6 +3040,19 @@ def build_output(payload):
     return out[:OUTPUT_CAP - 1]
 
 
+def _home_root(cwd):
+    """(home, repo root) for a folder, or None when it has no home."""
+    home = find_home(cwd)
+    if home is None:
+        return None
+    root = home.parent
+    if home.name == "debug" and home.parent.name == "outputs":
+        root = home.parent.parent
+    elif home.name == "agents" and home.parent.name == "docs":
+        root = home.parent.parent
+    return home, root
+
+
 def locate(payload):
     """(home, repo root) for a payload's cwd, or None when the hook must stay silent.
 
@@ -2486,14 +3061,10 @@ def locate(payload):
     sprint's own worktree (GITOS_SPRINT_WORKTREE): that session is the sprint's orchestrator, its ledger is the
     worktree's, and its sprint files are in the main home (`sprint_home`).
     """
-    home = find_home(payload.get("cwd"))
-    if home is None:
+    found = _home_root(payload.get("cwd"))
+    if found is None:
         return None
-    root = home.parent
-    if home.name == "debug" and home.parent.name == "outputs":
-        root = home.parent.parent
-    elif home.name == "agents" and home.parent.name == "docs":
-        root = home.parent.parent
+    home, root = found
     if is_linked_worktree(root) and not own_sprint_worktree(root):
         return None
     return home, root
@@ -2645,8 +3216,9 @@ def stop_state(home, canary, sprint=False, sid="", orders=frozenset(), part="all
 def plain_notice(payload, home, root, message, clean):
     """WO-215. For a plain orchestrator window (managed and sprint windows have the context backstop): -> (key, text) or None. The rotation
     line while a rotation is due (`plain_measure`), once per compaction count and tenth of the window (the key carries both); else, when the
-    state is `clean` (nothing unresolved, no background task) and the reply says an order was resolved, a seam line once per order."""
-    if managed_role() or in_sprint():
+    state is `clean` (nothing unresolved, no background task) and the reply says an order was resolved, a seam line once per order.
+    Neither is said while the operator's `hold rotation` stands."""
+    if managed_role() or in_sprint() or plain_held_until(payload, root):
         return None
     count, tokens, window, source, due = plain_measure(payload, home, root)
     if due:
@@ -2655,7 +3227,8 @@ def plain_notice(payload, home, root, message, clean):
                 f"{count} compactions, and from compaction {ROTATE_DUE_AT} a rotation is due whatever the size ({size_text(tokens, window, source)})")
         return f"ctx:{tokens * 10 // window if over else 'due'}:{count}", (
             f"gitos compact_restore: {lead}: if you are the orchestrator, checkpoint RESUME.md now (with its `Background inventory` section), then "
-            f"{read_back_ask(home, Path(home) / RESUME_FILENAME, 'orchestrator')} Then offer the operator a fresh window in one line. Any other role ignores this.")
+            f"{read_back_ask(home, Path(home) / RESUME_FILENAME, 'orchestrator')} Then offer the operator a fresh window in one line, and say "
+            f"that typing `{HOLD_WORD}` exactly puts this off for 2 hours. Any other role ignores this.")
     m = SEAM_RE.search(re.sub(r"^\s*\[gitos[^\]]*\]", "", message)) if clean and not payload.get("background_tasks") else None
     if m:
         wo = (m.group(1) or m.group(2)).upper()
@@ -2796,6 +3369,8 @@ def stop_output(payload):
     """
     if not isinstance(payload, dict):
         return None
+    if foreign_payload(payload):
+        return None          # a `claude -p` inside a managed window: it takes no mark, is asked nothing and writes nothing for the window
     refusal = rotation_refusal_output(payload)          # a rotation signal written over live subagents or a missing inventory (also on a continuation)
     continuing, backstop = payload.get("stop_hook_active"), None
     # The context size, and past the budget a rotation without a compaction (WO-204). A managed window is only marked, so this runs at
@@ -2881,6 +3456,44 @@ def is_rotate_word(prompt):
     return isinstance(prompt, str) and prompt.strip().rstrip(".!").strip().lower() == ROTATE_WORD
 
 
+def is_hold_word(prompt):
+    """Whether a typed prompt is exactly `hold rotation` (case, surrounding space and one final . or ! aside)."""
+    return isinstance(prompt, str) and prompt.strip().rstrip(".!").strip().lower() == HOLD_WORD
+
+
+def _prompt_context(text):
+    return json.dumps({"hookSpecificOutput": {"hookEventName": PROMPT_EVENT, "additionalContext": "gitos compact_restore: " + text}}, ensure_ascii=False)
+
+
+def hold_reply(until):
+    """What the session is told when `hold rotation` was typed: `until` the hold's end, 0.0 when it could not be recorded."""
+    if not until:
+        return f"`{HOLD_WORD}` could not be recorded, so the rotation is not held. Reply with one short line saying so."
+    return (f"the rotation is held until {clock_text(until)} local time: none is asked for before then, and typing `{ROTATE_WORD}` ends the "
+            "hold. Reply with one short line saying so, with that time.")
+
+
+def plain_hold_output(payload):
+    """The `UserPromptSubmit` JSON for `hold rotation`, or the `rotate now` that lifts it, typed in a plain window; else None. Never in
+    a managed window (`managed_prompt_output`), a sprint or a linked worktree."""
+    if managed_role() or in_sprint() or not isinstance(payload, dict):
+        return None
+    hold = is_hold_word(payload.get("prompt"))
+    if not hold and not is_rotate_word(payload.get("prompt")):
+        return None
+    found, rot = project_home(payload, or_cwd=True), rotation()
+    if found is None or rot is None:
+        return None
+    session = payload.get("session_id")
+    path = plain_hold_path(found[1], session if isinstance(session, str) else "")
+    if hold:
+        return _prompt_context(hold_reply(rot.put_typed(path, time.time())))
+    stood = rot.typed_until(path, time.time())
+    with contextlib.suppress(OSError):
+        path.unlink()
+    return _prompt_context("the hold on this window's rotation is lifted. Reply with one short line saying so.") if stood else None
+
+
 def managed_prompt_output(payload):
     """The `UserPromptSubmit` JSON for a prompt typed in a managed window, or None for no output. Only the window whose GITOS_MANAGED_ROLE
     names the role is touched, and only its own flag: the operator typing `quiet` sets it (and the directive is given); any other typed
@@ -2889,15 +3502,24 @@ def managed_prompt_output(payload):
     role = managed_role()
     if not role or in_sprint() or not isinstance(payload, dict) or not isinstance(payload.get("prompt"), str):
         return None
-    found = locate(payload)
+    found = project_home(payload, or_cwd=True)
     if found is None:
         return None
     home = found[0]
     prompt = payload["prompt"]
+    note_prompt(home, role, payload)
+    if managed_driver_alive() and (foreign_session(home, role, payload.get("session_id")) or nested_run(home, role)):
+        return None
     if prompt.startswith(DRIVER_PROMPT) or is_inbound_message(prompt):
         quiet = is_quiet(home, role)                 # the driver's own prompt or another session's message: not the operator typing
     elif is_quiet_word(prompt):
         quiet = set_quiet(home, role, True, "operator said quiet")
+    elif is_hold_word(prompt):
+        if is_quiet(home, role):
+            set_quiet(home, role, False)             # the operator typed here: the window wakes, as for any typed prompt
+        if not managed_driver_alive():
+            return None
+        return _prompt_context(hold_reply(RotationGate.managed(home, role).grant_hold(time.time())))
     elif is_rotate_word(prompt):
         if is_quiet(home, role):
             set_quiet(home, role, False)             # the operator typed here: the window wakes, as for any typed prompt
@@ -2928,7 +3550,7 @@ def prompt_output(payload):
         line = None
     if line:
         deferred = f"{deferred}\n{line}" if deferred else line
-    out = managed_prompt_output(payload)
+    out = managed_prompt_output(payload) or plain_hold_output(payload)
     if deferred is None:
         return out
     if out is None:
@@ -3000,7 +3622,12 @@ def hook_command(stream):
                 sys.stdout.buffer.flush()
             return 0
         if isinstance(payload, dict) and payload.get("hook_event_name") == STOP_EVENT:
+            with contextlib.suppress(Exception):
+                clear_turn(payload)              # first, so that a turn end that fails below leaves no stamp
             text = stop_output(payload)
+            if text is None:                     # this hook continues nothing, so the turn may be over
+                with contextlib.suppress(Exception):
+                    stamp_turn(payload)
             line = status_line(payload)          # after it, so the count of this turn end's ask is the one shown
             if line is not None:
                 text = json.dumps({**(json.loads(text) if text else {}), "systemMessage": line}, ensure_ascii=False)
@@ -3078,7 +3705,7 @@ def ensure_hook(root, engine=None):
     stop_status, _ = engine.ensure_settings_hook(root, entry=hook_entry(STOP_EVENT),
                                                  matchers=STOP_MATCHERS)
     prompt_status, _ = engine.ensure_settings_hook(root, entry=hook_entry(PROMPT_EVENT), matchers=PROMPT_MATCHERS)
-    migrated = _widen_matcher(root, engine)
+    migrated = _widen_matcher(root, engine, EVENT, hook_entry(), OLD_MATCHERS, MATCHER)
     added = []
     if status != "present":
         added.append(detail)
@@ -3093,26 +3720,26 @@ def ensure_hook(root, engine=None):
     return ("created" if status == "created" else "appended"), ", ".join(added)
 
 
-def _widen_matcher(root, engine):
-    """Upgrade an older `compact` or `compact|clear` registration of THIS hook in place. -> True if changed.
+def _widen_matcher(root, engine, event, entry, old, new):
+    """Upgrade a registration of the hook `entry` on `event` from one of the `old` matchers to `new`, in place. -> True if changed.
 
     The engine's writer recognises an entry by its `args` and then leaves it alone, so an entry
-    registered before `clear` or `resume` existed would stay on its old matcher for ever. Rewriting its matcher here
+    registered under an earlier matcher would stay on it for ever. Rewriting its matcher here
     keeps it one entry firing once per event. If the old group also holds some other command, ours
-    is moved into a group of its own so that command's scope does not widen with it.
+    is moved into a group of its own so that command's scope does not widen with it. The dispatch
+    gate calls this too.
     """
     path = Path(root) / ".claude" / "settings.json"
     try:
         doc = json.loads(path.read_text(encoding="utf-8-sig"))
-        groups = doc["hooks"][EVENT]
+        groups = doc["hooks"][event]
     except (OSError, ValueError, KeyError, TypeError):
         return False
     if not isinstance(groups, list):
         return False
-    entry = hook_entry()
     changed, result = False, []
     for group in groups:
-        mine = isinstance(group, dict) and group.get("matcher") in OLD_MATCHERS \
+        mine = isinstance(group, dict) and group.get("matcher") in old \
             and isinstance(group.get("hooks"), list) \
             and [h for h in group["hooks"] if engine.same_hook(h, entry)]
         if not mine:
@@ -3122,12 +3749,12 @@ def _widen_matcher(root, engine):
         others = [h for h in group["hooks"] if h not in mine]
         if others:
             result.append({**group, "hooks": others})
-            result.append({"matcher": MATCHER, "hooks": mine})
+            result.append({"matcher": new, "hooks": mine})
         else:
-            result.append({**group, "matcher": MATCHER})
+            result.append({**group, "matcher": new})
     if not changed:
         return False
-    doc["hooks"][EVENT] = result
+    doc["hooks"][event] = result
     engine.write_json_atomic(path, doc)
     return True
 

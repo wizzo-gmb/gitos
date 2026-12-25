@@ -1,4 +1,4 @@
-"""A rotation never cuts off a live subagent (WO-200) or a running workflow: the signal, the deferral, the inventory and the plan.
+"""A rotation waits for live subagents (WO-200) and running workflows: the signal, the holds, the deferral, the inventory and the plan.
 
 SIGNAL. The client's own `Stop` payload carries `background_tasks`, the list of work still running when a turn ends: one
 entry per background subagent (`type` "subagent", with `agent_type`, `description`, `id`) and per background shell (`type`
@@ -6,12 +6,22 @@ entry per background subagent (`type` "subagent", with `agent_type`, `descriptio
 agents are not listed). It was probed on the installed client (the evidence is in WO-200's notes): a subagent is listed
 while it runs and gone from the next turn's payload once it handed back, and a shell the subagent started is listed apart. That
 list, read at every turn end and kept as a snapshot, is the one signal this module uses: no extra hook event, no transcript
-parsing. A payload with no `background_tasks` key (an older client) gives no signal, and nothing is then deferred or required.
+parsing. A payload with no `background_tasks` key (an older client) gives no signal: the checkpoint's subagent rows and the
+workflows last seen then stand in for it (`compact_restore.RotationGate.holding`), and no inventory row is required by count.
 
 FOUR KINDS. `subagent` holds a rotation up to a cap; a `workflow` holds it with no cap, since ending one loses its work (only
 `rotate now` typed in the window cuts it); a `watcher` (a background shell) does not; a `run` (a background shell whose command is
 the sprint driver or the local dispatcher) does not and is never restarted. All four are rows of the inventory the checkpoint
 carries (`## Background inventory`), so the next window can re-dispatch, restart or follow them.
+
+TWO MORE HOLDS, neither of them in that list. The operator's typed `hold rotation` (managed and plain windows) lasts HOLD_S from
+the last time it was typed. Uncommitted work in an open order's worktree is read from git; in a managed window it holds until
+`defer_max()` seconds after the last change of those files, in a sprint until it is committed or removed. A managed window is also
+held while the worktree list cannot be read.
+
+The managed driver's forced close (`gitos_supervisor.ManagedWindow`), which closes a window that never wrote its ROTATE, asks the same
+holds, and more strictly: a listed workflow holds whatever inventory row it has, a client that sends no `background_tasks` list is never
+closed this way, and neither is a window whose worktree list cannot be read, `rotate now` or not.
 
 Pure helpers over paths and text: the hook (`compact_restore.py`) and the two drivers call them. Nothing here launches anything.
 """
@@ -36,7 +46,8 @@ OVER = ("completed", "failed", "stopped", "killed", "cancelled", "canceled", "er
 EMPTY_CELLS = ("", "-", "--", "?", "tbd", "todo", "n/a", "none")
 DEFER_MAX_ENV = "GITOS_ROTATE_DEFER_MAX_S"       # the longest a rotation is held back for live subagents, in seconds
 DEFER_MAX_DEFAULT = 7200.0
-NUDGE_MAX = 2                                     # times the hook sends a session back to fix a refused inventory
+HOLD_S = 7200.0                                   # how long one typed `hold rotation` lasts, in seconds
+NUDGE_MAX = 2                                    # times the hook sends a session back to fix a refused inventory
 RUN_RE = re.compile(r"gitos-sprint\.py|local_dispatch\.py")
 ORDER_RE = re.compile(r"WO-\d+(?:/S\d+[a-z]?)?")
 HEADER_ALIASES = (("order", "order"), ("still valid", "still valid if"), ("valid", "still valid if"), ("last commit", "last commit"),
@@ -143,12 +154,12 @@ def hold(path, tasks: list, now: float, override: bool, cap: float, cut: bool = 
     if flows:
         _put(path, {**state, "first": state.get("first", now), "since": now, "ids": ids, "capped": False, "flowed": True})
         return True, [] if ids == state.get("ids") else [f"rotation deferred: {what}; no cap while a workflow runs"]
-    if not state:
-        _put(path, {"since": now, "ids": ids, "capped": False})
-        return True, [f"rotation deferred: {what}; cap {cap:g} s ({DEFER_MAX_ENV})"]
     if state.get("flowed"):             # the cap's clock starts at the first check that sees subagents alone
         _put(path, {**state, "ids": ids, "since": now, "capped": False, "flowed": False})
         return True, [f"rotation still deferred: {what}; cap {cap:g} s from now ({DEFER_MAX_ENV})"]
+    if "since" not in state:            # no record, or one a typed hold left without a clock
+        _put(path, {**state, "since": now, "ids": ids, "capped": False})
+        return True, [f"rotation deferred: {what}; cap {cap:g} s ({DEFER_MAX_ENV})"]
     if state.get("capped"):
         return False, []
     if now - float(state.get("since", now)) >= cap:
@@ -160,21 +171,85 @@ def hold(path, tasks: list, now: float, override: bool, cap: float, cut: bool = 
     return True, []
 
 
+# ------------------------------------------------------------------------------------------------------------- the operator's typed hold
+def typed_until(path, now: float) -> float:
+    """When the typed hold recorded at `path` ends, or 0.0 when none stands at `now`. A record that is there and cannot be read holds
+    HOLD_S from its file time: no answer is not the end of a hold."""
+    until = _json(path).get("until")
+    if not isinstance(until, (int, float)):
+        try:
+            until = Path(path).stat().st_mtime + HOLD_S
+        except OSError:
+            return 0.0
+    return float(until) if now < until else 0.0
+
+
+def put_typed(path, now: float) -> float:
+    """Record `hold rotation` typed at `now`; typed again it starts over. -> when it ends, or 0.0 when the record could not be written."""
+    _put(path, {"until": now + HOLD_S})
+    return now + HOLD_S if _json(path).get("until") == now + HOLD_S else 0.0
+
+
 # ---------------------------------------------------------------------------------------------------------------- uncommitted work (WO-224)
+def newest_change(path) -> "float | None":
+    """The newest change time of the changed or untracked files of the worktree at `path`, or None when git's status or a time cannot
+    be read. A file's own time does not say when it was moved, so a folder's time counts too: for a deleted path and a rename's source
+    the nearest existing folder's, for an untracked or added file that of the folder it is in."""
+    top = Path(path)
+    try:
+        cp = subprocess.run(["git", "--no-optional-locks", "-C", str(top), "-c", "core.longpaths=true", "status", "--porcelain", "-z", "-uall"],
+                            capture_output=True, timeout=20)
+        if cp.returncode != 0:
+            return None
+        fields = iter(cp.stdout.decode("utf-8", "surrogateescape").split("\0"))
+        newest = None
+        for entry in fields:
+            if len(entry) < 4:
+                continue
+            source = next(fields, "") if "R" in entry[:2] or "C" in entry[:2] else ""     # the second field: where it came from
+            target = top / entry[3:]
+            if "D" in entry[:2]:
+                while target != top and not os.path.lexists(target):
+                    target = target.parent
+            looked = [target]
+            if entry[:2] == "??" or "A" in entry[:2]:   # moved or copied in with its old time
+                looked.append(target.parent)
+            if "R" in entry[:2] and source:             # a copy leaves its source as it was
+                left = (top / source).parent
+                while left != top and not os.path.lexists(left):
+                    left = left.parent
+                looked.append(left)
+            for one in looked:
+                changed = os.lstat(one).st_mtime
+                newest = changed if newest is None else max(newest, changed)
+        return newest
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def _worktree():
+    """`worktree.py`, loaded from beside this file."""
+    spec = importlib.util.spec_from_file_location("_gitos_rg_worktree", Path(__file__).resolve().parent / "worktree.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
 def dirty_worktrees(root, home, sid="") -> list:
-    """The worktrees of open orders this window owns that hold uncommitted or untracked files: [{name, order, count}]. Read from git
+    """The worktrees of open orders this window owns that hold uncommitted or untracked files: [{name, order, count, changed}], `changed`
+    the newest change time of those files (`newest_change`; None when it cannot be read). Read from git
     (`worktree.inventory`), never from the `Stop` payload, so a missing or stale `background_tasks` list cannot hide them. A managed
     window (`sid` "") owns the worktrees of orders no live sprint claims; a sprint window owns those its own claim names; a sprint's
-    own worktree is no one's builder. Never raises: unreadable git gives []."""
+    own worktree is no one's builder. Never raises. -> None when the worktree list cannot be read (git fails, or `worktrees.json` is
+    not valid) and a linked worktree may be there, so that no answer is not read as no work; a folder outside git, and a repo with no
+    linked worktree, give []."""
+    wt = None
     try:
-        path = Path(__file__).resolve().parent / "worktree.py"
-        spec = importlib.util.spec_from_file_location("_gitos_rg_worktree", path)
-        wt = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(wt)
+        wt = _worktree()
         root = wt.root_for_home(home) if root is None else root
         inv = wt.inventory(root, home)
         if not inv:
-            return []
+            return _unlisted(wt, root)
         claims = wt.live_claims(wt.main_home(root, home), "")
         out = []
         for it in inv["items"]:
@@ -182,43 +257,101 @@ def dirty_worktrees(root, home, sid="") -> list:
                 continue
             claim = claims.get(it["nnn"], "")
             if (f'sprint "{sid}"' in claim) if sid else not claim:
-                out.append({"name": it["name"], "order": f"WO-{it['nnn']}", "count": int(it["dirty"])})
+                out.append({"name": it["name"], "order": f"WO-{it['nnn']}", "count": int(it["dirty"]), "changed": newest_change(it["path"])})
         return out
     except Exception:  # noqa: BLE001 -- a hold must never be what breaks a rotation check
-        return []
+        return _unlisted(wt, root) if wt is not None and root is not None else None
+
+
+def _unlisted(wt, root) -> "list | None":
+    """What `dirty_worktrees` gives when the inventory could not be read: [] where there is certainly no linked worktree (no git
+    checkout, or git lists the main one alone), else None."""
+    try:
+        top = Path(root).resolve()
+        if not any((p / ".git").exists() for p in (top, *top.parents)):
+            return []
+        listed = wt.git_ok(top, "worktree", "list", "--porcelain")
+        return [] if listed is not None and sum(ln.startswith("worktree ") for ln in listed.splitlines()) < 2 else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+UNLISTED = "unlisted worktrees"                       # the name of the item that stands for a worktree list nobody could read
+UNREAD = "the worktree list, which cannot be read"    # how a hold on that item begins (`held_by`)
+
+
+def unlisted(home) -> dict:
+    """The item that stands for a worktree list nobody could read. `fault` is what `worktree.py` says of `<home>/worktrees.json` when
+    that file is not valid, else ""."""
+    fault = ""
+    try:
+        wt = _worktree()
+        try:
+            wt.load_layout(home)
+        except wt.LayoutError as e:
+            fault = str(e)
+    except Exception:  # noqa: BLE001 -- the hold stands without the file's name
+        pass
+    return {"name": UNLISTED, "order": "", "count": None, "changed": None, "fault": fault}
+
+
+def is_unlisted(items: list) -> bool:
+    return [i["name"] for i in items] == [UNLISTED]
 
 
 def dirty_text(items: list) -> str:
     return ", ".join(f"{i['name']} ({i['count']} file(s))" for i in items[:6]) + (" ..." if len(items) > 6 else "")
 
 
-def dirty_hold(path, items: list, now: float, override: bool, cap: float) -> "tuple[bool, list, bool]":
-    """Whether uncommitted builder work holds a rotation now: -> (held, [log line], card). Unlike `hold` the cap does not end it: past
-    `cap` seconds the first check asks for one board card (`card` True, once per hold) and the hold stays. The operator's `rotate now`
-    (`override`) and a clean tree end it. `path` is the hold record (when it began, whether the card was asked for)."""
+def held_by(items: list) -> str:
+    """What a hold on `items` is said to be held by."""
+    if is_unlisted(items):
+        return UNREAD + (" (worktrees.json is not valid)" if items[0]["fault"] else "")
+    return f"uncommitted work in {dirty_text(items)}"
+
+
+def dirty_ends(items: list, now: float, cap: float) -> float:
+    """When a managed window's hold on this uncommitted work ends: `cap` seconds after the newest change of any of its files. A time
+    that could not be read counts as `now`."""
+    return max(now if i.get("changed") is None else i["changed"] for i in items) + cap
+
+
+def dirty_hold(path, items: list, now: float, override: bool, cap: float, release: bool = False) -> "tuple[bool, list, bool]":
+    """Whether uncommitted builder work holds a rotation now: -> (held, [log line], card). The operator's `rotate now` (`override`) and
+    a clean tree end the hold. With `release` (a managed window) it also ends `cap` seconds after the last change of those files
+    (`dirty_ends`), and the files are left as they are; without it (a sprint) the cap never ends it. A hold that still stands `cap`
+    seconds after it began asks for one board card (`card` True, once per hold). `path` is the hold record (when it began, whether the
+    card was asked for, or that it was released)."""
     path = Path(path)
     state = _json(path)
     if not items:
         if state:
             _drop(path)
-            return False, ["rotation hold over: the uncommitted work is committed or gone"], False
+            over = ("the worktree list can be read again" if state.get("names") == [UNLISTED] else
+                    "the uncommitted work is committed or gone")
+            return False, [f"rotation hold over: {over}"], False
         return False, [], False
-    what = dirty_text(items)
+    what = held_by(items)
     if override:
         _drop(path)
-        return False, [f"rotation hold overridden by rotate now: uncommitted work in {what}"], False
+        return False, [f"rotation hold overridden by rotate now: {what}"], False
     names = sorted(i["name"] for i in items)
-    if not state:
+    if release and now >= dirty_ends(items, now, cap):
+        if state.get("released"):
+            return False, [], False
+        _put(path, {"released": True, "names": names})
+        return False, [f"rotation goes ahead over {what}, unchanged for {cap:g} s or more; the files stay as they are"], False
+    if not state or state.get("released"):
         _put(path, {"since": now, "names": names, "carded": False})
-        return True, [f"rotation held: uncommitted work in {what}"], False
+        return True, [f"rotation held: {what}"], False
     lines = []
     if names != state.get("names"):
         state = {**state, "names": names}
         _put(path, state)
-        lines.append(f"rotation still held: uncommitted work in {what}")
+        lines.append(f"rotation still held: {what}")
     if not state.get("carded") and now - float(state.get("since", now)) >= cap:
         _put(path, {**state, "carded": True})
-        return True, lines + [f"rotation hold past {cap:g} s: uncommitted work in {what}; one board card, still held"], True
+        return True, lines + [f"rotation hold past {cap:g} s: {what}; one board card, still held"], True
     return True, lines, False
 
 
