@@ -6,7 +6,8 @@ Read this when a landing is verified and you adjudicate its notes (work-loop ste
 ## Adjudicate the notes (work-loop step 5)
 
 5. **Adjudicate the notes.** A landing shows itself; the operator does not have to tell you: the `Stop` hook reports an
-   order that has landed but is still open and, in one line, an open order or slice whose notes are filled and not
+   order that has landed but is still open (one with no `landed:` stamp naming a real commit, or any merged one in a named or
+   exclusive sprint) and, in one line, an open order or slice whose notes are filled and not
    adjudicated, and `worktree.py status` lists its merged worktree. After you verify the diff, read the Implementer notes;
    ACCEPT each, DEFER it (→ a new or parked work-order; a loose end last) or REJECT it (one-line reason: already known,
    not durable, incorrect or out of scope), and **write it down** as a `### Adjudication` block under the notes: one
@@ -60,7 +61,8 @@ Read this when a landing is verified and you adjudicate its notes (work-loop ste
    sees no leftover. Never stage a worktree path. On the merged result run `python <skill>/scripts/upkeep.py merge-check --base <sha> --record`
    (`worktree.py land` does it for a sprint). `<sha>` is the main branch's commit from before the merge (`git rev-parse HEAD`,
    taken before you merge); named as `<main>` while on main, the comparison is empty. A key `<sha>` does not hold, minted twice
-   with different text, refuses the merge, and a lesson whose tests or files the diff touches is flagged for an independent review. For a
+   with different text, refuses the merge, and a lesson whose tests or files the diff touches is flagged for an independent review.
+   It also prints `re-read <page>` for each brain page whose `rests_on` names a changed file: read those pages before you resolve. For a
    single-file order, add `landed: <sha>` (the merge commit) to its front matter at the merge, so the board shows it as
    awaiting accept.
    *Gate:* **nothing is committed before steps 4–5 pass** — no commit of an unverified or
@@ -87,11 +89,16 @@ Read this when a landing is verified and you adjudicate its notes (work-loop ste
    owner's text, then a re-dispatch of the implementer, then `action-done ID`. Close one you will not honour with
    `action-done ID --rejected "<reason>"`; the owner reads the reason. An order with `pending:` has no Accept (it shows
    what it is owed); the canary names one awaiting more than 3 days (`awaiting-stale`, advisory).
-   **Sort each `### Durable facts` item** (judgment, one sentence in the adjudication): a code comment where the fact
-   lives (most), the tool's reference doc, a brain page only if it passes the write test, or nowhere.
-   Write a decision page on a non-trivial choice only when it passes the write test and the order does not already record the why,
-   **update `<home>/RESUME.md` in place** (retire the order's `## Owed` record), regenerate the brain index and run `brain_lint` + `canary.py`,
-   reflection-pass the forward-positive invariant.
+   **Sort three things together, at close** (judgment, one sentence each in the adjudication): each `### Durable facts`
+   item, the owner rulings that bind later work, and the RESUME notes tied to the order. Ask which page the order
+   overturned, and change it (`references/brain-schema.md` §5). Each goes to a code comment where the fact lives (most),
+   the tool's reference doc, a brain page only if it passes the write test (a resolved order is not a home, §1), or
+   nowhere. Sort before the order's `## Owed` record is retired.
+   **Answer the brain question in the `### Adjudication` block, every order:** `→ brain: <page>` for each page you
+   changed, or `→ brain: none (read: <pages, or none>)`. Change a named page in the same commit that resolves the order.
+   Write a decision page on a non-trivial choice only when it passes the write test,
+   **update `<home>/RESUME.md` in place** (retire the order's `## Owed` record; on `## Notes (live)`, the same edit leaves no note
+   tied to it: `resume-note-ended`), regenerate the brain index and run `brain_lint` + `canary.py`.
    **Cut what is settled.** Once every note in an order or slice has its line and a commit holds the file, delete worker
    notes (keep *Durable facts*, the model/outcome entry and `### Adjudication`), pasted output and superseded revisions;
    write `Full text: <sha>`. First file any operator words that bind later work on the standing rules or a topic page.
@@ -101,8 +108,8 @@ Read this when a landing is verified and you adjudicate its notes (work-loop ste
    on — no work-order is resolved while the canary is red (fix the finding first — normal work;
    this gate joins verify-before-commit). **Resolving includes RESUME:** run the canary *after* the
    order moves to `resolved/` and the board is regenerated, and commit only on CLEAN. A resolution
-   that skipped RESUME shows as `resume-stale` in that run, and an order merged but still open
-   shows as `order-landed-not-resolved`, so the miss is caught in the same step. The check cannot see a
+   that skipped RESUME shows as `resume-stale` in that run, and an order merged but still open, with no `landed:`
+   stamp naming a real commit or inside a sprint, shows as `order-landed-not-resolved`, so the miss is caught in the same step. The check cannot see a
    RESUME refreshed within the last five minutes (its slack), so the habit still has to hold.
 
 ## INDEX lifecycle

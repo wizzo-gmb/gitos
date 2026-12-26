@@ -34,8 +34,13 @@ data, logs) stay the diagnostic role's judgment territory.
 worktree: `new NNN` makes `<parent>/<repo name>.worktrees/wo-NNN` (outside the repo tree) on branch `wo-NNN` from the current `HEAD`,
 `reap NNN` / `reap --merged` removes a merged, clean one (merged into HEAD, the default branch or a declared integration branch; git's own refusals are the safety; never
 `--force` or `unlock`, except that a removal git refuses over a long path is retried once with `core.longpaths=true` and `--force` after the worktree reads clean there, any leftover directory is removed through the Windows extended-length prefix and each fallback is printed), `status` classes each as in flight / reapable / abandoned / dirty. The
-canary reports `worktree-reapable` and `worktree-abandoned` leftovers; it never deletes.
-The `loose-ends` category (report-only) flags a parked work-order with no `trigger:`, a list that is no longer rare (advisory `loose-ends-last-resort`: more than 3 open rows or one older than 14 days), resolved orders whose notes were never adjudicated, and a malformed, oversized or stale loose-ends list. That list (`<home>/loose-ends.md`, created by the first `scripts/loose_ends.py add`) holds the loose ends, the last resort for a finding that is out of an order's scope; the drain ("drain the loose ends") empties it, moving each proposed item to the pile (`<home>/drain/pending/`), and nothing leaves the list or the pile without the orchestrator's or the operator's decision. A pending proposal undecided for 14 days, or more than 20 pending, is `drain-stale`. An item accepted into an order is a `proposed` slice with `origin:` naming it (`drain accept ID --work-order NNN --slice NAME`); a resolved order still holding an old open carried box is `carried-open`.
+canary reports `worktree-reapable` and `worktree-abandoned` leftovers; it never deletes. A reap keeps a branch that no holder has
+(the main branch, or the sprint branch for a reap run in that sprint's tree) and says so. No reap takes a sprint's worktree:
+`sprint-worktree-left` names one with no running sprint and the command that previews it (`worktree.py sprints <id>`), and one goes
+only by `worktree.py sprints remove`, for an id its owner named after seeing the preview (`references/sprint.md`).
+The `loose-ends` category also asks the brain question, in a home with `brain/wiki`, of every resolved order `released` at v1.13 or later (earlier ones are exempt). `order-brain-line-missing`: no `→ brain: <page>` or `→ brain: none (read: <pages, or none>)` line (`->` also reads) inside an `### Adjudication` or `## Adjudication` block, in any file of a folder order. `order-brain-page-unchanged`: while the resolved order is uncommitted, a page the line names does not exist or does not differ from HEAD (a new page counts; where git cannot tell or ignores the brain, only existence is asked). After the commit no page is checked.
+
+The `loose-ends` category (report-only) flags a parked work-order with no `trigger:`, a list that is no longer rare (advisory `loose-ends-last-resort`: more than 3 open rows or one older than 14 days), resolved orders whose notes were never adjudicated (`order-notes-unadjudicated`: an order stamped v44 or later, or one with no version stamp numbered above the lowest-numbered such order; older unstamped orders are exempt, and a `## Adjudication` section of its own counts as well as a `### Adjudication` block), and a malformed, oversized or stale loose-ends list. That list (`<home>/loose-ends.md`, created by the first `scripts/loose_ends.py add`) holds the loose ends, the last resort for a finding that is out of an order's scope; the drain ("drain the loose ends") empties it, moving each proposed item to the pile (`<home>/drain/pending/`), and nothing leaves the list or the pile without the orchestrator's or the operator's decision. A pending proposal undecided for 14 days, or more than 20 pending, is `drain-stale`. An item accepted into an order is a `proposed` slice with `origin:` naming it (`drain accept ID --work-order NNN --slice NAME`); a resolved order still holding an old open carried box is `carried-open`.
 
 ## Advisory findings, and no descoping
 
@@ -48,7 +53,7 @@ home-relative path) that the branch being landed did not change is the main bran
 for resolution. If a convention of the engine does not fit a healthy repo, file a work-order that teaches
 the canary the shape.
 
-**`unrouted-dispatch` (advisory).** Counts the `Agent` dispatches of the last 7 days that set no `model` or no `effort` (a `fork` is skipped), read from this repo's session logs: its own log folder, plus sessions started in a parent or child folder whose records show a `cwd` inside the repo (the rule `harness.py audit` uses). It reports the count, the latest three (session, time, description) and the remedy. It is the backstop for a session that did not load the repo's dispatch-guard hook, and is silent when there are none. The owner board's canary line shows the count beside the finding total.
+**`unrouted-dispatch` (advisory).** Counts the `Agent` dispatches of the last 7 days that set no `model` or no `effort` (a `fork` is skipped, and a call the dispatch guard refused is not counted), read from this repo's session logs: its own log folder, plus sessions started in a parent or child folder whose records show a `cwd` inside the repo (the rule `harness.py audit` uses). It reports the count, the latest three (session, time, description) and the remedy. It is the backstop for a session that did not load the repo's dispatch-guard hook, and is silent when there are none. The owner board's canary line shows the count beside the finding total.
 
 **`awaiting-stale` (advisory).** An open order that has landed (a `landed:` stamp, or every slice landed), owes nothing and has waited more than 3 days for the owner's accept, counted from the `landed:` commit date or the newest commit on its slice files. It names the order and the days and points at the board's *Awaiting accept* list. Informational.
 
@@ -69,6 +74,15 @@ the canary the shape.
 **`startup-budget` (advisory).** A file of a role's start-up manifest over its budget in characters: the core `standing-rules.md` page and the brain index (10000 each). A RESUME is judged by `resume-oversized`, and a core rules page that `rules-page-oversized` already names is not named twice. The remedy is the consolidation pass (`references/orchestrator/checkpoint.md`, *Start-up files*).
 
 **`rule-review-due` (advisory).** A line of a standing-rules page with `review: YYYY-MM-DD` (also `review by`, `review date`) earlier than today. A rule with no date is never flagged, and neither is a line tagged `cardinal`.
+
+**Notes that live with their work (orchestrator RESUME on `## Notes (live)` only; the rule: `assets/RESUME.md.tmpl`).**
+`resume-note-shape` **gates**: in that section, prose that is no bullet, a note with no ending `until: [<id>] done` or
+`until: YYYY-MM-DD` (a memory-keeper entry with an `end:` field needs none), a date more than 60 days ahead, over 400 characters, a
+ninth note on one id or an eleventh dated one; a `###` heading stays inside the section. `resume-note-ended`: a note's id is not a
+record under `## Owed` (**gates**), or its date has passed (advisory). On such a file `resume-standing-rule` skips a note with a
+valid ending, `resume-oversized` counts neither `## Owed` nor `## Notes (live)`, a `resume-line-oversized` line outside those two
+that is no table row **gates**, and `resume-notes-over-cap` and `resume-note-no-until` do not apply. Every other RESUME, the side
+assessor's included, is judged as below.
 
 **`resume-note-no-until` (advisory, both RESUMEs).** Each short-term note ends in a checkable `until` (`- <note> — until: WO-155 lands`, a date or an event; `until: later` is not one). No *until*, no note: at every checkpoint a note is kept, promoted or deleted, and an *until* is what lets the next checkpoint decide.
 
@@ -106,7 +120,8 @@ compaction count (compaction only), this repo's federation heartbeat and one lin
 board (`owner board: N open owner action(s) ...`; on a `resume` that line is all it prints). The `board` category adds the
 advisory `owner-action-open` for an owner action left open more than 15 minutes (order, kind, age; fix: `board.py actions`,
 apply, `action-done`). A `Stop` entry of the same hook
-asks once when a work-order has landed unresolved, an implementer's notes wait for adjudication, an answered board card is still
+asks once when a work-order has landed unresolved (merged, still open and with no `landed:` stamp naming a real commit; in a sprint's session
+any merged one; a stamped order awaits the owner's accept and `awaiting-stale` reminds), an implementer's notes wait for adjudication, an answered board card is still
 open or an owner action is still open (the board's read-only `summary` and `open_owner_actions`, hub-routed homes by their tab; the same
 one line rides every `UserPromptSubmit` until the card is closed with `board.py close` and the action with `action-done`), or `RESUME.md`
 is behind the ledger, and only after an orchestrator-marked reply. Claude Code only, and hooks can be switched off (`disableAllHooks`), so it is

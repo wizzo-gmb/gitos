@@ -1451,7 +1451,7 @@ def record_dispatch(home: Path, tier: str, label: str) -> bool:
         spec = importlib.util.spec_from_file_location("_gitos_local_guard", here() / "dispatch_guard.py")
         guard = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(guard)
-        path = guard.log_path(Path(home).resolve().parent)
+        path = guard.log_path(root_for_home(home))
         lines = path.read_text(encoding="utf-8", errors="replace").splitlines() if path.is_file() else []
         lines.append(json.dumps({"ts": time.time(), "session": "local", "model": "local", "effort": "local",
                                  "subagent_type": "gitos-implementer", "local": True, "tier": tier, "order": label}))

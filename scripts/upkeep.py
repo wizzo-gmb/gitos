@@ -300,10 +300,16 @@ def lesson_pages(home: Path, cfg: dict) -> list:
     return out
 
 
+def elastic(s: Store) -> bool:
+    """A RESUME on `## Notes (live)`: it grows with the work, so it has no size budget and no share in the role totals and growth."""
+    return s.label == "RESUME.md" and canary().resume_adopted(s.text)
+
+
 def role_stores(home: Path, role: str, claude_dir: Path, cfg: dict) -> list:
     """The stores a role reads at start, existing ones only. The orchestrator's and the assessor's come from canary's
     STARTUP_MANIFEST (the globs; the budgets are this tool's config); the rest is this tool's manifest. Never a settings file."""
-    cn, root, out = canary(), home.parent, []
+    cn, out = canary(), []
+    root = cn.repo_root(home.resolve())
 
     def put(path: Path, kind: str, budget=None, rules=False, startup=True):
         if startup:
@@ -507,7 +513,7 @@ def check_stores(stores: list, ctx: Ctx, refs: tuple, role_totals: dict, history
         lines = s.text.splitlines()
         if s.kind == "working":
             keyed = {e.line: e for e in internal if e.store == s.label}
-            for n in sorted({n for n, _ in cn.resume_rule_lines(s.text) + cn.resume_rules_section_lines(s.text)}):
+            for n in sorted({n for n, _ in cn.resume_rule_lines(s.text, elastic(s), today) + cn.resume_rules_section_lines(s.text)}):
                 if not (n in keyed and keyed[n].tier == "directive"):
                     findings.append(F("misplaced", "mechanical", store=s.label, line=n, detail=f"{s.label}:{n} states a rule in a working "
                                       f"store -> it belongs in a semantic store (a keyed entry), and RESUME points at it", reason="rule"))
@@ -526,7 +532,7 @@ def check_stores(stores: list, ctx: Ctx, refs: tuple, role_totals: dict, history
                         and (raw.startswith(("- **", "* **")) or cn.RESUME_RULE_RE.search(raw))):
                     findings.append(F("unkeyed", "card", store=s.label, line=n, detail=f"{s.label}:{n} is a rule with no key -> it needs "
                                       f"`[key]` and its fields: {raw.strip()[:80]}"))
-        if s.budget and len(s.text) > s.budget:
+        if s.budget and len(s.text) > s.budget and not elastic(s):
             findings.append(F("over-budget", "advisory", store=s.label, detail=f"{s.label} is {len(s.text)} characters, over {s.budget}",
                               chars=len(s.text), budget=s.budget))
         # a line of state is judged by length; a rules page's long lines already stand (`add` refuses a new one), prose is never judged
@@ -634,6 +640,7 @@ def run_check(home: Path, roles=ROLES, claude_dir: "Path | None" = None, refs_di
             if s.path not in cache:
                 cache[s.path] = read_store(s)
         totals[r] = sum(len(cache[s.path].text) for s in rs if s.startup)
+        totals[r] -= sum(len(cache[s.path].text) for s in rs if elastic(cache[s.path]))
         ondemand[r] = sum(len(cache[s.path].text) for s in rs if not s.startup)
     stores = list(cache.values())
     refs = engine_refs(refs_dir or HERE.parent / "references")
@@ -709,7 +716,7 @@ def insert_entry(text: str, line: str, cn) -> str:
     last = max((i for i, ln in enumerate(lines) if parse_entry(ln, "", 0, "")), default=None)
     if last is None:
         for i, ln in enumerate(lines):
-            if cn.RESUME_NOTES_HEADING_RE.match(ln.strip()):
+            if cn.RESUME_NOTES_HEADING_RE.match(ln.strip()) or cn.RESUME_LIVE_HEADING_RE.match(ln):
                 j = i + 1
                 while j < len(lines) and not lines[j].lstrip().startswith(("#", "---")):
                     j += 1
@@ -747,7 +754,7 @@ def cmd_add(a: argparse.Namespace, home: Path) -> int:
         path = Path(a.store) if Path(a.store).is_absolute() else home / a.store
     else:
         path = home / "RESUME.md" if a.tier == "directive" else (canary().rules_pages(home)[0] or home / "none")
-    root = home.parent.resolve()
+    root = canary().repo_root(home.resolve())
     if root not in path.resolve().parents or not path.is_file():
         print(f"REFUSED (nothing written): the store {path} is not an existing file of this repo (pass --store; a harness memory file "
               f"and the global CLAUDE.md are read-only)")
@@ -1826,6 +1833,25 @@ def flag_landing(home: Path, base: str, head: str, claude_dir: Path, refs_dir: P
     return hits, None
 
 
+def reread_pages(home: Path, base: str, head: str) -> list:
+    """-> [(page, files)]: the brain pages whose `rests_on` names a file the diff base...head changed (a named directory covers its
+    files; `#anchor` ignored; commit ids and superseded pages skipped). Read only; nothing when git cannot say what changed."""
+    changed = changed_files(home, base, head)
+    if not changed:
+        return []
+    lint = _sibling("_gitos_brain_lint_for_upkeep", "brain_lint.py")
+    out = []
+    for path in sorted((home / "brain" / "wiki").rglob("*.md")):
+        page = lint.parse_page(path, path.parent.name)
+        if page.fm.get("status", "").strip() == "superseded":
+            continue
+        refs = [r.split("#")[0].rstrip("/") for r in lint.fm_list(page.fm.get("rests_on", "")) if not lint.COMMIT.match(r)]
+        touched = sorted(f for f in changed if any(r and (f == r or f.startswith(r + "/")) for r in refs))
+        if touched:
+            out.append((path.relative_to(home).as_posix(), touched))
+    return out
+
+
 def review_lesson(home: Path, key: str, by: str, today: date) -> tuple:
     """Record the independent review of a flagged lesson. -> (ok, one line)."""
     doc = read_flags(home)
@@ -2036,6 +2062,8 @@ def cmd_merge_check(a, home: Path, today: date) -> int:
               f"(`upkeep.py review {h['key']} --by <who>`)" + ("; flag recorded" if a.record and not clashes else ""))
     if problem:
         print(f"upkeep merge-check: {problem}")
+    for page, files in reread_pages(home, a.base, a.head):
+        print(f"upkeep merge-check: re-read {page} (rests on {', '.join(files)})")
     if clashes:
         print(f"upkeep merge-check: REFUSED: {len(clashes)} key clash(es): give one side another key (or the same text), then land again")
         return 1

@@ -47,7 +47,8 @@ A named sprint runs in its own git worktree, `<repo>.worktrees/sprint-<id>` on b
 (`main`, else `master`, else the branch the checkout is on); its session starts there and its order merges land on that branch. The
 claims, `sprint/<id>/`, the log, the page and the board stay in the main checkout's home (the session gets it as GITOS_SPRINT_HOME).
 When the sprint ends the worktree and branch are removed if the branch is in the main branch and the worktree is clean, else both are
-left and STATE.md says so. Every removal of a sprint worktree (that one, and the clean-up of a failed creation) first unlinks the
+left and STATE.md says so. The branch is deleted only when `main` or `master` holds it; in a repo with neither it stays, and STATE.md
+says so. Every removal of a sprint worktree (that one, and the clean-up of a failed creation) first unlinks the
 links in it that point outside it (`remove_guarded`, `worktree.py`'s link guard). The exclusive sprint runs in the main checkout, as always.
 A driver that exits on any path it controls (a signal, an error, a Ctrl-C) ends its session's process tree first; one killed hard cannot,
 so the session's own hooks (`compact_restore.py`, `slice_guard.py`) notice the driver pid is gone and end the session at their next run.
@@ -373,11 +374,12 @@ def unmark_exclusive(home: Path) -> list:
 
 
 # ------------------------------------------------------------------------------------------------ the sprint worktree
-def run_git_once(root, *argv: str, timeout: float = 30) -> tuple:
-    """`git -C root ...` once -> (return code, stdout, stderr); the code is None when git is absent or times out."""
+def run_git_once(root, *argv: str, timeout: float = 30, stdin: "str | None" = None) -> tuple:
+    """`git -C root ...` once -> (return code, stdout, stderr); the code is None when git is absent or times out. `stdin`: text to
+    feed it."""
     try:
         cp = subprocess.run(["git", "-C", str(root), *argv], capture_output=True, text=True, encoding="utf-8", errors="replace",
-                            timeout=timeout)
+                            timeout=timeout, input=stdin)
     except (OSError, subprocess.SubprocessError):
         return None, "", ""
     return cp.returncode, cp.stdout, cp.stderr
@@ -388,13 +390,14 @@ def git_busy(err: str) -> bool:
     return bool(GIT_BUSY_RE.search(err or ""))
 
 
-def run_git(root, *argv: str, timeout: float = 30, between=None) -> tuple:
+def run_git(root, *argv: str, timeout: float = 30, between=None, stdin: "str | None" = None) -> tuple:
     """`git -C root ...` -> (return code, stdout, stderr); the code is None when git is absent or times out. Run again (`GIT_TRIES`
     attempts, a doubling wait from 50 ms to 1 s, jittered) while git's complaint is `git_busy`: sprints started or ended at the same
     moment share one repo, and git does not wait for the other's lock or half-made file itself. `between()` runs before each new
     attempt (to clear what the refused one left). Any other failure, and the last busy one, is the answer."""
+    fed = {} if stdin is None else {"stdin": stdin}
     for attempt in range(GIT_TRIES):
-        rc, out, err = run_git_once(root, *argv, timeout=timeout)
+        rc, out, err = run_git_once(root, *argv, timeout=timeout, **fed)
         if rc in (0, None) or attempt == GIT_TRIES - 1 or not git_busy(err):
             return rc, out, err
         time.sleep(min(0.05 * 2 ** attempt, 1.0) + random.uniform(0, 0.05))
@@ -404,7 +407,8 @@ def run_git(root, *argv: str, timeout: float = 30, between=None) -> tuple:
 
 def main_branch(root) -> str:
     """The main branch of the repo at `root`, read as `worktree.py` reads its default branch (`_merge_targets`): `main`, else
-    `master`, else (neither exists) the branch the checkout is on. "" when there is none (a detached HEAD)."""
+    `master`, else (neither exists) the branch the checkout is on. "" when there is none (a detached HEAD). That last answer is
+    where a sprint starts from; no branch is deleted on it (`worktree.delete_branch_in_main` takes `main` or `master` only)."""
     for name in ("main", "master"):
         if run_git(root, "rev-parse", "--verify", "-q", f"refs/heads/{name}")[0] == 0:
             return name
@@ -563,23 +567,68 @@ def keep_worktree_archive(root: Path, path: Path, home: Path) -> str:
     return ""
 
 
+def repository_inside(path: Path) -> str:
+    """The first thing shaped like a repository below `path`, relative to it, "" when there is none: a `.git` of any kind, or a folder
+    holding `HEAD`, `objects` and `refs` (a bare repository). The tree's own root `.git` does not count and no link is followed.
+    OSError when a folder cannot be listed."""
+    import worktree
+    top = str(path)
+    bare = {os.path.normcase(n) for n in ("HEAD", "objects", "refs")}
+    stack = [top]
+    while stack:
+        cur = stack.pop()
+        with os.scandir(worktree._ext(cur)) as it:
+            names = [e.name for e in it]
+        if cur != top and bare <= {os.path.normcase(n) for n in names}:
+            return Path(cur).relative_to(top).as_posix()
+        for name in names:
+            full = os.path.join(cur, name)
+            if os.path.normcase(name) == ".git":
+                if cur != top:
+                    return Path(full).relative_to(top).as_posix()
+            elif not worktree._link_kind(worktree._ext(full)) and os.path.isdir(worktree._ext(full)):
+                stack.append(full)
+    return ""
+
+
 def remove_worktree(root: Path, path: Path, branch: str, home: "Path | None" = None) -> str:
-    """Remove a finished sprint's worktree and branch when that loses nothing: the branch is in the main branch (landed, or never
-    moved), the worktree has no uncommitted or untracked file and its own `worktree-archive/` (given the main `home`) is copied to
-    the main home first. -> "" when both are gone, else why they were left."""
+    """Remove a finished sprint's worktree and branch when that loses nothing: the tree's HEAD is the sprint branch, the branch is in
+    the main branch (landed, or never moved), the worktree has no uncommitted or untracked file, no other worktree or repository lies
+    inside it and its own `worktree-archive/` (given the main `home`) is copied to the main home first. A reading that fails keeps
+    the tree. The branch goes only when `main` or `master` holds it (`worktree.delete_branch_in_main`): in a repo with
+    neither it is kept. -> "" when both are gone, else why one or both were left."""
+    import worktree
     base = main_branch(root)
     if not base:
         return "there is no main branch to compare the sprint branch with"
-    rc, out, err = run_git(path, "status", "--porcelain")
+    rc, out, err = run_git(path, "status", "--porcelain", "--untracked-files=normal")      # a config of `no` would hide them
     if rc != 0:
         return f"git could not read the worktree's state ({plain_line(err)[:120]})"
     if out.strip():
         return f"the worktree has {len([x for x in out.splitlines() if x.strip()])} uncommitted or untracked path(s)"
-    rc, out, _ = run_git(root, "rev-list", "--count", f"{base}..{branch}")
+    rc, out, _ = run_git(root, "rev-list", "--count", f"refs/heads/{base}..refs/heads/{branch}")
     if rc != 0:
         return f"git could not compare {branch} with {base}"
     if out.strip() != "0":
         return f"{branch} has {out.strip()} commit(s) that {base} does not (they have not landed)"
+    rc, out, err = run_git(path, "symbolic-ref", "-q", "HEAD")          # 1: detached. On the branch, HEAD's commit is the one above
+    if rc not in (0, 1):
+        return f"git could not read the worktree's HEAD ({plain_line(err)[:120]})"
+    if out.strip() != f"refs/heads/{branch}":
+        at = f"on {out.strip()}" if out.strip() else "detached"
+        return f"the worktree's HEAD is {at}, not on {branch}: what was committed there may be on no branch"
+    entries = worktree._entries(root)
+    if entries is None:
+        return "git could not list the worktrees, so one inside this tree is not ruled out"
+    try:
+        nested = [e["path"] for e in entries if worktree._under(e["path"], path) not in (None, ".")]
+        if nested:
+            return f"another worktree lies inside it and would be deleted with it: {', '.join(nested)}"
+        repo = repository_inside(path)
+    except OSError as e:
+        return f"a folder in the worktree could not be read, so a repository inside it is not ruled out ({plain_line(str(e))[:160]})"
+    if repo:
+        return f"a repository, or something shaped like one, lies inside it and would be deleted with it: {repo}"
     if home is not None:
         why = keep_worktree_archive(root, path, home)
         if why:
@@ -587,8 +636,10 @@ def remove_worktree(root: Path, path: Path, branch: str, home: "Path | None" = N
     why = remove_guarded(root, path)
     if why:
         return why
-    rc, _, err = run_git(root, "branch", "-D", branch)
-    return "" if rc == 0 else f"the worktree is gone but the branch could not be deleted ({plain_line(err)[:160]})"
+    why, failed = worktree.delete_branch_in_main(root, branch, run=run_git)
+    if not why:
+        return ""
+    return f"the worktree is gone but the branch {'could not be deleted' if failed else 'is kept'} ({plain_line(why)[:240]})"
 
 
 def prune_empty_folders(root: Path, path: Path) -> None:
@@ -2147,14 +2198,17 @@ class Sprint:
             why = f"cleanup failed ({type(e).__name__}: {e})"
         prune_empty_folders(self.root, path)
         if why:
-            msg = f"worktree {path} and branch {branch} left in place: {plain_line(why)}"
+            gone = not Path(path).exists()                # the worktree went and only its branch stayed
+            msg = (f"branch {branch} left in place: {plain_line(why)}" if gone else
+                   f"worktree {path} and branch {branch} left in place: {plain_line(why)}")
             try:
                 slog.add_record(self.home, "note", msg, sid=self.sid)
             except OSError:
                 pass
-            put_note(self.home, WORKTREE_LEFT_MARK, f"{WORKTREE_LEFT_MARK}\n- **Sprint worktree left:** {plain_line(msg)}. Land what it holds "
-                     "(worktree.py land) or discard it, then remove the worktree and the branch (remove any junction in it "
-                     "first: git deletes through one).\n", msg, self.sid)
+            note = (f"**Sprint branch left:** {plain_line(msg)}. Delete it once you have seen that nothing on it is wanted.\n" if gone
+                    else f"**Sprint worktree left:** {plain_line(msg)}. Land what it holds (worktree.py land) or discard it, then "
+                         f"remove it by name: `worktree.py sprints {self.sid}` shows what it holds and the command that removes it.\n")
+            put_note(self.home, WORKTREE_LEFT_MARK, f"{WORKTREE_LEFT_MARK}\n- {note}", msg, self.sid)
             self.ops.say(f"sprint: {msg}")
         else:
             self.worktree = None

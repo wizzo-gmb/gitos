@@ -155,7 +155,7 @@ Exit 3 (server down): one line and the offer of a normal dispatch, never a silen
 
 ## Optional model optimization
 
-**Optional model optimization.** During the state read, inspect
+**Optional model optimization.** Before the first dispatch, inspect
 `<home>/model-optimization.json` only if present. Absent/disabled → no optimization
 helper, discovery, reporting, or learning. Enabled → initialize/resume its explicit
 session identity and observed model/effort baseline per

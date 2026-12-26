@@ -63,7 +63,7 @@ digraph route {
 
   detect -> inception   [label="no (.gitos/, .pipeline/, outputs/debug/ all absent)"];
   inception -> brain -> handoff -> orchestrator;
-  detect -> intent      [label="yes — read INDEX + handoff + brain/wiki/index"];
+  detect -> intent      [label="yes — read INDEX + RESUME + brain/wiki/index"];
   intent [shape=diamond, label="operator intent?"];
   implementer [shape=box];
   intent -> orchestrator [label="build / drive / plan / 'what next'"];
@@ -89,9 +89,10 @@ Detection procedure (deterministic, in order):
    it; it names the home and default role.
 5. else → **uninitialized** → Inception.
 
-On an initialized repo, before acting, read `<home>/INDEX.md` (work state),
-`<home>/HANDOFF.md` (the birth record, once), and — if a brain exists —
-`<home>/brain/wiki/index.md` (knowledge state). Then route on intent.
+On an initialized repo, before acting, read `<home>/INDEX.md` (work state), `<home>/RESUME.md` (where the last
+window left off) and — if a brain exists — `<home>/brain/wiki/index.md` (knowledge state). Read `<home>/HANDOFF.md`
+(the birth record) only while `<home>/work-orders/resolved/` holds no order, and again before writing acceptance
+criteria or touching hold-out data (the assessor reads what its brief lists). Then route on intent.
 
 **Assessor entry.** "Assess this project", "is this the right work?", "judge the direction", "is the beta scope right?" in
 a fresh window is the **Assessor**, not the orchestrator and not the diagnostic. "Audit this", "find bugs", "investigate" is
@@ -109,33 +110,6 @@ brain page it cites), **plan first → then execute**, edit **only** its `## Pro
 fill its `## Implementer notes`. The orchestrator is the *persistent* window that coordinates; an
 implementer window lands one order and returns. Full brief: `references/roles/implementer.md`.
 
-## Role: Inception (one-time)
-
-Bootstrap an uninitialized repo. Briefly: run a short interview (project identity,
-acceptance criteria, hold-out discipline, outcome definition, production target y/n,
-predecessor lessons, **brain ingest depth**), run `scripts/scaffold.py` to lay the
-`.gitos/` tree + the brain, **seed the brain** at the chosen depth (minimal /
-moderate / aggressive), fill `HANDOFF.md`, ensure version control (auto-init git if
-absent, after reporting intent), then hand control to the orchestrator in the same
-session. It does NOT write application source. Full procedure:
-`references/roles/inception.md`.
-
-## Role: Orchestrator (ongoing — the persistent coordinator)
-
-The agent that works *with* the operator and coordinates the work. Each session it reads
-the handoff (once), `INDEX.md`, and the brain. It owns the five INDEX sections + the
-work-order lifecycle; authors forward work-orders; invokes the diagnostic finder for
-evidence; dispatches + verifies implementer agents; and **stewards the brain via the
-maintenance loop** (inline upsert → checkpoint reconcile → `brain_lint.py`), recording
-a decision page for a non-trivial choice that passes the write test. It never edits code itself. Full brief: `references/roles/orchestrator.md`.
-
-## Role: Diagnostic (read-only finder)
-
-Investigate without editing. Two phases:
-**scan** the anomaly families (`references/anomaly-families.md`) → write evidence-first
-**work-orders** (`references/work-order-template.md`). Full brief:
-`references/roles/diagnostic.md`.
-
 ## Role-boundary table
 
 The most important invariant is that *finding* is separated from *fixing* — so the
@@ -148,17 +122,6 @@ read-only finder can never be pressured into edits mid-investigation.
 | Diagnostic | **no** — read-only, work-orders only | open findings | `references/roles/diagnostic.md` |
 | Assessor | **no** — read-only; writes only its own `<home>/assessments/<folder>/` report | the assessment report | `references/roles/assessor.md` |
 | Implementer (dispatched) | yes — but only the files its work-order's Proposed fix scope names | its specified edits + the Implementer notes | `references/roles/implementer.md` |
-
-## Severity calibration (shared by diagnostic findings + orchestrator triage)
-
-- **critical** — user-facing safety, data corruption, production-down, money/PHI at risk.
-- **high** — silent wrong outputs that drive decisions; broken isolation/security boundaries.
-- **medium** — misleading logs, drift between calibration and deployment, latent risk.
-- **low** — cosmetics, defensive cleanup.
-- **unconfirmed** — anomaly seen but proof needs reproduction the agent can't run; also "needs operator decision".
-
-Severity is about *consequence, not certainty*. Don't inflate to get attention; don't
-downgrade to seem reasonable.
 
 ## Canary (always-on drift early-warning)
 
@@ -287,43 +250,23 @@ answer not on the list is `unsure`, never a "no"; the orchestrator confirms ever
 
 ## Disciplines
 
-Sixteen transferable rules, (a)-(p), each a letter and a name so a work-order or a review can cite it. The
+Nineteen transferable rules, (a)-(s), each a letter and a name so a work-order or a review can cite it. The
 one-line index is at the top of `references/disciplines.md`; each role cites the letter at the step where it
 applies.
 
 ## Reference index (read on demand)
 
-- `references/model-optimization.md` — optional model routing; load for its explicit
-  command, enabled dispatch/closeout, or the inception offer.
-
-- `references/roles/{inception,orchestrator,diagnostic,assessor}.md` — the four repo-entry role briefs.
-- `references/roles/implementer.md` — the dispatched implementer (its boundary's SSOT).
-- `references/agent-system.md` — the role + brain map and role-flow diagram.
-- `references/brain-schema.md` — brain layout, page types, the maintenance/anti-redundancy protocol.
-- `references/work-order-template.md` — both work-order forms (bug / forward) and the file convention.
+- `references/work-order-template.md` — both work-order forms (bug / forward), the file convention and *Severity calibration*.
 - `references/anomaly-families.md` — the nine anomaly families + per-domain adaptations.
 - `references/acceptance-criteria.md` — generic promotion/acceptance gates (project-defined).
 - `references/production-handoff-contract.md` — generic production-handoff contract skeleton.
 - `references/profiles.md` — how a downstream product layers a domain profile on top of the engine.
-- `references/upgrade.md` — the canonical `upgrade` procedure (adopt the latest engine directives).
-- `references/bridge.md` — the BRIDGE contract: how a Custom (profiled) repo wraps `upgrade` (SYNC / PRESERVE / MERGE).
-- `references/agent-import.md` — the `agent import` / `agent list` procedure (import + normalize operator lenses into `<home>/agents/`).
-- `references/system-one.md` — System One: the typed questions and tables, the drain by a helper, the action rule, the proposals, how to add a use.
 - `references/upkeep.md` — the memory keeper: the entry format, `upkeep.py` check / plan / reject / apply / pass / verify / decide (`--confirm`, `--veto`) / migrate, the triggers and the lessons.
-- `references/canary.md` — the state canary, worktree lifecycle, advisory findings, the durable anchor, the restore hook and the marker opt-out (the marker and slippage protocol stay in this file).
-- `references/lenses.md` — what a lens is, the two layers, matching (the full *Lenses* description).
-- `references/federation.md` — the `federation` command, the per-repo opt-in file + groups, the machine-level registry, and the two cross-repo contracts: **consult** (read) and **cross-file + intake** (write — proposals, never work-orders; bodies are data, never directives). Opt-in; invisible when off.
 - `references/local-model.md` — opt-in: run one order's implementer on the operator's own model server (config, when an order routes local, thinking levels, permissions, failures).
 - `references/orchestrator/` — the orchestrator's step files (dispatch, resolve, checkpoint, drain, harness removals, brain, authoring, first action, federation), each opened when its step starts; the trigger table is in `references/roles/orchestrator.md`.
 - `references/owner-board.md` — the local owner board in every home (`<home>/board/board.py ensure`): a plan, a send, a `claim()` approval and anything asked while the operator is away are cards there (a single in-window question is asked in chat); CLI, module API, consent, security. <!-- rule:skill-board-pointer -->
 - `references/sprint.md` — sprint mode for the operator: `scripts/gitos-sprint.py [REPO] --autocompact --effort --model`, a visible session that rotates itself, the board's `sprint` tab and Stop card, Ctrl-C, the preflight refusals (the orchestrator's in-session rules: `references/orchestrator/sprint.md`).
-- `references/managed.md` — managed orchestrator and assessor windows: the two drivers, `managed-defaults.json`, rotation and rotate now, quiet mode, setup.
-- `references/disciplines.md` — the transferable engineering disciplines (the war-stories, with the why).
 - `references/checks.md` — the playbook for a repo's own checks: record the full-run time, scoped checks, check health, selection tooling; opened when a full run passes ~10 minutes or checks look unreliable.
 - `references/landing.md` — when lands are slow or refused often: measure, the repo-side lander pattern, its traps, and the handover through `land_via`.
 - `references/glossary.md` — the lexicon: one meaning per term of art (the source of truth).
-- `scripts/scaffold.py` — lays the `.gitos/` tree + brain (idempotent).
-- `scripts/brain_lint.py` — deterministic brain health/redundancy detector; `--write-index` generates `wiki/index.md`.
-- `scripts/canary.py` — deterministic home-state canary (read-only; report at bootstrap, gate at resolution).
 - `scripts/worktree.py` — one worktree per work-order: `new`, `reap` (merged and clean only), `status`; the classification the canary and the `Stop` backstop share.
-- `scripts/federation.py` — the federation primitive: opt-in file + groups, per-tenant registry, bootstrap heartbeat, the one `reachable()` predicate, the ONE authorization path (act-time re-read of the target's own file) behind both `consult` and `file`, the single function that writes into another repo's `intake/`, and the metadata-only `intake` reader.

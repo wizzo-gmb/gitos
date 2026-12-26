@@ -2,8 +2,8 @@
 
 A sprint works through a repo's open work-orders in a visible Claude session while you are away. You ask the orchestrator for
 one ("run a sprint on these orders"); it prepares the orders, then launches the sprint itself in a visible PowerShell window you
-can watch and step into. A driver script keeps the session going, replaces it with a fresh one when it has compacted
-twice, and ends it when a stop signal appears. The rules the orchestrator follows inside the session are in
+can watch and step into. A driver script keeps the session going, replaces it with a fresh one under the context rule of
+`references/orchestrator/checkpoint.md`, and ends it when a stop signal appears. The rules the orchestrator follows inside the session are in
 `references/orchestrator/sprint.md`; the reasons for the design are in the repo's brain (`wiki/decisions/sprint-mode.md`).
 Nothing in a repo changes until you ask for the sprint there.
 
@@ -88,7 +88,12 @@ terminal posts none.
 - **Its own worktree.** The driver makes `<repo>.worktrees/sprint-<id>` on branch `sprint-<id>` from the main branch's tip and
   starts the session there. Its workers go to `<repo>.worktrees/sprint-<id>.worktrees/`. The session gets `GITOS_SPRINT_ID`,
   `GITOS_SPRINT_PID` (the driver's pid), `GITOS_SPRINT_WORKTREE` and `GITOS_SPRINT_HOME`. At the end the worktree and branch are
-  removed only when the branch is in the main branch and the tree is clean; otherwise both stay and `STATE.md` says so.
+  removed only when the branch is in the main branch and the tree has no changed or untracked file; otherwise both stay and
+  `STATE.md` says so. The tree also stays when its HEAD is not the sprint branch, when another worktree or anything shaped like a
+  repository lies inside it, or when any of this cannot be read. This is the light clean-up: state that only hand-run git steps
+  leave in a tree (a commit only a reflog holds, a file git is told not to look at, a stopped operation, an in-place edit with a
+  restored time) is not read by it, and `worktree.py sprints <id>` is the careful path for a tree someone worked in by hand. A tree
+  the driver leaves is removed only by name (*Leftover sprint worktrees*, below).
 - **The main home is the meeting point.** Claims, each sprint's folder, `EXCLUSIVE`, the merge lock and the board live in the main
   checkout's home, whichever worktree a session runs in. `GITOS_SPRINT_HOME` must name a real home. The session's board commands
   and approvals use that home's board, so an answer you give on your real board is the one the sprint sees.
@@ -116,9 +121,46 @@ terminal posts none.
 - **The exclusive sprint.** A sprint without `--id` keeps today's paths and runs in the main checkout. It is refused while any
   named sprint runs, and every named sprint is refused while it runs (`<home>/sprint/EXCLUSIVE`).
 
-Leftovers after a crash are reported, never removed: the canary's `sprint-claim-stale`, `merge-lock-stale`,
+Leftovers after a crash are reported, and nothing removes one by itself: the canary's `sprint-claim-stale`, `merge-lock-stale`,
 `sprint-exclusive-stale`, `sprint-state-unfolded`, `sprint-worktree-left` and `sprint-workers-left` (the last one is cleared with
 `worktree.py reap --merged` in the main checkout). The first action of the next interactive window folds every unfolded state.
+
+**Leftover sprint worktrees (`worktree.py sprints`).** The driver's clean-up at a sprint's end is the only removal of a sprint's
+tree the engine does by itself. One it left (its work had not landed then, or a crash or a kill) is removed by its owner naming it:
+
+- `worktree.py sprints` lists every sprint tree: "looks finished", or each reason it is kept.
+- `worktree.py sprints <id>...` previews: folder, branch, tip; every file and link git does not track, ignored ones included, by
+  name (a folder git ignores whole is one line with its file count, size and newest change); the tracked files that pass through a
+  clean filter, git's own `ident` among them (each filter's name, its file count and the first twenty names, or "none": the tree
+  can hold more of such a file than git stores); the folders that will be copied first; and a code. Empty folders and the tree's git admin folder (its index
+  and reflogs among them) are not listed. The list and the preview are read-only.
+- `worktree.py sprints remove <id>@<code>...`, from the main checkout and outside any sprint's session, removes only the ids named:
+  the whole folder with everything the preview listed, and git's record of it. There is no force option and no "all", and no reap,
+  land, canary or hook reaches it. A preview run where the removal would refuse (another checkout, a sprint's session, a home that
+  is not inside the main checkout) says why and prints no code.
+
+A crashed sprint's tree is listed like any other and goes the same way once it passes. Kept, whatever is asked: a tree that
+changed since its preview; locked, moved, detached or on another branch; of a running sprint, or with a claim nobody can read;
+whose branch `main` (else `master`) does not hold; whose reflogs alone hold a commit (each is printed with the `git branch` line
+that saves it); with a changed, untracked or hidden-from-git file; with anything in its git admin folder beyond what a finished,
+idle worktree has there, even where status is clean (a stopped operation and its autostash live there, as do a ref of the tree's
+own (in a reftable repository, see the limits below), its own settings and a lock file; the line names what it found); with a
+tracked file whose content is not what git holds, read by hashing it and not by its size and time; with another repository, worktree or submodule store inside; with a declared
+folder that cannot be copied whole. A reading that fails or cannot be taken keeps the tree. The declared folders (`worktrees.json` `archive`, the main
+home's and the tree's own) and the tree's `worktree-archive/` are copied first. The folder is renamed to `<folder>.removing`, read
+again, and renamed back on any difference, error or Ctrl-C; a `.removing` folder a kill left is reported and never finished by a
+later run. On Windows a process working in the folder refuses the rename; elsewhere nothing refuses, so close what works in a tree
+first. Worker worktrees beside it (`sprint-<id>.worktrees/`) are not touched; that folder goes only when it is empty.
+
+Where the main checkout has its own `config.worktree`, git copies it into every new tree's admin folder; where `core.splitIndex`
+is on, every new tree gets a `sharedindex.*` file there. So each of those trees is kept, and is removed by hand as before.
+
+Four limits, none of them a defence. A commit that only `ORIG_HEAD` or `REBASE_HEAD` still holds, no reflog listing it any more
+(expired, or never written), goes with the tree: it was reset or rewritten away, and a reap does the same. A clean filter that
+starts once per file makes the content reading slow, and past the time limit the tree is kept. Commits that only the tree's
+`FETCH_HEAD` names (fetched by path or URL with no tracking ref, never merged) go with the tree. In a reftable repository, git does
+not list a root ref made by hand with a name of its own that does not end in `_HEAD` (`SNAPSHOT`, `WIP`), so it is not seen and
+goes with the tree.
 
 ## The side assessor
 
@@ -316,9 +358,9 @@ a file without them behaves exactly as before.
 **In the terminal.** The orchestrator's replies are the role marker line alone (`references/orchestrator/sprint.md`, *Output*);
 the last reply before a stop or a rotation adds the one-line reason. Everything else goes to the places below.
 
-**On the board.** Open the board and its `sprint` tab: a header (started, orders done this sprint and open now, rotations, cost from
-`cost_report.py` for this sprint's sessions, state) and the log newest first, reloading itself every 10 seconds. Cost is an
-approximation. The log is `<home>/sprint/log.jsonl` (time, kind `start|done|note|stop|rotate|error`, order, a message of at
+**On the board.** The `sprint` tab of Decisions holds the sprint's cards, the Stop card among them, and the board's *Sprints*
+view shows each sprint's state, orders, last activity and its Stop card; the driver writes no log page of its own
+(`references/owner-board.md`). The log is `<home>/sprint/log.jsonl` (time, kind `start|done|note|stop|rotate|error`, order, a message of at
 most 140 characters); the previous sprint's log is moved to `<home>/sprint/archive/`. The orchestrator adds lines with
 `python <skill>/scripts/sprint_log.py add KIND MESSAGE [--ref WO-N]`.
 

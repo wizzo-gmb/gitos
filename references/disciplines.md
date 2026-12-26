@@ -24,6 +24,9 @@ For each: what the rule is, the failure it prevents, where it tends to bite hard
 | (n) | A-rule-needs-a-mechanism | A rule with no enforcement where it must hold is a wish. |
 | (o) | Finish-what-you-find | Fix what you find within the order's scope; defer only what is out of it; drop nothing. |
 | (p) | Tests-are-written-to-be-run | Tests live by area, stay small and isolated, check behaviour not wording; iterate narrow, run the whole suite once (a long one scoped, `references/checks.md`); a run prints failures and one closing line, its exit code is the verdict. |
+| (q) | Every-fact-has-an-end | What is written down says which event takes it out. |
+| (r) | One-home-per-fact | A fact is stated once; everywhere else points to it. |
+| (s) | An-alarm-must-ask-for-something-you-can-do | A finding nobody can act on is noise that hides the ones that matter. |
 
 ---
 
@@ -264,3 +267,51 @@ A disproof records the conditions it was tested under (data, versions, environme
 **Software instance:** An engine's one self-test file grew to tens of thousands of lines of gates, and every edit meant running all of them. Split per area, with an area selection and one whole run at the end, an edit is checked in seconds and the whole suite runs once per order. A later verify of that suite was cut off by `| tail -15`: one FAIL among 344 PASS lines fell outside the cut, and the pipe's exit code 0 hid the runner's 1. A runner that prints failures and one closing line leaves nothing to cut.
 
 **Quant instance:** A backtest harness's tests wrote to one shared results directory and one fixed local port, so they could only run one after another, and a test that matched the sentence a report printed passed after the number in that sentence had gone wrong. Giving each test its own temporary directory and an ephemeral port, and asserting the number, let them run in parallel and made the failure real.
+
+---
+
+## (q) Every-fact-has-an-end
+
+**The rule:** Before a fact is written to a place that is read again, know which event takes it out: it is replaced, code or a reference doc now says it, a tool enforces it, or its effort closes.
+
+**The failure it prevents:** A store that only grows, in which old statements stand beside new ones and get followed.
+
+**Where it bites:** Notes, rules pages, configuration comments, lists of known exceptions, temporary workarounds.
+
+**How to apply it:** Trigger: you write or change a fact. Check: name its ending event; after a change, search for the old wording and replace it in the same edit.
+
+**Software instance:** A note saying a service needed a manual restart stayed after the cause was fixed, and a later session kept restarting it.
+
+**Quant instance:** A page excluding one data period for a vendor fault stayed after the vendor restated the data, and later studies kept dropping good rows.
+
+---
+
+## (r) One-home-per-fact
+
+**The rule:** A fact is stated in one place. Everything else links to it and never copies it.
+
+**The failure it prevents:** Copies drift apart, one is corrected and the others still say the old thing, and a reader cannot tell which is true.
+
+**Where it bites:** A rule repeated in several instruction files, a threshold written in both code and prose, a summary of a file kept beside the file.
+
+**How to apply it:** Trigger: you are about to write a statement. Check: search for it first; where it exists, edit it there or point to it.
+
+**Software instance:** A timeout was described in two guides; one was updated with the code, and a client was built to the other.
+
+**Quant instance:** A cost assumption copied into three reports was revised in one, and the strategies were ranked on different costs.
+
+---
+
+## (s) An-alarm-must-ask-for-something-you-can-do
+
+**The rule:** A warning, finding or red mark is raised only when the reader has an action that clears it.
+
+**The failure it prevents:** An alarm that is always on is ignored, and the real one beside it goes unread.
+
+**Where it bites:** Age-based staleness flags, lint findings on frozen records, a monitor that fires on a condition nobody owns.
+
+**How to apply it:** Trigger: you add or change an alarm, or find one that stays on. Check: name the action that clears it; with none, make it a report line or remove it.
+
+**Software instance:** A check marked most pages suspect on every run because the files they cited change daily; nobody opened the list.
+
+**Quant instance:** A drift monitor alarmed on every market holiday, and a real feed outage sat unread among those alarms.

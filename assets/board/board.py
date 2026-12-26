@@ -147,7 +147,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import NamedTuple
 
-BOARD_VERSION = 64
+BOARD_VERSION = 65
 DEFAULT_HOST = "127.0.0.1"
 PORT_LO, PORT_HI = 8800, 8999
 BASE_TABS = ("decisions",)
@@ -3691,7 +3691,8 @@ def stats_jsonl(path: Path) -> list:
 
 def stats_dispatch(home: Path) -> dict:
     """The dispatches the canary counts (its own reading of the record, so both say the same), with the record's first and last day."""
-    log = engine("dispatch_guard.py").log_path(home.parent)
+    canary = engine("canary.py")
+    log = engine("dispatch_guard.py").log_path(canary.repo_root(home))
     if not log.is_file():
         raise StatsAbsent("no dispatch is recorded for this repo on this machine")
     if not (home / "model-optimization.json").is_file():
@@ -3699,14 +3700,13 @@ def stats_dispatch(home: Path) -> dict:
     recs = [r for r in stats_jsonl(log) if isinstance(r.get("model"), str) and isinstance(r.get("effort"), str)]
     if not recs:
         raise StatsAbsent("the dispatch record holds no dispatch")
-    line = engine("canary.py").dispatch_distribution(home, engine_scripts().parent)
-    m = re.search(r"over the last (\d+) recorded allowed dispatch\(es\): (.+?)\. Informational", line or "")
-    if not m:
+    got = canary.dispatch_counts(home, engine_scripts().parent)
+    if not got:
         raise BoardError("the dispatch record or the tier map could not be read")
-    tiers = [{"tier": clean(k)[:40], "n": int(n)} for k, _, n in (x.rpartition(" ") for x in m.group(2).split(", "))]
+    tiers = [{"tier": clean(k)[:40], "n": n} for k, n in got["tiers"].items()]
     times = [r["ts"] for r in recs if isinstance(r.get("ts"), (int, float))]
     day = lambda t: datetime.fromtimestamp(t).date().isoformat()
-    return {"n": int(m.group(1)), "from": day(min(times)) if times else None, "to": day(max(times)) if times else None,
+    return {"n": got["n"], "from": day(min(times)) if times else None, "to": day(max(times)) if times else None,
             "tiers": sorted(tiers, key=lambda t: (-t["n"], t["tier"]))}
 
 
@@ -3901,7 +3901,7 @@ def stats_signature(rp: "Repo", version: str) -> tuple:
     for d in (rp.home, rp.home / "managed", root / "archive", *[d / "archive" for d in _entries(root, seen)]):
         _entries(d, seen)
     try:
-        log = engine("dispatch_guard.py").log_path(rp.home.parent).stat()
+        log = engine("dispatch_guard.py").log_path(engine("canary.py").repo_root(rp.home)).stat()
         seen.append(("dispatch", log.st_mtime_ns, log.st_size))
     except Exception:
         pass

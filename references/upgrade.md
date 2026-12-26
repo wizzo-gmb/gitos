@@ -297,10 +297,10 @@ managed windows.
 Run `python <SKILL_DIR>/scripts/worktree.py status <repo-root>` (read-only). Reap the reapable
 leftovers it lists with `reap --merged` (git's own refusals stay the safety: nothing unmerged or
 dirty is removed), and raise any abandoned one to the operator, who merges it or removes it by hand.
+No reap takes a sprint's worktree. `worktree.py sprints` (read-only) lists the ones left over: report how many to the operator.
+`sprints <id>` previews one, and `sprints remove <id>@<code>` is run only for an id the operator named after seeing that preview
+(`references/sprint.md`, *Leftover sprint worktrees*).
 Scaffold has already made sure `.claude/worktrees/` is in `.gitignore` (new worktrees live outside the repo tree; older ones under that path are still found and reaped).
-
-**4k. Parked section.** Retired: the generated board carries the Parked table (4n lays it). Work-orders resolved before
-engine v44 are exempt from the canary's `loose-ends` check; do not backfill adjudications onto them.
 
 **4l. Legacy loose-ends registers.**
 The loose-ends list is **lazy**: upgrade does not lay `<home>/loose-ends.md` and a repo with no file has an
@@ -379,6 +379,17 @@ The log vocabulary file at the home's root is no longer laid or read: the diagno
 the evidence of the order it writes. Nothing here deletes an existing one; it may be removed by hand (`git rm` when tracked).
 Move anything a repo wrote into it to a brain page first.
 
+**4z. Notes that live with their work: `## Notes (live)`.**
+An orchestrator RESUME keeps its old note rule until its notes heading is renamed: the rename is the adoption
+(`references/canary.md`, the rule in `assets/RESUME.md.tmpl`). In one window, in this order:
+1. Commit RESUME and run `compact_restore.py read-back orchestrator` once. It saves the notes as they are.
+2. Give every note an ending, deleting and moving nothing yet: `until: [<id>] done` for one that serves a record under `## Owed`
+   (add the record when there is none), else `until: YYYY-MM-DD`; one you are unsure of gets a date.
+3. Rename the heading to `## Notes (live)`, run the canary and read back again. The read-back lists every saved note that is no
+   longer there. Sort what the canary names (too long, too many on one id) only now, so that each removal is listed.
+A read-back before the rename replaces what the one before it saved, so a note removed between two of them is not listed. A repo
+may stay on its old heading; nothing here edits a RESUME without the orchestrator reading it.
+
 **4t. Follow-ups on orders.**
 An order takes no `## Carried loose ends` boxes any more (v57). `drain accept ID --work-order NNN --slice NAME` writes
 a `proposed` slice with `origin:` set to the items (a single-file order becomes a folder); without `--slice` the
@@ -408,7 +419,8 @@ gating `loose-ends-two-stores`. `drop --to P<n>`, `drain accept --parked P<n>`, 
 `drain accept ID --work-order NNN`.
 
 **4s. Owner board (before 4q).**
-Every home uses an owner board (`references/owner-board.md`): its own at `<home>/board/`, or a hub's. **First ask once**, with the
+Every home uses an owner board (`references/owner-board.md`): its own at `<home>/board/`, or a hub's. **Only when the home has
+neither `<home>/board/` nor `board-route.json`, first ask once** (the one-time audit in 4v is the exception), with the
 interactive question UI: own board, or a hub (the path of the hub's board dir and a short tab)? Own board: the rest of this
 step. A hub: write `<home>/board-route.json` (`{"mode": "hub", "board": "<absolute path of the hub's board dir>", "tab":
 "<tab>"}`), run `python <SKILL_DIR>/scripts/scaffold.py <root> --git skip` (it builds no board here, runs `register-tab` on the
@@ -464,29 +476,6 @@ after the data migrations and the home tools, and skip it when step 3 found the 
    close the card with the outcome. No finding: no card, and the report says what each audit looked at and found.
    An audit that could not run is reported as that (discipline (i)), never as "nothing found".
 
-**4q. The one offer round.**
-Run `python <SKILL_DIR>/scripts/offer.py <repo-root>` **last in step 4**, after the data migrations, the home
-tools and the audits of 4v, so every question is computed against the repo as upgraded. It asks each subsystem's own check which
-opt-in is still unanswered (model optimization has no recorded preference; lenses have no `lenses.json` and a lens
-exists; federation has something to offer;
-a legacy register is unanswered; the harness audit holds removal candidates; ccusage is not installed, npm is, and this machine has no answer yet) and prints **one question batch**,
-or **nothing** when nothing is unanswered. **If it prints nothing, this step is over: say nothing.** It writes
-nothing itself. A line `offer: X not read (reason)` on stderr means that check could not run and its question was
-not asked: report it, never treat it as an empty offer.
-
-When it prints, pass `questions` to `AskUserQuestion` as-is, in the groups `calls` names (a call takes at most four
-questions; the groups are still one round, so nothing runs between them). **Never render the choices as a prose
-list and wait for a typed reply** (`--text` is for a harness with no question UI). Then, per answered question, run
-exactly the commands its entry's `apply` names for the chosen label; a question left unanswered runs the entry's
-`if_unanswered` (model optimization: `skip`, recorded as off) and nothing else. Read `follow_up` for what a chosen
-option leads to (the lens pick, federation's group pick and exposure flags, the drain after a register import).
-
-**An answered question is never asked again**, because a question exists only while its store lacks the answer:
-`model-optimization.json`, `lenses.json`, the `<!-- legacy: ... -->` line in the list header.
-Declining federation stores nothing, by its own rule, so it is computed fresh each round; the harness popup is
-computed from the audit. The answers are the operator's alone: a repo that came back federated
-because somebody asked for a directive refresh would have spent a consent nobody gave.
-
 **4r. Consolidate the backlog (once, on the upgrade to v58).**
 List every open order, parked order and loose end, group them by scope of work (the same subsystem, the same
 files), and propose to the operator a smaller set: follow-up and "part 2" orders folded as slices into the order
@@ -516,21 +505,20 @@ test (`brain-schema.md` §1) is applied to every page now, while the upgrade is 
 first. A brain of about fifteen pages is read by you; a larger one is split by directory (about ten to fifteen pages a
 helper, the judgement a mid-tier model, never the cheapest) under one written brief that carries the rules below, and
 each helper returns one line per page: its verdict and the reason. Per page the verdict is **keep** (passes as
-written), **cut** (rewrite to only the content that passes; keep a decision's `updated` as its decision date),
+written), **cut** (rewrite to only the content that passes; `updated` follows `brain-schema.md` §3, decisions included),
 **delete** (nothing passes) or **unsure** (kept as is and listed for the operator, never deleted on a guess). What
 passes: the reason a design won over what was rejected and why each option lost, a trap a later change would walk into,
 a convention no single file shows, a standing rule of the operator. What fails: what was built (the code says), the
 history of events (git says), an order's own adjudication, a catalog of files or tools, a restatement of a reference doc.
 A page named `engine-upgrade-v<N>` narrates one upgrade, which git and the CHANGELOG hold: delete it unless it holds a
-why, a rejected option or a trap that git and an order do not, and then cut it to that and rename it for that content.
+why, a rejected option or a trap that git and an open order do not, and then cut it to that and rename it for that content.
 
 Two rules before a deletion:
-1. **Grep the order or orders a page cites for its why, its rejected options and its traps before deleting it.** Take
-   the page's key terms (each rejected option, each trap) and `grep` them in the cited order file. Where the order
-   lacks them the page is **cut** to that content, not deleted: an earlier audit that trusted "the order covers it"
-   deleted rejected options no order held and had to restore them.
+1. **Grep the order or orders a page cites for its why, its rejected options and its traps before deleting it.** A
+   resolved order that holds them is no reason to delete them (`brain-schema.md` §1), and where no **open** order holds
+   them, or one lacks them, the page is **cut** to that content, not deleted.
 2. **A decision the operator made in conversation and recorded nowhere else** (a standing rule, a product direction,
-   a strategy model) passes the test by definition, because git and the orders do not hold it. Cut its narration and
+   a strategy model) passes the test by definition, because git and the open orders do not hold it. Cut its narration and
    keep the decision and its reasons.
 
 Then run `brain_lint.py <home>/brain --write-index` again (the index is generated from what is left) and
@@ -538,6 +526,29 @@ Then run `brain_lint.py <home>/brain --write-index` again (the index is generate
 except one the audit kept as unsure, which is named in the report. Commit the brain in the repo's own commit, together
 with 4p. Report the pages kept, cut, deleted and unsure (the unsure ones by name, with the reason), and the size of
 `wiki/` before and after in bytes. Nothing is asked of the operator beyond the unsure list.
+
+**4q. The one offer round.**
+Run `python <SKILL_DIR>/scripts/offer.py <repo-root>` **last in step 4**, after the data migrations, the home
+tools and the audits of 4v, so every question is computed against the repo as upgraded. It asks each subsystem's own check which
+opt-in is still unanswered (model optimization has no recorded preference; lenses have no `lenses.json` and a lens
+exists; federation has something to offer;
+a legacy register is unanswered; the harness audit holds removal candidates; ccusage is not installed, npm is, and this machine has no answer yet) and prints **one question batch**,
+or **nothing** when nothing is unanswered. **If it prints nothing, this step is over: say nothing.** It writes
+nothing itself. A line `offer: X not read (reason)` on stderr means that check could not run and its question was
+not asked: report it, never treat it as an empty offer.
+
+When it prints, pass `questions` to `AskUserQuestion` as-is, in the groups `calls` names (a call takes at most four
+questions; the groups are still one round, so nothing runs between them). **Never render the choices as a prose
+list and wait for a typed reply** (`--text` is for a harness with no question UI). Then, per answered question, run
+exactly the commands its entry's `apply` names for the chosen label; a question left unanswered runs the entry's
+`if_unanswered` (model optimization: `skip`, recorded as off) and nothing else. Read `follow_up` for what a chosen
+option leads to (the lens pick, federation's group pick and exposure flags, the drain after a register import).
+
+**An answered question is never asked again**, because a question exists only while its store lacks the answer:
+`model-optimization.json`, `lenses.json`, the `<!-- legacy: ... -->` line in the list header.
+Declining federation stores nothing, by its own rule, so it is computed fresh each round; the harness popup is
+computed from the audit. The answers are the operator's alone: a repo that came back federated
+because somebody asked for a directive refresh would have spent a consent nobody gave.
 
 **5. Stamp the new version.**
 Write the skill's `ENGINE_VERSION` back as the repo's `engine_version`:

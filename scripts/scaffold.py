@@ -93,8 +93,9 @@ ROLE_SUMMARIES = {
         "up the working SYSTEM, not application source."
     ),
     "orchestrator": (
-        "Front-line builder + coordinator. Each session reads HANDOFF.md (once) + "
-        "INDEX.md + the brain. Builds with the operator; authors and prioritizes "
+        "Front-line builder + coordinator. Each session reads INDEX.md + RESUME.md + "
+        "the brain, and HANDOFF.md until the first order is resolved and before "
+        "acceptance criteria or hold-out work. Builds with the operator; authors and prioritizes "
         "work-orders; invokes the diagnostic finder for evidence; dispatches and "
         "verifies implementer agents; stewards the brain (inline upsert -> checkpoint "
         "reconcile -> brain_lint), recording a decision page for a non-trivial "
@@ -938,9 +939,11 @@ def main() -> int:
         f"`{posix_root}/{home_label}/`.\n\n"
         f"Default re-entry role: **orchestrator**. On a fresh/compacted session, invoke the "
         f"`gitos` skill and read, in order:\n"
-        f"- `{home_label}/HANDOFF.md` (birth record, once)\n"
         f"- `{home_label}/INDEX.md` (work state)\n"
-        f"- `{home_label}/brain/wiki/index.md` (knowledge state)\n\n"
+        f"- `{home_label}/RESUME.md` (where the last window left off)\n"
+        f"- `{home_label}/brain/wiki/index.md` (knowledge state)\n"
+        f"- `{home_label}/HANDOFF.md` (birth record: only while `{home_label}/work-orders/resolved/` holds no order, "
+        f"and before writing acceptance criteria or touching hold-out data)\n\n"
         f"The skill (`~/.claude/skills/gitos/`) defines the roles; the files above "
         f"hold this project's state.\n\nEstablished {today}.\n"
     )

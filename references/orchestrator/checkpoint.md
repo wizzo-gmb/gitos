@@ -1,7 +1,6 @@
 # Orchestrator step: checkpoint and rotation
 
-Read this at a verified work-order, before a likely compaction or a `/clear`, when a rotation trigger fires, on the first work of a
-new window, and at work-loop step 8.
+Read this at a verified work-order, before a likely compaction or a `/clear`, when a rotation trigger fires, and at work-loop step 8.
 
 ## Next (work-loop step 8)
 
@@ -20,13 +19,9 @@ operator should notice only one line asking them to open a fresh one. The machin
 exists — the `CLAUDE.md` anchor bootstraps a new window and the slippage protocol already sends
 you to one (SKILL.md → *Canary*). This generalises that path; it does not invent a second one.
 
-**Why rotate at all — and the limit, stated honestly.** A long window costs more every turn
-(the whole context is re-read), and each compaction **invalidates the prompt cache** and is
-**lossy** — the documented failure mode is **goal drift**, the gradual loss of fidelity to the
-original objective, especially after compaction, where `don't do X` constraints are exactly what
-goes. Those three — cost, cache invalidation, goal drift — are what this loop rests on. There is
-**no published degradation curve and no token threshold**: do not act, or write, as though a
-quality cliff exists at some size. Rotation is hygiene, not a rescue from a measured cliff.
+**Why rotate at all.** A long window costs more every turn, and a compaction invalidates the prompt cache and loses
+detail (**goal drift**, `don't do X` constraints first). There is **no published degradation curve and no token
+threshold**: rotation is hygiene, not a rescue from a measured cliff.
 
 **The checkpoint.** At a verified work-order, before a likely compaction, and on any trigger
 below: commit the verified state, regenerate the board (`ledger_index.py`), run the brain's checkpoint reconcile, and **edit
@@ -36,7 +31,8 @@ below: commit the verified state, regenerate the board (`ledger_index.py`), run 
 records one at a time and keep the count line equal to the records. A record that is done goes to the ledger (the order's resolution)
 and one that expired is deleted; neither stays with a mark. The other sections are edited where they stand: what is serving, what is
 in flight *and how to reattach or verify it*, what waits on whom beyond the operator's list (the operator's own list is the view
-`loose_ends.py status` prints, never restated in RESUME), pointers to the standing rules. Short (target under 150 lines) and
+`loose_ends.py status` prints, never restated in RESUME), pointers to the standing rules. Short (target under 150 lines; on
+`## Notes (live)` that counts neither Owed nor Notes, which grow with the work) and
 pointer-only; the template is the engine's `assets/RESUME.md.tmpl`, laid by the scaffold. The
 canary reports a RESUME over 150 lines (`resume-oversized`), a bullet under a rules heading that
 points at nothing (`resume-rules-section`), and an `## Owed` record over 400 characters or holding more than one item, or a count line that
@@ -46,13 +42,26 @@ fresh-window offer, read your resume whole, first line to last (a sprint: `STATE
 expired against the ledger and git, not memory, correct or delete it, then run `python <skill>/scripts/compact_restore.py read-back
 orchestrator|assessor|sprint [ID] --home <home>`. It prints the file with what the canary's ledger checks see and records that exact
 content; a later edit needs a new run. While `## Owed` is malformed (`resume-owed-shape`) the orchestrator's read-back records
-nothing. The next window's own reading stays as the second check.
+nothing. On `## Notes (live)` the orchestrator's read-back prints no copy of the file: it lists each note of the last recorded
+read-back that is no longer word for word (ending aside) in RESUME or in an `evidence/*-state.md` (an ending is ignored by design,
+so notes that differ only in a separated free-text ending compare as one), and records nothing until each
+is restored or, all dropped or reworded on purpose, it is run with `--dropped N`, N the number listed. The next window's own
+reading stays as the second check.
+**A chat question still unanswered at a rotation** becomes an owed record, plus a card under the rule for questions left to the
+next window (`references/roles/orchestrator.md`, *Ask on the board*).
+**An effort's own state note** is sorted (as `resolve.md` step 7 sorts), committed and then deleted when the effort ends. This is not
+the sprint's `STATE.md`, which the sprint rules handle.
 **Classify every line** at each checkpoint: a live owed record, a current directive (a note with an *until*), expired, or history. The
-last two are deleted. History stays in the ledger and git, and no expiry marker is kept in the file.
-**Flush the short-term notes** (`## Notes (short-term)`, at most 10, each ending `until: <event or date>`) as you write: *until*
-met or no longer true → delete; still live → keep; proved durable → promote through the write test (brain, standing rules or a code
-comment); turned out to be work → a loose end or work-order. A note survives only by being carried forward on purpose, and its
-*until* must be checkable here ("until: later" is not). The canary reports more than 10 (`resume-notes-over-cap`).
+last two are deleted (the owner's words are filed first: `references/brain-schema.md` §5). History stays in the ledger and git, and no
+expiry marker is kept in the file.
+**Flush the notes** as you write. Under `## Notes (live)` a note stays while its owed record or its date does, however large the
+file gets, and a note that stops being true is rewritten in place. A thought with no record gets an `## Owed` record first. The
+form, the limits and what to do when a record or date ends are in the template's comment; the canary checks them
+(`resume-note-shape`, `resume-note-ended`: `references/canary.md`). Under the older `## Notes (short-term)`, at most 10, each
+ending `until: <event or date>`: *until* met or no longer true → delete; still live → keep; proved durable → promote through the
+write test (brain, standing rules or a code comment); turned out to be work → a loose end or work-order. A note survives only by
+being carried forward on purpose, and its *until* must be checkable here ("until: later" is not). The canary reports more than 10
+(`resume-notes-over-cap`).
 **Times come from the clock.** The `Refreshed:` value is the output of `python <skill>/scripts/compact_restore.py now` (local
 ISO-8601 with offset), run at the checkpoint and pasted; any time you write into an order's notes is pasted the same way. Never
 write a time from memory (the canary reports a stamp far from the file's write time: `resume-stamp-skew`).
@@ -63,13 +72,14 @@ reference); provenance stays in the ledger and git. List, as links, only the top
 *Core rules and topic pages*), not every page.
 **Drain the loose ends** at each checkpoint, for the whole list (*Draining the loose ends*).
 **Read the sprints** at a checkpoint when one runs: `python <skill>/scripts/sprint_log.py status` (read only, a few lines per sprint), and let RESUME carry that, not the build detail.
-**Admit, then consolidate on evidence** (the memory operations: `references/glossary.md`, *Memory operations*). Every new owner ask is
-**admitted** first: it lands in `## Notes (short-term)` as a directive with its scope, the roles it applies to and an end, `until: <event or
-date>`. It is **consolidated** to the brain's `standing-rules` page only on evidence: the owner's explicit word (a standing or cardinal
+**Admit, then consolidate on evidence** (the memory operations: `references/glossary.md`, *Memory operations*). An owner's "always" or
+"never" goes straight to the standing rules or its topic page (`references/brain-schema.md` §1). Every other new owner ask is
+**admitted** first: it lands in RESUME's Notes as a directive with its scope, the roles it applies to and an end (`until:`). It is **consolidated** to the brain's `standing-rules` page only on evidence: the owner's explicit word (a standing or cardinal
 ask), the repo's protected class (`standing-rules` names it), or reaffirmation across rotations; you never promote on your own reading of
-the stakes. A consolidated rule keeps a short *why* and its *origin* and carries `review: YYYY-MM-DD`; a cardinal rule carries no date and
+the stakes. A rule keeps a short *why* and its *origin* and carries `review: YYYY-MM-DD`; a cardinal rule carries no date and
 never retires by date. **Revise**: when two entries conflict the more entrenched wins (cardinal, standing, directive), then the more
-specific, then the newer, and the loser is marked superseded, not deleted. **Compile**: a rule a gate, hook or check now enforces is
+specific, then the newer, and the losing keyed entry is marked `superseded-by`, for the memory keeper to remove; brain page text is
+replaced in place (`references/brain-schema.md` §5). **Compile**: a rule a gate, hook or check now enforces is
 replaced by a pointer to it, and the mechanism is then protected. **Forget**: an end, else a maximum age, sends an entry out or to review.
 The memory keeper (`scripts/upkeep.py`) finds what is expired, held twice, contradicted or unkeyed and *suggests* the edits: `references/upkeep.md`. You are its gate at
 both ends. **Before it acts**: read `upkeep.py plan` (a rotation's start line says how many suggestions wait) and `reject <row-id> --reason "<why>"` each one that is
@@ -156,7 +166,7 @@ watcher does not (the next window restarts it only if its target still runs); a 
 not and is never restarted: its row says how to follow it. A run started in your own shell dies with the session's close: start a sprint
 with `--window` and a local run with `--detach`.
 
-**The new window.** Bootstrap is unchanged (*First action*): handoff once, `INDEX.md`, the brain,
+**The new window.** Bootstrap is unchanged (*First action*): the birth record when step 1 says, `INDEX.md`, the brain,
 drift check, ensure-git, canary, plus step 9: read `RESUME.md`, read every `## Owed` record back with its disposition and verify what it
 claims is running, then continue with the same role and the same focus marker. **Read the *Background inventory* first**
 (`compact_restore.py inventory plan orchestrator`; a managed window's first prompt already carries it): a subagent row whose order is
@@ -173,7 +183,7 @@ Each role reads a fixed set of files at every start (the *start-up manifest*; it
 characters for a RESUME, 10000 for a rules page or the brain index). The canary advises on a file over its budget and on a RESUME with a
 line over 400 characters, a section outside the template's set, a log line dated before the last checkpoint or a line twice
 (`resume-oversized`, `startup-budget`, `resume-line-oversized`, `resume-foreign-section`, `resume-log-carried`, `resume-duplicate-line`),
-and on a standing rule past its review date (`rule-review-due`: `references/canary.md`). On an overrun, run the **consolidation pass** at
+and on a standing rule past its review date (`rule-review-due`: `references/canary.md`; what gates on `## Notes (live)` is there too). On an overrun, run the **consolidation pass** at
 this checkpoint, on your own files only (each role slims its own):
 
 1. Classify each line as at every checkpoint (live record, current directive, expired, history) and delete the expired and the history

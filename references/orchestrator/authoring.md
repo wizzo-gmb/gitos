@@ -25,7 +25,8 @@ from the diagnostic finder's *bug* work-orders. Use the shared format
 - **Part-0 probe** — the cheap, read-only check that precedes any expensive work,
   with an explicit **GO / NO-GO** criterion. (Discipline (c) cheap-probe-before-expensive-sweep,
   `references/disciplines.md` — most NO-GOs are catchable for almost nothing.)
-- **Acceptance** — the precommitted criteria that decide done vs. not.
+- **Acceptance** — the precommitted criteria that decide done vs. not. Read `<home>/HANDOFF.md` again before writing
+  them, and before touching hold-out data.
 
 An order that adds or changes a board page cites `references/owner-board.md` -> *Repo views* in its Authoritative design: the page is
 built on the kit.
@@ -67,7 +68,7 @@ INDEX honest about where each item sits.
 
 When the operator states a **standing instruction** — a permission, an authorised account, a
 quantity cap, a prohibition ("never mention X to Y"), a preference — write it to a **file in the
-same turn** (admitted to RESUME's Notes first; the brain only on evidence: `checkpoint.md`), before doing the work it governs. Not at the end of the task, not at the next
+same turn** (an "always" or "never" to the standing rules or its topic page, `references/brain-schema.md` §1; any other ask to RESUME's Notes first: `checkpoint.md`), before doing the work it governs. Not at the end of the task, not at the next
 checkpoint: a rule that lives only in the conversation is a rule the next summarization can drop,
 and a dropped `don't do X` is indistinguishable from permission. This is one of your gates in
 practice, not a tidiness habit.

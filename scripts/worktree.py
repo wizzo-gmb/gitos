@@ -12,9 +12,11 @@ stdlib-only, harness-neutral (plain git; no client feature is assumed).
                The same for slice SN of a folder order, in its own worktree `wo-NNN-sN` on branch `wo-NNN-sN`
                (one per slice, so parallel slices never share a checkout), with the slice marker the edit hook
                reads. `status`, `reap` and the canary treat it like `wo-NNN`.
-  reap NNN     Remove that worktree (and every `wo-NNN-sN` slice worktree of the order) and delete its branch, only if the branch is merged (into the
+  reap NNN     Remove that worktree (and every `wo-NNN-sN` slice worktree of the order), only if the branch is merged (into the
                current branch, the default branch or a declared integration branch) and the
-               worktree has no changed or untracked files. A removal git refuses over a long path
+               worktree has no changed or untracked files. The branch is deleted only when the main branch holds it, or
+               the sprint branch of the sprint worktree the reap runs in (see DELETING A BRANCH), else it is kept and
+               said. A removal git refuses over a long path
                ("Filename too long", or on Windows a path past 260 characters) is retried (see LONG PATHS).
                A slice worktree is taken by `reap NNN` only when it is reapable (see `status`): a slice with no commits
                yet is a worker about to start, and an order a live sprint claims is never reaped (see SPRINTS).
@@ -24,6 +26,12 @@ stdlib-only, harness-neutral (plain git; no client feature is assumed).
                worktrees alike.
   status       READ-ONLY. Every linked worktree and every `wo-NNN` / `worktree-*` local branch,
                classed in flight / reapable / abandoned / dirty. `--json` for scripts.
+  sprints      READ-ONLY. Every leftover sprint worktree: "looks finished", or each reason it is kept (see SPRINT TREES).
+  sprints ID...
+               READ-ONLY preview of each: folder, branch, every file git does not track, the files behind a clean filter, the
+               folders copied first, and a code.
+  sprints remove ID@CODE...
+               Remove those sprint worktrees, only the ones named, only from the main checkout (see SPRINT TREES).
   lock acquire [--wait S] | release | status
                The merge lock of the home: one merge, gate and landing at a time across the home's sprints and the
                interactive orchestrator (see THE MERGE LOCK).
@@ -35,6 +43,7 @@ Usage:
     python worktree.py new NNN [--slice SN] [ROOT] [--home DIR]
     python worktree.py reap NNN | NNN-sN | wo-NNN-sN | --merged [ROOT] [--home DIR]
     python worktree.py status [ROOT] [--home DIR] [--json]
+    python worktree.py sprints [ID... | remove ID@CODE...] [--home DIR]
     python worktree.py lock acquire [--wait S] [--pid N] | release [--pid N] | status [ROOT] [--home DIR]
     python worktree.py land [--wait S] [--pid N] [ROOT] [--home DIR]
     python worktree.py settle before --base SHA [--home MAINHOME] [ROOT]
@@ -44,14 +53,42 @@ Exit codes: 0 = done / nothing to do, 1 = refused (reason printed), 2 = usage or
 SPRINTS (WO-150). A named sprint runs in its own worktree `<repo name>.worktrees/sprint-<id>` on branch `sprint-<id>` (the
 driver makes it); its claims, state, signals and the merge lock live in the MAIN checkout's home (`GITOS_SPRINT_HOME`).
   * `reap` and the inventory never take a `sprint-<id>` worktree or branch, however a `worktrees.json` glob classes it: the
-    driver removes it, and only when its branch is in the main branch and it is clean.
+    driver removes it, and only when its branch is in the main branch and it is clean; one it left is removed by name only
+    (SPRINT TREES). A sprint's worktree is one whatever
+    is checked out in it: its branch, its folder name or its git admin folder name (the `gitdir:` line in `<path>/.git`) is
+    `sprint-<id>`; a folder that is there with a `.git` nobody can read counts as one too.
   * A work-order a live sprint claims (`<home>/sprint/claims/WO-NNN.json`, live = pid alive and the same start time) is in
     flight for everybody else: `status` shows it so, `reap` of any form refuses it. The sprint's own session is not "another".
   * `new` also runs inside a sprint worktree. Its worker worktrees go to `<sprint worktree path>.worktrees/` (a sibling of
     the sprint worktree, whatever `worktrees.json` says): no two sprints share a path, none lands inside another sprint's
     tree, and a path inside any other worktree of the repository is refused. The workers branch from the sprint branch.
   * `reap` also runs inside a sprint worktree, and then takes only the worktrees under that sprint's `.worktrees/` (HEAD,
-    the sprint branch, is what they are merged into).
+    the sprint branch, is what they are merged into). Their branches go when the main branch or that sprint branch holds
+    them (DELETING A BRANCH).
+
+SPRINT TREES. What a sprint's driver left behind is removed only by `sprints remove <id>@<code>`, after the preview that printed the
+code; nothing else reaches that removal, and there is no force option and no "all". Every condition is read at removal, and a
+reading that fails or cannot be taken keeps the tree and says which:
+  * run from the main checkout, with `GITOS_SPRINT_ID` and `GITOS_SPRINT` unset and no git location variable (`GIT_DIR`,
+    `GIT_INDEX_FILE`, ...); a preview reads this too and prints no code where a removal would refuse for it;
+  * the code equals a fresh one over the branch tip, the folders to be copied, a walk of the whole tree (path, type, size,
+    time, link target; no link followed) and the files that pass through a clean filter, so anything that changed since the
+    preview refuses;
+  * exactly one worktree has `sprint-<id>` checked out, at the driver's folder, not a link, not locked, and not the caller's;
+  * no live sprint of that id: no claim of it alive and no claim unreadable;
+  * the main branch holds the branch's tip, and no commit is held only by the tree's reflogs (each is printed with the
+    `git branch` line that saves it);
+  * clean, with the settings that hide files overridden, and no assume-unchanged or skip-worktree file;
+  * the tree's git admin folder holds only what a finished, idle worktree has (`ADMIN_FILES` and what follows it): anything else
+    keeps the tree and is named, since a stopped operation and its autostash live there alone while status can be clean;
+  * every tracked file holds what the index holds, by content (`hash-object`, so attributes and filters apply), not by the stat
+    cache;
+  * nothing of another repository or worktree inside it (a `.git`, a bare repository, a submodule store, a gitlink);
+  * the declared folders, and the tree's own `worktree-archive/`, are copied first.
+A clean filter can leave a tracked file holding more than git stores; that does not keep the tree, the preview lists such files.
+Then the folder is renamed to `<folder>.removing` (on Windows a process working in it, or a file open in it, refuses that), every
+reading is taken again, and any difference, error or Ctrl-C renames it back. Only then is it deleted, its record dropped and the
+branch deleted if the main branch holds it. A `.removing` folder a hard kill left is reported by `sprints` and never finished.
 
 THE MERGE LOCK. `<main home>/sprint/merge.lock` is `{"holder", "pid", "start", "since"}`, and during a `land` also `"step"` (merge, index, canary, gate or fast-forward; `lock status` shows it). The main home is `GITOS_SPRINT_HOME`
 (when it names a home of this repository), else the main checkout's own home. `holder` is `GITOS_SPRINT_ID`, else
@@ -82,7 +119,8 @@ LAND. Run in the sprint worktree, under the lock, in this order; the lock is rel
      refuse, and one that cannot be read excuses nothing.
   4. fast-forward the main branch to the sprint branch in the main checkout, refused when that checkout is not on the
      main branch or has changed tracked files (the operator's own window is never merged over; an untracked file does not
-     refuse, git itself refuses one that would be overwritten) or when the main branch moved since step 1.
+     refuse, git itself refuses one that would be overwritten) or when the main branch moved since step 1. No branch is
+     deleted here: a reap in the sprint worktree (step 0, or the session's own) deletes a worker branch with its worktree.
   5. release the lock.
 The main branch is `main`, else `master`, else the branch the main checkout is on (the sprint driver's rule).
 
@@ -102,15 +140,26 @@ not the merge, the gate or the fast-forward, as two commands that call the same 
 WHAT IT RELIES ON. Only refusals git itself makes, checked against git 2.51 (`git help worktree`):
 `git worktree remove` (no force) refuses a worktree with modified or untracked files and a locked
 one, and says so; it does NOT check that the branch is merged, so `reap` checks that BEFORE it
-removes anything; `git branch -d` refuses an unmerged branch and a branch still checked out in a
-worktree (a worktree whose directory was deleted by hand stays registered until `git worktree
-prune`, which `reap` runs). Ignored files (for example `__pycache__`) do not block a removal.
+removes anything, nor that no other worktree lies under it, so `reap` refuses one that has a registered worktree
+inside. A worktree whose directory was deleted by hand stays registered: `reap` drops the record of the one item it
+reaps (`git worktree remove` on the missing folder) and never runs `git worktree prune`, which drops every such
+record. Ignored files (for example `__pycache__`) do not block a removal. `git worktree
+remove` gets 120 s (REMOVE_TIMEOUT): a large tree cut off part-way is left half deleted.
 
 WHAT IT NEVER DOES. No `--force` except the long-path retry below, no `git worktree unlock`, and no deletion from a hook or the canary:
 the canary and the `Stop` hook only READ the classification below. A refusal is printed with the reason
-and what the operator can do, and the run exits 1. `reap` does use `git branch -D`, and only after its
-own merged check passed: git's `-d` asks whether the branch is merged into the CURRENT branch alone,
-which is too narrow once work lands on an integration branch.
+and what the operator can do, and the run exits 1. No `git branch -d` or `-D` in a reap (see DELETING A BRANCH).
+
+DELETING A BRANCH (`delete_branch_in_main`, the sprint driver's too). Only when a branch that stays, the holder, holds its
+tip at that instant. The holder is the main branch (`main`, else `master`); for a reap that runs in a sprint's worktree with
+`sprint-<id>` checked out (git's symbolic HEAD, never a detached one and never the folder's name) it is that sprint branch
+too, tried after the main branch. A branch is never its own holder, and the driver's call takes the main branch alone. The
+holder's commit is read, the branch's tip must be an ancestor of it, no worktree may have the branch checked out, rebasing or
+bisecting, and one `git update-ref --stdin` transaction then verifies the holder at that commit and deletes the branch at
+that tip (never through a symbolic ref). `git branch -d` is not that test (with an upstream set it asks about the upstream,
+else about HEAD) and `-D` is none. In every other case the branch is kept and one line says why: no holder has the tip (HEAD,
+another current branch or an `integration` branch is none; the worktree still goes), or a reading that could not be taken
+(the run then exits 1).
 
 LONG PATHS (WO-125). When `git worktree remove` fails and the failure names a long path (git says "Filename too long") or,
 on Windows, a path inside a clean, unlocked worktree is longer than 260 characters (then the plain removal is not tried at all: over
@@ -118,7 +167,7 @@ an ignored long path git deletes part of the tree and its own record before it f
 each fallback it takes: (1) a status check with `core.longpaths=true`, and a worktree that shows a changed or untracked file there is
 refused, never forced; (2) `git -c core.longpaths=true worktree remove --force` on that one worktree; (3) whatever
 directory is left is removed through the Windows extended-length prefix by a walk that unlinks a link and never follows one;
-(4) `git worktree prune`. A locked worktree is never retried. Only the named worktree's own directory is touched.
+(4) its record is dropped if it is still there. A locked worktree is never retried. Only the named worktree's own directory is touched.
 
 THE DECLARED LAYOUT. An optional `<home>/worktrees.json`, every key optional:
   {"root": "<dir>", "roots": ["<glob>"], "branches": ["<glob>"], "integration": ["<glob>"],
@@ -128,7 +177,10 @@ matches a `roots` glob, or whose branch matches a `branches` glob, is managed (k
 detached checkout included (it has no branch; reap removes the worktree only). MERGED means the tip is
 an ancestor of the current HEAD, of the default branch (`main`, else `master`), or of a local branch
 matching an `integration` glob; the status line names which. `archive` lists ignored directories copied
-to `<home>/worktree-archive/<name>/<dir>` before a removal. A malformed file is a one-line refusal.
+to `<home>/worktree-archive/<name>/<dir>` before a removal. A declared path that is there and is not copied whole keeps the
+worktree and is named: a file, a link, a link under it that leads back inside the worktree, a folder or status that cannot
+be read, a copy error. A link under it that leads outside is left out. A copy never merges into what is there: it goes to
+`<name>-2`, `<name>-3`, ... A malformed file is a one-line refusal.
 
 THE LINK GUARD. Before any removal, every symlink or Windows junction inside the worktree whose target
 is outside it is unlinked (the link, never its target; links are never traversed); one that cannot be
@@ -142,7 +194,9 @@ was checked, and git might find it clean a moment later.
 
 THE CLASSES, one per branch or worktree (`classify`):
   dirty      uncommitted or untracked files in the worktree.
-  reapable   merged (see DECLARED LAYOUT) and clean, and not brand new (see FRESH).
+  reapable   merged (see DECLARED LAYOUT) and clean, and not brand new (see FRESH). A branch with no worktree only when
+             the main branch holds it, in a sprint's worktree too: a reap there takes worktrees only, so nothing deletes such
+             a branch on the sprint branch's word (see DELETING A BRANCH).
   abandoned  unmerged work that nothing is going to finish: a `wo-NNN` whose work-order is resolved
              or missing, or a `worktree-*` branch with no worktree left.
   in flight  everything else: an open work-order, a locked worktree, a `worktree-*` worktree that is
@@ -167,12 +221,14 @@ import argparse
 import contextlib
 from datetime import datetime, timezone
 import fnmatch
+import hashlib
 import importlib.util
 import json
 import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import time
@@ -193,6 +249,8 @@ WO_FILE_RE = re.compile(r"^(?:[A-Za-z]+[-_.]?)?(\d{3})(?!\d)[-_.][A-Za-z0-9][\w.
 WO_DIR_RE = re.compile(r"^(?:[A-Za-z]+[-_.]?)?(\d{3})(?!\d)(?:[-_.][A-Za-z0-9][\w.-]*)?$")
 SLICE_MARKER = "gitos-slice"
 GIT_TIMEOUT = 30
+REMOVE_TIMEOUT = 120                               # `git worktree remove` (the sprint driver's GIT_LONG): 30 s cut off a large tree
+TRUNKS = ("main", "master")                        # the main branch: the holder of a branch delete (see DELETING A BRANCH)
 LAYOUT_FILE = "worktrees.json"
 ARCHIVE_DIR = "worktree-archive"
 ARCHIVE_WARN_BYTES = 1024 ** 3                     # an archive copy over this says that it stays until somebody deletes it
@@ -201,6 +259,8 @@ CLASSES = ("in flight", "reapable", "abandoned", "dirty")
 SCRIPTS = Path(__file__).resolve().parent          # where ledger_index.py, brain_lint.py, canary.py and compact_restore.py are
 SPRINT_BRANCH_RE = re.compile(r"^sprint-([a-z0-9-]{1,32})$")     # a named sprint's branch and worktree name (the driver's)
 SPRINT_ID_RE = re.compile(r"^[a-z0-9-]{1,32}$")
+SPRINT_TREE = "a sprint's worktree (its driver removes it)"
+SPRINT_UNREAD = "its `.git` cannot be read, so it counts as a sprint's worktree"
 LOCK_FILE = "merge.lock"
 GUARD_STALE_S = 30            # a takeover guard older than this belongs to a process that died inside it
 INTERACTIVE = "interactive"
@@ -238,18 +298,20 @@ def _kill_tree(proc):
         pass
 
 
-def _spawn(argv, cwd, timeout):
+def _spawn(argv, cwd, timeout, stdin=None):
     """Run `argv` in `cwd` with a timeout that holds on every platform, grandchildren included. -> (returncode, stdout, stderr, why);
     `why` is "" or "timed out after Ns" / "cannot run ..." (returncode None). On a timeout the whole process tree is killed and the
-    output is waited for a bounded time (the output of an orphan that holds the pipes is abandoned)."""
+    output is waited for a bounded time (the output of an orphan that holds the pipes is abandoned). `stdin`: text to feed it."""
     kw = {} if sys.platform == "win32" else {"start_new_session": True}
+    if stdin is not None:
+        kw["stdin"] = subprocess.PIPE
     try:
         proc = subprocess.Popen(argv, cwd=str(cwd), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8",
                                 errors="replace", **kw)
     except (OSError, subprocess.SubprocessError) as e:
         return None, "", "", f"cannot run {argv[0]!r}: {e}"
     try:
-        out, err = proc.communicate(timeout=timeout)
+        out, err = proc.communicate(input=stdin, timeout=timeout)
     except subprocess.TimeoutExpired:
         _kill_tree(proc)
         try:
@@ -263,9 +325,9 @@ def _spawn(argv, cwd, timeout):
     return proc.returncode, out or "", err or "", ""
 
 
-def git(root, *args, timeout=GIT_TIMEOUT):
+def git(root, *args, timeout=GIT_TIMEOUT, stdin=None):
     """-> (returncode, stdout, stderr); returncode None when git is absent or times out (its whole process tree is then killed)."""
-    rc, out, err, _ = _spawn(["git", "-C", str(root), *args], os.getcwd(), timeout)
+    rc, out, err, _ = _spawn(["git", "-C", str(root), *args], os.getcwd(), timeout, stdin)
     return (rc, out, err) if rc is not None else (None, "", "")
 
 
@@ -499,6 +561,99 @@ def _ahead(root, tip):
         return None
 
 
+# ------------------------------------------------------------------------------- deleting a branch
+def main_commit(root, run=None):
+    """The main branch of the repository at `root` (`main`, else `master`; never the branch a checkout happens to be on) and the
+    commit it is at. -> (name, sha, "", False), or ("", "", why, failed): `failed` when git could not say, not when there is none."""
+    run = run or git
+    for name in TRUNKS:
+        rc, out, _ = run(root, "rev-parse", "--verify", "-q", f"refs/heads/{name}^{{commit}}")
+        if rc == 0 and out.strip():
+            return name, out.strip(), "", False
+        if rc != 1:
+            return "", "", f"git could not read whether there is a `{name}` branch", True
+    return "", "", "there is no `main` or `master` branch, so nothing says it has landed", False
+
+
+def _branch_in_use(root, branch, run):
+    """Why a worktree still has `branch`: checked out there, or being rebased or bisected there (`git worktree list` shows such a
+    one as detached, so the state files of every git dir are read). "" when none does."""
+    rc, out, _ = run(root, "worktree", "list", "--porcelain")
+    if rc != 0:
+        return "git could not list the worktrees"
+    path = ""
+    for line in out.splitlines():
+        if line.startswith("worktree "):
+            path = line[9:]
+        elif line == f"branch refs/heads/{branch}":
+            return f"it is checked out in {path}"
+    rc, out, _ = run(root, "rev-parse", "--git-common-dir")
+    if rc != 0 or not out.strip():
+        return "git could not say where its worktree records are"
+    common = Path(out.strip())
+    common = common if common.is_absolute() else Path(root) / common
+    ref = f"refs/heads/{branch}"
+    states = (("rebase-merge/head-name", ref), ("rebase-apply/head-name", ref), ("rebase-merge/update-refs", ref),
+              ("BISECT_START", branch))
+    try:
+        dirs = [common] + (list((common / "worktrees").iterdir()) if (common / "worktrees").is_dir() else [])
+        for d in dirs:
+            for name, want in states:
+                if (d / name).is_file() and want in (d / name).read_text(encoding="utf-8", errors="replace").splitlines():
+                    return f"a rebase or bisect of it is under way ({posix(d / name)})"
+    except OSError as e:
+        return f"the worktree records could not be read ({e.strerror or e})"
+    return ""
+
+
+def delete_branch_in_main(root, branch, run=None, sprint=""):
+    """THE ONE BRANCH DELETE of a reap and of the sprint driver (see DELETING A BRANCH): `branch` goes only when a holder has its
+    tip at that instant: the main branch, else `sprint`, the sprint branch of the worktree a reap runs in (`sprint_holder`); ""
+    (the driver) is the main branch alone. -> ("", False) deleted; (why it is kept, False) no holder has it; (why, True)
+    something could not be read, or git refused. `run(root, *argv, stdin=None)` -> (rc, out, err), by default `git`; the driver
+    gives its own, which tries again while git is busy."""
+    run = run or git
+    main, at, why, failed = main_commit(root, run)
+    if sprint == branch:
+        sprint = ""
+    if failed or (why and not sprint):
+        return why, failed
+    if branch == main:
+        return "it is the main branch", False
+    ref = f"refs/heads/{branch}"
+    rc, out, _ = run(root, "rev-parse", "--verify", "-q", ref)
+    tip = out.strip()
+    if rc != 0 or not tip:
+        return "git could not read its tip", True
+    for holder, held_at in ((main, at), (sprint, "")):
+        if holder and not held_at:
+            rc, out, _ = run(root, "rev-parse", "--verify", "-q", f"refs/heads/{holder}^{{commit}}")
+            held_at = out.strip()
+            if rc != 1 and (rc != 0 or not held_at):
+                return f"git could not read `{holder}`", True
+        if not held_at:
+            continue
+        rc, _, _ = run(root, "merge-base", "--is-ancestor", tip, held_at)
+        if rc == 0:
+            break
+        if rc != 1:
+            return f"git could not compare it with `{holder}`", True
+    else:
+        said = f"`{main}` does not hold it" if main else why
+        return said + (f"; `{sprint}` does not either" if sprint else ""), False
+    why = _branch_in_use(root, branch, run)
+    if why:
+        return why, True
+    # one transaction, whole or not at all: it fails when the holder or the branch has moved since it was read. `-z`: no
+    # line ends to translate. `no-deref`: a branch that is a symbolic ref goes itself, never the ref it points at
+    rc, _, err = run(root, "update-ref", "--stdin", "-z",
+                     stdin=f"verify refs/heads/{holder}\0{held_at}\0option no-deref\0delete {ref}\0{tip}\0")
+    if rc != 0:
+        return f"git did not delete it: {' '.join((err or '').split())[:240] or 'no output'}", True
+    run(root, "config", "--remove-section", f"branch.{branch}")     # as `git branch -D` does; none there is no error
+    return "", False
+
+
 def _fresh(root, branch):
     """True when the branch has never had a commit of its own (one distinct reflog hash)."""
     out = git_ok(root, "reflog", "show", "--format=%H", f"refs/heads/{branch}")
@@ -591,6 +746,13 @@ def sprint_of(root):
     return m.group(1) if m else ""
 
 
+def sprint_holder(root):
+    """The branch beside the main one that holds a tip for a reap run at `root`: `sprint-<id>` when `root` is that sprint's worktree
+    with that branch checked out (git's symbolic HEAD: a detached one, or the folder's name, makes no holder), else ""."""
+    sid = sprint_of(root)
+    return f"sprint-{sid}" if sid else ""
+
+
 def worker_root(sprint_root):
     """Where the worker worktrees of the sprint worktree `sprint_root` go: `<sprint worktree path>.worktrees`, a sibling of the
     sprint worktree itself (never inside it, never inside another sprint's)."""
@@ -598,9 +760,39 @@ def worker_root(sprint_root):
     return sprint_root.parent / f"{sprint_root.name}.worktrees"
 
 
+def _admin_name(path):
+    """The name of a linked worktree's git admin folder (the basename of the `gitdir:` line in `<path>/.git`), which a
+    `git worktree move` and a checkout leave as `new` made it; None when it cannot be read."""
+    try:
+        with open(_ext(os.path.join(str(path), ".git")), encoding="utf-8", errors="replace") as fh:
+            line = fh.readline().strip()
+    except OSError:
+        return None
+    return Path(line[7:].strip()).name or None if line.startswith("gitdir:") else None
+
+
 def _is_sprint_entry(e):
-    """A worktree entry that is a named sprint's (its branch, or for a detached checkout its folder, is `sprint-<id>`)."""
-    return bool(SPRINT_BRANCH_RE.fullmatch(e["branch"] or Path(e["path"]).name))
+    """Why a worktree entry is a named sprint's, "" when it is not: its branch, its folder name or its git admin folder name is
+    `sprint-<id>`, whatever is checked out in it. A folder that is there with a `.git` nobody can read counts (the safe answer)."""
+    if any(SPRINT_BRANCH_RE.fullmatch(n) for n in (e["branch"] or "", Path(e["path"]).name)):
+        return SPRINT_TREE
+    if not os.path.isdir(_ext(e["path"])):
+        return ""
+    admin = _admin_name(e["path"])
+    if admin is None:
+        return SPRINT_UNREAD
+    return SPRINT_TREE if SPRINT_BRANCH_RE.fullmatch(admin) else ""
+
+
+def sprint_entry_id(e):
+    """The id of the sprint a worktree entry belongs to: from its branch, else its folder name, else its git admin folder name;
+    "" when none of them says one."""
+    admin = _admin_name(e["path"]) if os.path.isdir(_ext(e["path"])) else None
+    for name in (e["branch"] or "", Path(e["path"]).name, admin or ""):
+        m = SPRINT_BRANCH_RE.fullmatch(name)
+        if m:
+            return m.group(1)
+    return ""
 
 
 def live_claims(mhome, own=""):
@@ -633,7 +825,7 @@ def classify(item):
     kind, merged = item["kind"], item["merged"]
     has_dir = item["path"] is not None
     if item.get("sprint"):
-        return "in flight", "a sprint's worktree (its driver removes it)"
+        return "in flight", item.get("sprint_why") or SPRINT_TREE
     if item["dirty"]:
         return "dirty", f"{item['dirty']} changed or untracked file(s)"
     if item.get("target"):
@@ -648,6 +840,8 @@ def classify(item):
         if item["fresh"] and (item["wo"] == "open" if kind == "wo" else has_dir):
             return "in flight", "no commits of its own yet"
         into = item.get("merged_into")
+        if not item.get("held_by_main", True):
+            return "in flight", f"merged into {into}; the branch stays until `main` or `master` holds it"
         why = "merged and clean" if item.get("merged_head", True) else f"merged into {into} and clean"
         return "reapable", why
     if kind == "declared":
@@ -681,6 +875,7 @@ def inventory(root, home):
         targets = _merge_targets(root, current, layout)
         claims = live_claims(main_home(root, home, entries), env_sprint_id())
         main_branch = entries[0]["branch"] if entries else None
+        trunk = main_commit(root)[1]
         by_branch = {e["branch"]: e for e in entries[1:] if e["branch"]}
         names = [b for b in refs.splitlines() if b and b != main_branch and _managed(b)]
         items = []
@@ -702,13 +897,18 @@ def inventory(root, home):
             else:
                 wo = "none"
             ahead, into = _merge_state(f"refs/heads/{name}", name)
+            sprint = _is_sprint_entry(entry) if entry is not None else ""     # whatever is checked out in it
+            held = True
+            if entry is None and ahead == 0:       # a branch alone: all a reap could do is delete it
+                held = bool(trunk) and git(root, "merge-base", "--is-ancestor", f"refs/heads/{name}", trunk)[0] == 0
             it = {"name": name, "kind": kind, "nnn": nnn, "branch": name, "path": path,
-                  "registered": entry is not None,
+                  "registered": entry is not None, "record": entry["path"] if entry else "",
                   "locked": bool(entry and entry["locked"]),
                   "lock_reason": entry["lock_reason"] if entry else "",
                   "prunable": bool(entry and entry["prunable"]),
                   "wo": wo, "ahead": ahead, "merged": ahead == 0, "merged_into": into,
-                  "claimed": claims.get(nnn, "") if nnn else "", "sprint": False,
+                  "claimed": claims.get(nnn, "") if nnn else "", "sprint": bool(sprint), "sprint_why": sprint,
+                  "held_by_main": held,
                   "target": _is_target(name, targets, layout),
                   "detached": False, "merged_head": into == targets[0][0],
                   "fresh": _fresh(root, name) if name and ahead == 0 else False,
@@ -732,8 +932,8 @@ def inventory(root, home):
                                            e["branch"])
             it = {"name": name, "kind": "declared" if decl else "other", "nnn": None, "branch": label,
                   "path": e["path"] if not e["prunable"] and Path(e["path"]).is_dir() else None,
-                  "registered": True, "locked": e["locked"], "lock_reason": e["lock_reason"],
-                  "claimed": "", "sprint": sprint,
+                  "registered": True, "record": e["path"], "locked": e["locked"], "lock_reason": e["lock_reason"],
+                  "claimed": "", "sprint": bool(sprint), "sprint_why": sprint,
                   "prunable": e["prunable"], "wo": "none", "ahead": ahead, "merged": ahead == 0,
                   "merged_into": into, "merged_head": into == targets[0][0],
                   "target": _is_target(e["branch"], targets, layout),
@@ -876,6 +1076,14 @@ def _claim_refusal(mhome, nnn):
     return ""
 
 
+def _folder_missing(path):
+    """True when nothing is at `path` by that name; a folder whose status cannot be read is not called missing."""
+    try:
+        return _status(_ext(path)) is None
+    except OSError:
+        return False
+
+
 def cmd_new(root, home, nnn, slice_id=None):
     if toplevel(root) is None:
         print(f"worktree: {posix(root)} is not a git repository -> run `git init` first",
@@ -920,6 +1128,12 @@ def cmd_new(root, home, nnn, slice_id=None):
                       f"caller's worktrees go): it belongs to another sprint or window, so it is not reused -> leave it to its owner",
                       file=sys.stderr)
                 return 1
+            lost = _folder_missing(e["path"])
+            if lost:
+                print(f"worktree: {branch} has a worktree record whose folder is missing ({posix(Path(e['path']))}), nothing changed -> "
+                      f"if that folder is gone for good, drop its record with `git worktree remove \"{posix(Path(e['path']))}\"` (or "
+                      f"`git worktree prune`, which drops every record whose folder is missing), then retry", file=sys.stderr)
+                return 1
             print(f"worktree: {branch} already exists, nothing changed"
                   + (" but the slice marker" if slice_id else ""))
             if slice_id:
@@ -932,8 +1146,13 @@ def cmd_new(root, home, nnn, slice_id=None):
         return 1
     for e in entries:
         if not _same(e["path"], root) and _under(path, e["path"]) is not None:
-            print(f"worktree: {posix(path)} would be inside the worktree {posix(e['path'])} -> a worktree is never made "
-                  f"inside another one; change `root` in worktrees.json", file=sys.stderr)
+            if _folder_missing(e["path"]):
+                print(f"worktree: {posix(path)} cannot be made: a worktree record whose folder is missing is in the way "
+                      f"({posix(e['path'])}) -> if that folder is gone for good, drop its record with "
+                      f"`git worktree remove \"{posix(e['path'])}\"`, then retry", file=sys.stderr)
+            else:
+                print(f"worktree: {posix(path)} would be inside the worktree {posix(e['path'])} -> a worktree is never made "
+                      f"inside another one; change `root` in worktrees.json", file=sys.stderr)
             return 1
     if path.exists():
         print(f"worktree: {posix(path)} exists but is not a worktree of this repository -> "
@@ -1104,17 +1323,86 @@ def _size_text(n):
     return f"{n:.1f} GB"
 
 
-def _archive(root, home, it, archive_home=None):
+def _leads_inside(link, tree):
+    """True when `link` resolves to somewhere inside `tree`, or cannot be resolved (the safe answer)."""
+    try:
+        base = os.path.normcase(os.path.realpath(tree))
+        return os.path.commonpath([base, os.path.normcase(_plain(os.path.realpath(_ext(link))))]) == base
+    except ValueError:          # another drive
+        return False
+    except OSError:
+        return True
+
+
+def _folder_problem(src, tree):
+    """Why the declared folder `src` (extended form) of the worktree `tree` cannot be copied whole, "" when it can. No link is
+    followed; one that leads outside the worktree is left to the link guard (what it points at stays where it is)."""
+    stack = [src]
+    while stack:
+        try:
+            with os.scandir(stack.pop()) as entries:
+                for e in entries:
+                    if _link_kind(e.path):
+                        if _leads_inside(e.path, tree):
+                            return f"it holds a link that leads back inside the worktree ({posix(_plain(e.path))})"
+                    elif e.is_dir(follow_symlinks=False):
+                        stack.append(e.path)
+        except OSError as e:
+            return f"a folder in it cannot be read ({e})"
+    return ""
+
+
+def _status(path):
+    """`os.lstat` of `path`, None when nothing is there by that name; any other failure raises."""
+    try:
+        return os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+
+
+def _archive(root, home, it, archive_home=None, folders=None, check=False):
     """Copy each `archive` directory that exists in the worktree to
-    `<archive_home or home>/worktree-archive/<name>/<dir>`. -> (the line that says what was copied, where and how big it is, "" for
-    nothing; error text or None). Links inside are skipped, never followed; no file is skipped for its size."""
-    layout = load_layout(home)
-    if not layout["archive"]:
+    `<archive_home or home>/worktree-archive/<name>/<dir>` (`<name>-2`, ... when that is there already: nothing is merged into).
+    -> (the line that says what was copied, where and how big it is, "" for nothing; error text or None). Every declared path that
+    exists is copied or it is an error naming it: a file, a link, a link under it that leads back inside, a status or folder that
+    cannot be read, a copy error. Links that lead outside are skipped, never followed; no file is skipped for its size.
+    `folders`: the declared list to copy instead of the layout's. `check`: nothing is copied -> (the paths that would be, error)."""
+    folders = load_layout(home)["archive"] if folders is None else folders
+    if not folders:
+        return [] if check else "", None
+    tree = _ext(it["path"], True)
+    found = []                                    # (declared text, its parts, its path in the worktree)
+    for rel in folders:
+        parts = Path(rel).parts
+        src = os.path.join(tree, *parts) if parts else tree
+        try:
+            # two readings: as written, and as Windows reads a plain path (it trims a trailing dot or space)
+            st, plain = _status(src), _status(os.path.join(it["path"], *parts))
+        except OSError as e:
+            return "", f"archive of {rel} failed: its status cannot be read ({e})"
+        if plain is not None and not (st is not None and os.path.samestat(st, plain)):
+            return "", (f"archive of {rel} failed: what is there is not named as written (Windows drops a trailing dot or "
+                        f"space) -> correct the entry in {LAYOUT_FILE}")
+        if st is None:
+            continue
+        why = ("it is a link, not a folder" if _link_kind(src) else "it is not a folder" if not stat.S_ISDIR(st.st_mode)
+               else _folder_problem(src, it["path"]))
+        if why:
+            return "", f"archive of {rel} failed: {why}"
+        found.append((rel, parts, src))
+    if check:
+        return [rel for rel, _, _ in found], None
+    if not found:
         return "", None
-    dest_base = Path(archive_home or home) / ARCHIVE_DIR / re.sub(r"[^\w.-]+", "-", it["name"])
+    area = Path(archive_home or home) / ARCHIVE_DIR
+    safe = re.sub(r"[^\w.-]+", "-", it["name"])
+    dest_base, n = area / safe, 1
+    while any(os.path.lexists(_ext(dest_base.joinpath(*parts), True)) for _, parts, _ in found):
+        n += 1
+        dest_base = area / f"{safe}-{n}"
     # an archive kept outside this worktree (land step 0) must not edit this worktree's .gitignore: land refuses a dirty tree
     ignore_rel = None if archive_home else _under(Path(home) / ARCHIVE_DIR, root)
-    copied, total = [], 0
+    done, total = [], 0
 
     def skip_links(d, names):
         return [n for n in names if _link_kind(os.path.join(d, n))]
@@ -1125,21 +1413,21 @@ def _archive(root, home, it, archive_home=None):
         total += os.path.getsize(dst)
         return dst
 
-    for rel in layout["archive"]:
-        src = Path(it["path"]) / rel
-        if _link_kind(src) or not src.is_dir():
+    for rel, parts, src in sorted(found, key=lambda f: len(f[1])):       # an outer folder first: it holds the inner one
+        key = tuple(map(os.path.normcase, parts))
+        if any(key[:len(p)] == p for p in done):
             continue
         try:
             if ignore_rel and ignore_rel != ".":
                 ensure_ignored(root, ignore_rel)
-            shutil.copytree(src, dest_base / rel, ignore=skip_links, copy_function=copy, dirs_exist_ok=True)
+            dst = os.path.join(_ext(dest_base, True), *parts) if parts else _ext(dest_base, True)
+            shutil.copytree(src, dst, ignore=skip_links, copy_function=copy)
         except (OSError, shutil.Error) as e:
             return "", f"archive of {rel} failed: {e}"
-        copied.append(rel)
-    if not copied:
-        return "", None
+        done.append(key)
     big = f", kept until you delete it; narrow `archive` in {LAYOUT_FILE}" if total > ARCHIVE_WARN_BYTES else ""
-    return f"archived {', '.join(copied)} to {posix(Path(archive_home or home) / ARCHIVE_DIR)} ({_size_text(total)}{big})", None
+    where = f"{posix(area)}" + (f" as {dest_base.name}" if n > 1 else "")
+    return f"archived {', '.join(rel for rel, _, _ in found)} to {where} ({_size_text(total)}{big})", None
 
 
 def _longest_path(top):
@@ -1196,10 +1484,13 @@ def _remove_worktree(root, it):
     -> (ok, messages when it was removed (each fallback taken named), git's error text when it was not)."""
     path = it["path"]
     long_path, err = os.name == "nt" and _longest_path(path) > LONG_PATH, ""
+    unfinished = f"`git worktree remove` did not finish within {REMOVE_TIMEOUT} s (or could not run)"
     if it["locked"] or it["dirty"] or not long_path:       # a plain removal of a long path stops half-way: files and record gone, folder left
-        rc, _, err = git(root, "worktree", "remove", path)
+        rc, _, err = git(root, "worktree", "remove", path, timeout=REMOVE_TIMEOUT)
         if rc == 0:
             return True, [f"removed worktree {path}"], ""
+        if rc is None:
+            return False, [], unfinished
     long_named = "filename too long" in err.lower()
     if it["locked"] or it["dirty"] or not (long_named or long_path):
         return False, [], err
@@ -1209,7 +1500,7 @@ def _remove_worktree(root, it):
     if out is None or out.strip():
         return False, [], ("the worktree could not be read with core.longpaths=true" if out is None else
                            "with core.longpaths=true it shows changed or untracked files, so it is not forced")
-    rc, _, ferr = git(root, "-c", "core.longpaths=true", "worktree", "remove", "--force", path)
+    rc, _, ferr = git(root, "-c", "core.longpaths=true", "worktree", "remove", "--force", path, timeout=REMOVE_TIMEOUT)
     if rc == 0:
         msgs.append(f"removed worktree {path} with --force (clean, checked with core.longpaths=true)")
     if os.path.lexists(_ext(path)):
@@ -1219,9 +1510,21 @@ def _remove_worktree(root, it):
         if left:
             return False, [], f"the leftover directory could not be removed: {left}"
         msgs.append("removed the leftover directory through the extended-length prefix")
-    git(root, "worktree", "prune")
-    msgs.append("pruned worktree records")
+    if rc != 0 and _drop_record(root, path):
+        msgs.append("dropped its worktree record")
     return True, msgs, ""
+
+
+def _drop_record(root, path):
+    """Drop the record of the one worktree at `path`, whose folder is gone: `git worktree remove` then touches no other record, as
+    `git worktree prune` would. Nothing is run when the folder is there or cannot be read; git keeps a locked one.
+    -> True when it went."""
+    try:
+        if _status(_ext(path)) is not None:
+            return False
+    except OSError:
+        return False
+    return git(root, "worktree", "remove", path)[0] == 0
 
 
 def _is_slice(it):
@@ -1235,9 +1538,13 @@ def _reap_one(root, it, current, home=None, by_order=False, archive_home=None):
     if it.get("target"):
         return False, [f"worktree: {name} NOT reaped: it is a merge target (the default or an "
                        f"integration branch), where work lands"]
+    sid = sprint_entry_id({"branch": it["branch"], "path": it["path"] or ""}) if it.get("sprint") else ""
     if it.get("sprint"):
-        return False, [f"worktree: {name} NOT reaped: it is a sprint's worktree; the sprint driver removes it, and only "
-                       f"when its branch is in the main branch and it is clean"]
+        return False, [f"worktree: {name} NOT reaped: {SPRINT_UNREAD}; look at what its folder holds and remove it by hand"
+                       if it.get("sprint_why") == SPRINT_UNREAD else
+                       f"worktree: {name} NOT reaped: it is a sprint's worktree; the sprint driver removes it, and only when its "
+                       f"branch is in the main branch and it is clean; one the driver left: `worktree.py sprints"
+                       f"{' ' + sid if sid else ''}`"]
     if it.get("claimed"):
         return False, [f"worktree: {name} NOT reaped: WO-{it['nnn']} is claimed by {it['claimed']}; reap it once that "
                        f"sprint has finished (its claim goes with it)"]
@@ -1263,6 +1570,14 @@ def _reap_one(root, it, current, home=None, by_order=False, archive_home=None):
         if it["dirty"]:
             return False, [f"worktree: {name} NOT reaped: it has modified or untracked files, or its state could not be read",
                            "          -> commit or discard what is in it, then retry"]
+        entries = _entries(root)
+        if entries is None:
+            return False, [f"worktree: {name} NOT reaped: git could not list the worktrees, so one nested in it is not ruled out"]
+        nested = [e["path"] for e in entries if _under(e["path"], it["path"]) not in (None, ".")]
+        if nested:
+            return False, [f"worktree: {name} NOT reaped: another worktree lies under it and would be deleted with it: "
+                           f"{', '.join(nested)}",
+                           "          -> finish with that one first (`git worktree remove` or `git worktree move`), then retry"]
         if home is not None:
             line, bad = _archive(root, home, it, archive_home)
             if bad:
@@ -1276,23 +1591,29 @@ def _reap_one(root, it, current, home=None, by_order=False, archive_home=None):
             msgs.append(f"unlinked {gone} link(s) pointing outside it")
         ok, done, err = _remove_worktree(root, it)
         if not ok:
-            hint = ("remove what is left of it by hand, then run `git worktree prune` and reap again"
+            hint = ("remove what is left of it by hand, then reap it again"
                     if "leftover directory" in err else
+                    "see what is left of it (`git status` there) before anything else" if "did not finish" in err else
                     "commit or discard what is in it, then retry")
             return False, [f"worktree: {name} NOT reaped: git refused: {err.strip()}",
                            f"          -> {hint}"]
         msgs.extend(done)
-    git(root, "worktree", "prune")
+    if it.get("record") and not it["path"]:
+        if _drop_record(root, it["record"]):
+            msgs.append("dropped the record of its missing folder")
+        elif it.get("detached"):
+            return False, [f"worktree: {name} NOT reaped: git did not drop its record ({it['record']})"]
     if it.get("detached") or not it["branch"] or it["branch"] == "(detached)":
         return True, [f"worktree: reaped {name} ({'; '.join(msgs) or 'nothing to remove'})"]
-    # `-D`, not `-d`: the merged check above already passed (against HEAD, the default branch or an
-    # integration branch). `-d` only looks at the current branch and would refuse work that landed
-    # elsewhere.
-    rc, out, err = git(root, "branch", "-D", it["branch"])
-    if rc != 0:
-        return False, msgs + [f"worktree: {name} branch NOT deleted: git refused: "
-                              f"{(err or out).strip().splitlines()[0] if (err or out).strip() else ''}"]
-    msgs.append(f"deleted branch {it['branch']}")
+    # the merged check above (HEAD, the default or an integration branch) lets the worktree go; the branch needs a holder
+    why, failed = delete_branch_in_main(root, it["branch"], sprint=sprint_holder(root))
+    if not why:
+        msgs.append(f"deleted branch {it['branch']}")
+        return True, [f"worktree: reaped {name} ({'; '.join(msgs)})"]
+    if failed or not msgs:          # something could not be done, or nothing was: a refusal
+        done = [f"worktree: {name}: {'; '.join(msgs)}"] if msgs else []
+        return False, done + [f"worktree: {name} branch NOT deleted: {why}"]
+    msgs.append(f"kept branch {it['branch']}: {why}")
     return True, [f"worktree: reaped {name} ({'; '.join(msgs)})"]
 
 
@@ -1307,7 +1628,8 @@ def cmd_reap(root, home, target, merged_all):
         return 1
     if target and SPRINT_BRANCH_RE.fullmatch(target):
         print(f"worktree: {target} NOT reaped: it is a sprint's worktree and branch; the sprint driver removes them, and only "
-              f"when the branch is in the main branch and the worktree is clean", file=sys.stderr)
+              f"when the branch is in the main branch and the worktree is clean; one the driver left: `worktree.py sprints "
+              f"{SPRINT_BRANCH_RE.fullmatch(target).group(1)}`", file=sys.stderr)
         return 1
     try:
         load_layout(home)
@@ -1343,6 +1665,688 @@ def cmd_reap(root, home, target, merged_all):
         ok, msgs = _reap_one(root, it, current, home, by_order)
         for m in msgs:
             print(m, file=None if ok else sys.stderr)
+        status = status or (0 if ok else 1)
+    return status
+
+
+# ----------------------------------------------------------------- sprint trees: list, preview, remove by name
+REMOVING = ".removing"
+SPRINT_NAMED_RE = re.compile(r"^([a-z0-9-]{1,32})@([0-9a-f]{16})$")        # `<id>@<code>`, as a preview prints it
+HASH_RE = re.compile(rb"[0-9a-f]{40}(?:[0-9a-f]{24})?")
+TREE_SETTINGS = ("-c", "core.longpaths=true", "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false",
+                 "-c", "core.checkStat=default", "-c", "core.trustctime=true")
+GIT_LOCATION_ENV = ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_NAMESPACE")
+# What the git admin folder of a finished, idle linked worktree holds. Any other entry keeps the tree: state that status does not
+# show (a stopped operation, its autostash) lives there, and a list of what is dangerous is never complete.
+ADMIN_FILES = ("HEAD", "commondir", "gitdir", "index", "ORIG_HEAD", "FETCH_HEAD", "REBASE_HEAD", "AUTO_MERGE", "COMMIT_EDITMSG")
+ADMIN_EMPTY_FILES = ("MERGE_RR",)                  # rerere's record of unresolved conflicts: harmless only when empty
+ADMIN_BARE_FOLDERS = ("refs", "NOTES_MERGE_WORKTREE", "fsmonitor--daemon")     # harmless while they hold folders and no file
+ADMIN_FOLDERS = ("logs",) + ADMIN_BARE_FOLDERS                                  # and reftable/, in a reftable repository
+ROOT_REFS = ("HEAD", "ORIG_HEAD", "REBASE_HEAD", "AUTO_MERGE")                  # the same list, where a state is a ref and no file
+OWN_REFS = ("refs/worktree/", "refs/bisect/", "refs/rewritten/")               # a tree's own refs go with its record
+REFTABLE_STUB = b"this repository uses the reftable format\n"                   # refs/heads of a reftable repository
+IDENT_NAME = "ident (git's own $Id$ keyword)"      # a clean conversion with no driver; a filter's name has no space
+
+
+def _read_git(root, *argv, ok=(0,), stdin=None):
+    """stdout of a git reading; any other exit, or none, raises (the reading could not be taken, so the tree stays)."""
+    rc, out, err = git(root, *argv, timeout=REMOVE_TIMEOUT, stdin=stdin)
+    if rc not in ok:
+        raise OSError("git did not answer" if rc is None else f"git failed: {' '.join((err or '').split())[:200]}")
+    return out
+
+
+def _tree_git(snap, *argv, ok=(0,), stdin=None):
+    """A reading of the sprint tree through its admin folder and wherever its folder is now, with the settings that hide files off."""
+    return _read_git(snap["place"], "--no-optional-locks", "--git-dir", snap["admin"], "--work-tree", snap["place"], *TREE_SETTINGS,
+                     *argv, ok=ok, stdin=stdin)
+
+
+def _walk_tree(top):
+    """Everything in the folder `top` but its root `.git`, no link followed -> (records, repos). A record is [relative path,
+    "d" | "f" | "l" | "o", size, mtime_ns, link target]; `repos` names each `.git` below the root and each folder shaped like a
+    bare repository (HEAD, objects/, refs/). Raises OSError on anything that cannot be listed or read."""
+    base = _ext(top, True)
+    records, repos, stack = [], [], [()]
+    while stack:
+        parts = stack.pop()
+        cur = os.path.join(base, *parts) if parts else base
+        with os.scandir(cur) as entries:
+            names = [e.name for e in entries]
+        shape = {}
+        for name in names:
+            if not parts and name == ".git":
+                continue
+            full = os.path.join(cur, name)
+            st = os.lstat(full)          # not the listing's own record of it, which NTFS brings up to date late
+            kind, target = "o", ""
+            if _link_kind(full):
+                kind, target = "l", os.readlink(full)
+            elif stat.S_ISDIR(st.st_mode):
+                kind = "d"
+                stack.append(parts + (name,))
+            elif stat.S_ISREG(st.st_mode):
+                kind = "f"
+            rel = "/".join(parts + (name,))
+            if name.lower() == ".git":
+                repos.append(rel)
+            shape[name.lower()] = kind
+            records.append([rel, kind, st.st_size, st.st_mtime_ns, target])
+        if (shape.get("head"), shape.get("objects"), shape.get("refs")) == ("f", "d", "d"):
+            repos.append("/".join(parts) or ".")
+    return sorted(records), sorted(repos)
+
+
+def _sprint_identity(root, home, sid, at, snap):
+    """The one worktree of sprint `sid`: its branch, the driver's folder, not a link, not locked, not this process's folder, and a
+    `.git` file, record and HEAD that agree. -> the reasons; `snap` gets "path" (the record's), "place" (where the folder is now:
+    `at`, else the path), "entries" and, when the tree can be read, "admin"."""
+    branch = f"sprint-{sid}"
+    entries = _entries(root)
+    if not entries:
+        return ["git could not list the worktrees"]
+    mine = [e for e in entries if e["branch"] == branch]
+    if len(mine) != 1 or mine[0] is entries[0]:
+        said = (f"{len(mine)} worktrees have branch {branch} checked out" if len(mine) > 1 else
+                f"branch {branch} is checked out in the main checkout" if mine else f"no worktree has branch {branch} checked out")
+        return [said + "".join(f"; {e['path']} is on {e['branch'] or 'a detached HEAD'}" for e in entries[1:]
+                               if e["branch"] != branch and _is_sprint_entry(e) and sprint_entry_id(e) == sid)]
+    entry = mine[0]
+    path = os.path.normpath(entry["path"])
+    place = at or path
+    snap.update(path=path, place=place, entries=entries)
+    want = layout_root(root, load_layout(home)) / branch
+    if not _same(path, want):
+        return [f"it is at {posix(path)}, not at the driver's folder {posix(want)}"]
+    if _link_kind(_ext(want)) or _link_kind(_ext(path)):
+        return [f"{posix(path)} is a link or junction, not a folder"]
+    if not os.path.isdir(_ext(place)):
+        if os.path.lexists(_ext(path + REMOVING)):
+            return [f"its folder is gone: a removal stopped part-way and what is left is at {posix(path + REMOVING)}; nothing "
+                    f"finishes it (rename it back, or delete it by hand)"]
+        return [f"its folder is gone: `git worktree remove {posix(path)}` drops the record"]
+    reasons = []
+    if at and _status(_ext(path)) is not None:
+        reasons.append(f"something new is at {posix(path)}")
+    if entry["locked"]:
+        reasons.append("it is locked" + (f" ({entry['lock_reason']})" if entry["lock_reason"] else ""))
+    if _inside(os.getcwd(), place) or _inside(os.getcwd(), path):
+        reasons.append("this process's working folder is inside it")
+    dot = _ext(os.path.join(place, ".git"))
+    line = ""
+    if stat.S_ISREG(os.lstat(dot).st_mode) and not _link_kind(dot):
+        with open(dot, encoding="utf-8") as fh:
+            line = fh.readline().strip()
+    if line.startswith("gitdir:"):
+        admin = os.path.normpath(os.path.join(path, line[7:].strip()))
+        back = Path(admin, "gitdir").read_text(encoding="utf-8").strip()
+        common = _common_dir(root)
+        if common and _same(Path(admin).parent, Path(common) / "worktrees") \
+                and _same(os.path.join(admin, back), os.path.join(path, ".git")):
+            snap["admin"] = admin
+            if _tree_git(snap, "symbolic-ref", "-q", "HEAD").strip() != f"refs/heads/{branch}":
+                reasons.append(f"its HEAD is not {branch}")
+            return reasons
+    return reasons + [f"{posix(place)}/.git and git's record of the worktree do not agree"]
+
+
+def _sprint_tip(root, home, sid, snap):
+    snap["tip"] = _read_git(root, "rev-parse", "--verify", f"refs/heads/sprint-{sid}^{{commit}}").strip()
+    return []
+
+
+def _sprint_walk(root, home, sid, snap):
+    snap["walk"], snap["repos"] = _walk_tree(snap["place"])
+    return []
+
+
+def _sprint_claims(root, home, sid, snap):
+    """No live sprint of this id. The claims folders of this home, of every standard home of the main checkout and of
+    GITOS_SPRINT_HOME; only a folder that does not exist counts as no claims."""
+    homes = [Path(home)] + [Path(root) / rel for rel in HOMES]
+    if os.environ.get("GITOS_SPRINT_HOME"):
+        homes.append(Path(os.environ["GITOS_SPRINT_HOME"]))
+    reasons, seen = [], set()
+    for folder in (h / "sprint" / "claims" for h in homes):
+        key = os.path.normcase(os.path.realpath(folder))
+        if key in seen:
+            continue
+        seen.add(key)
+        try:
+            with os.scandir(_ext(folder)) as entries:
+                names = sorted(e.name for e in entries)
+        except FileNotFoundError:
+            continue
+        except OSError as e:
+            reasons.append(f"the claims folder {posix(folder)} cannot be listed ({e.strerror or e}), so a live sprint is not ruled out")
+            continue
+        for name in (n for n in names if fnmatch.fnmatch(n, "WO-*.json")):
+            try:
+                rec = _cr().load_json(folder / name)
+                if not isinstance(rec, dict) or not isinstance(rec.get("sprint"), str) or isinstance(rec.get("pid"), bool) \
+                        or not isinstance(rec.get("pid"), int):
+                    raise ValueError("not a claim")
+            except (OSError, ValueError):
+                reasons.append(f"the claim {posix(folder / name)} cannot be read, so it may be this sprint's")
+                continue
+            if rec["sprint"] == sid and _live(rec):
+                reasons.append(f"sprint {sid} is running (pid {rec['pid']}, claim {name})")
+    return reasons
+
+
+def _sprint_landed(root, home, sid, snap):
+    main, at, why, _ = main_commit(root)
+    if why:
+        return [why]
+    rc, _, _ = git(root, "--no-replace-objects", "merge-base", "--is-ancestor", snap["tip"], at)
+    if rc == 0:
+        return []
+    if rc == 1:
+        return [f"`{main}` does not hold branch sprint-{sid} (at {snap['tip'][:12]}): its commits have not landed"]
+    return [f"git could not compare sprint-{sid} with `{main}`"]
+
+
+def _sprint_logs(root, home, sid, snap):
+    """No commit is held only by the tree's HEAD log or the branch's reflog (nor by a ref of the tree's own, which goes with its
+    record). Read through git and from the log files, old and new value of each entry. An absent or empty log holds nothing."""
+    found = set()
+    for ref in ("HEAD", f"refs/heads/sprint-{sid}"):
+        found.update(_tree_git(snap, "reflog", "show", "--format=%H", ref).split())
+    found.update(_tree_git(snap, "for-each-ref", "--format=%(objectname)", "refs/worktree", "refs/bisect", "refs/rewritten").split())
+    common = _common_dir(root)
+    if not common:
+        return ["git could not say where the reflogs are"]
+    for log in (Path(snap["admin"], "logs", "HEAD"), Path(common, "logs", "refs", "heads", f"sprint-{sid}")):
+        if _status(_ext(log)) is None:
+            continue
+        with open(_ext(log), "rb") as fh:
+            for line in fh:
+                found.update(w.decode("ascii") for w in line.split()[:2] if HASH_RE.fullmatch(w) and w.strip(b"0"))
+    todo, lost = sorted(found), []
+    for i in range(0, len(todo), 400):
+        out = _read_git(root, "--no-replace-objects", "rev-list", "--ignore-missing", *todo[i:i + 400], "--not", "--branches", "--tags")
+        lost += [h for h in out.split() if h not in lost]
+    if not lost:
+        return []
+    return [f"{len(lost)} commit(s) are held only by its reflogs and would be lost -> save them with the lines below, then "
+            f"preview again"] + [f"git branch rescue/{sid}-{h[:10]} {h}" for h in lost]
+
+
+def _some(names):
+    return ", ".join(names[:8]) + (f" and {len(names) - 8} more" if len(names) > 8 else "")
+
+
+def _sprint_clean(root, home, sid, snap):
+    reasons = []
+    changed = [x for x in _tree_git(snap, "status", "--porcelain", "-z", "--untracked-files=all",
+                                    "--ignore-submodules=none").split("\0") if x]
+    if changed:
+        reasons.append(f"it has {len(changed)} changed or untracked file(s): {_some(changed)}")
+    hidden = [x[2:] for x in _tree_git(snap, "ls-files", "-v", "-z").split("\0") if x and (x[0].islower() or x[0] == "S")]
+    if hidden:
+        reasons.append(f"git is told not to look at {len(hidden)} file(s) (assume-unchanged or skip-worktree): {_some(hidden)}")
+    return reasons
+
+
+def _harmless(admin, rel, kind, size, reftable):
+    """Whether the entry `rel` of a tree's git admin folder (`kind` and `size` as `_walk_tree` records them) is one a finished,
+    idle worktree has."""
+    if rel.endswith(".lock") or kind not in ("d", "f"):            # a git process may be running, or a link
+        return False
+    top, _, rest = rel.partition("/")
+    if not rest:
+        if kind == "d":
+            return top in ADMIN_FOLDERS or (reftable and top == "reftable")
+        return top in ADMIN_FILES or (top in ADMIN_EMPTY_FILES and not size)
+    if top == "logs":
+        return True
+    if reftable and top == "reftable":
+        return kind == "f" and (rest == "tables.list" or rest.endswith(".ref"))
+    if reftable and rel == "refs/heads" and kind == "f":
+        with open(_ext(os.path.join(admin, "refs", "heads")), "rb") as fh:
+            return fh.read(len(REFTABLE_STUB) + 1) == REFTABLE_STUB
+    return kind == "d" and top in ADMIN_BARE_FOLDERS
+
+
+def _sprint_admin(root, home, sid, snap):
+    """The tree's git admin folder, which goes with its record, holds only what a finished, idle worktree has; status can be clean
+    while a stopped operation or its autostash is there. Where refs are not files, git is asked for the tree's root refs and own
+    refs. A folder that cannot be read, or refs git cannot list, raise."""
+    admin = snap["admin"]
+    reftable = _read_git(root, "config", "--get", "extensions.refstorage", ok=(0, 1)).strip() not in ("", "files")
+    found = [".git"] if _status(_ext(os.path.join(admin, ".git"))) is not None else []      # the walk leaves a root .git out
+    for rel, kind, size, _, _ in _walk_tree(admin)[0]:
+        if not _harmless(admin, rel, kind, size, reftable):
+            top = rel.partition("/")[0]
+            name = rel if top in ADMIN_FOLDERS or top == "reftable" else top
+            if name not in found:
+                found.append(name)
+    if reftable:
+        for name in _tree_git(snap, "for-each-ref", "--include-root-refs", "--format=%(refname)").split():
+            if name.startswith(OWN_REFS) or not (name.startswith("refs/") or name in ROOT_REFS):
+                found.append(name)
+    if not found:
+        return []
+    return [f"its git admin folder, which is deleted with the tree, holds what a finished tree does not leave there: {_some(found)} "
+            f"-> finish or abort what left it, or look at it in {posix(admin)}"]
+
+
+def _index(snap):
+    """The tree's index, read once per reading: [(mode, object, stage, path), ...]."""
+    if "index" not in snap:
+        rows = []
+        for entry in _tree_git(snap, "ls-files", "-s", "-z").split("\0"):
+            if entry:
+                meta, rel = entry.split("\t", 1)
+                mode, sha, stage = meta.split()
+                rows.append((mode, sha, stage, rel))
+        snap["index"] = rows
+    return snap["index"]
+
+
+def _blob_hash(sha, size):
+    """A hash begun as git names a blob of `size` bytes, of the kind that made `sha`."""
+    h = hashlib.sha1() if len(sha) == 40 else hashlib.sha256()
+    h.update(b"blob %d\0" % size)
+    return h
+
+
+def _holds_bytes(path, sha):
+    """Whether the blob `sha` is the file at `path` byte for byte."""
+    with open(_ext(path), "rb") as fh:
+        h = _blob_hash(sha, os.fstat(fh.fileno()).st_size)
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest() == sha
+
+
+def _holds_link(path, sha):
+    """Whether the blob `sha` is the target of the link at `path`, in the form read here or with git's slashes."""
+    target = _plain(os.readlink(path))
+    for text in (target, target.replace(BS, "/")):
+        data = os.fsencode(text)
+        h = _blob_hash(sha, len(data))
+        h.update(data)
+        if h.hexdigest() == sha:
+            return True
+    return False
+
+
+def _stdin_path(rel):
+    """One line of `hash-object --stdin-paths`: a name git would misread as it stands is C-quoted, which git unquotes."""
+    if not (rel.startswith('"') or "\n" in rel or "\r" in rel):
+        return rel
+    return '"' + rel.replace(BS, BS * 2).replace('"', BS + '"').replace("\n", BS + "n").replace("\r", BS + "r") + '"'
+
+
+def _sprint_content(root, home, sid, snap):
+    """Every tracked file holds what git holds, by content and never by the stat cache: the index's object against the file hashed the
+    way git would store it (`hash-object --stdin-paths`, so its attributes and filters apply). A file the index holds byte for byte as
+    it is counts too (committed before an end-of-line setting or a filter that would now convert it)."""
+    differ, files = [], []
+    for mode, sha, stage, rel in _index(snap):
+        full = os.path.join(snap["place"], *rel.split("/"))
+        st = _status(_ext(full))
+        if mode == "160000":
+            differ.append(f"{_shown(rel)} (a submodule)")
+        elif st is None:
+            differ.append(f"{_shown(rel)} (missing)")
+        elif stage != "0":
+            differ.append(f"{_shown(rel)} (unmerged)")
+        elif _link_kind(_ext(full)):
+            if mode != "120000" or not _holds_link(_ext(full), sha):
+                differ.append(f"{_shown(rel)} (a link)")
+        elif not stat.S_ISREG(st.st_mode):
+            differ.append(f"{_shown(rel)} (not a file)")
+        elif mode == "120000":                    # git checked the link out as a plain file that holds its target
+            if not _holds_bytes(full, sha):
+                differ.append(_shown(rel))
+        else:
+            files.append((rel, sha, full))
+    if files:
+        got = _tree_git(snap, "hash-object", "--stdin-paths", stdin="".join(_stdin_path(rel) + "\n" for rel, _, _ in files)).split()
+        if len(got) != len(files):
+            raise OSError(f"git hashed {len(got)} of {len(files)} tracked files")
+        differ += [_shown(rel) for (rel, sha, full), now in zip(files, got) if now != sha and not _holds_bytes(full, sha)]
+    if not differ:
+        return []
+    return [f"{len(differ)} tracked file(s) do not hold what git holds (read by content, whatever status says): {_some(differ)}"]
+
+
+def _sprint_filters(root, home, sid, snap):
+    """The tracked files that pass through a clean filter, by filter, git's own `ident` among them: the tree can hold more of them
+    than git stores. Not a reason to keep; the preview shows them and the code covers them."""
+    rels = [rel for _, _, _, rel in _index(snap)]
+    out = _tree_git(snap, "check-attr", "--stdin", "-z", "filter", "ident", stdin="".join(r + "\0" for r in rels)) if rels else ""
+    parts = out.split("\0")[:-1]
+    if len(parts) != 6 * len(rels):
+        raise OSError(f"git gave attributes for {len(parts) // 6} of {len(rels)} tracked files")
+    found: dict = {}
+    for rel, attr, value in zip(parts[0::3], parts[1::3], parts[2::3]):
+        if attr == "ident" and value == "set":
+            found.setdefault(IDENT_NAME, []).append(rel)
+        elif attr == "filter" and value not in ("unspecified", "unset", "set"):
+            found.setdefault(value, []).append(rel)
+    snap["filters"] = sorted((name, sorted(set(files))) for name, files in found.items())
+    return []
+
+
+def _sprint_alone(root, home, sid, snap):
+    """Nothing in it is another repository's or worktree's."""
+    reasons = [f"another worktree lies under it: {e['path']}" for e in snap["entries"]
+               if _under(e["path"], snap["path"]) not in (None, ".")]
+    if snap.get("repos"):
+        reasons.append(f"another git repository is inside it: {_some(snap['repos'])}")
+    if _status(_ext(os.path.join(snap["admin"], "modules"))) is not None:
+        reasons.append("its git admin folder holds submodule stores (modules/)")
+    links = [rel for mode, _, _, rel in _index(snap) if mode == "160000"]
+    if links:
+        reasons.append(f"it tracks a submodule or nested repository (gitlink): {_some(links)}")
+    return reasons
+
+
+def _sprint_folders(root, home, sid, snap):
+    """The declared folders that will be copied: the main home's `archive`, the tree's own home's, and the tree's own
+    `worktree-archive/` (what reaps run inside the sprint set aside)."""
+    declared = load_layout(home)["archive"]
+    rel = _under(home, root)
+    if rel not in (None, "."):
+        declared = declared + load_layout(Path(snap["place"], rel))["archive"] + [f"{rel}/{ARCHIVE_DIR}"]
+    folders, why = _archive(root, home, {"path": snap["place"], "name": f"sprint-{sid}"}, folders=list(dict.fromkeys(declared)),
+                            check=True)
+    if why:
+        return [why]
+    snap["folders"] = folders
+    return []
+
+
+# in this order: the walk is taken before the status reading, so a change between them shows in the next walk
+SPRINT_READINGS = (("the branch's tip", _sprint_tip), ("a file or folder in it", _sprint_walk), ("the claims", _sprint_claims),
+                   ("the main branch", _sprint_landed), ("its reflogs", _sprint_logs), ("its status", _sprint_clean),
+                   ("its git admin folder", _sprint_admin), ("the content of a tracked file", _sprint_content),
+                   ("what lies inside it", _sprint_alone), ("the declared folders", _sprint_folders),
+                   ("its clean filters", _sprint_filters))
+
+
+def _sprint_readings(root, home, sid, at=None):
+    """EVERY CONDITION of removing sprint `sid`'s tree, read now, for the list, the preview and both checks of a removal. `root`: the
+    main checkout; `at`: where the folder is now when it is not where its record says. -> (the reasons to keep it, what was read).
+    A reading that fails is a reason."""
+    snap = {"sid": sid}
+    try:
+        reasons = _sprint_identity(root, home, sid, at, snap)
+    except Exception as e:
+        return [f"the worktree could not be read ({e})"], snap
+    if "admin" not in snap:
+        return reasons or ["the worktree could not be read"], snap
+    for what, read in SPRINT_READINGS:
+        try:
+            reasons += read(root, home, sid, snap)
+        except Exception as e:
+            reasons.append(f"{what} could not be read ({e})")
+    return reasons, snap
+
+
+def _sprint_code(snap):
+    """The code of a preview: the tree's id and place, the branch's tip, the folders that will be copied, the whole walk and the files
+    that pass through a clean filter."""
+    what = [snap["sid"], posix(snap["path"]), snap["tip"], snap["folders"], snap["walk"], snap["filters"]]
+    return hashlib.sha256(json.dumps(what).encode("ascii")).hexdigest()[:16]
+
+
+def _shown(name):
+    return name if name.isprintable() else ascii(name)
+
+
+def _sprint_files(snap):
+    """The preview's lines for what git does not track: every such file and link by name; a folder git ignores whole is one line."""
+    tracked = {rel for _, _, _, rel in _index(snap)}
+    held = {t.rsplit("/", i)[0] for t in tracked for i in range(1, t.count("/") + 1)}
+    dirs = [r[0] for r in snap["walk"] if r[1] == "d"]
+    ignored = set()
+    if dirs:        # asked without a trailing slash, git names the folder that is ignored, not one that only holds ignored files
+        ignored = set(_tree_git(snap, "check-ignore", "--stdin", "-z", ok=(0, 1), stdin="".join(d + "\0" for d in dirs)).split("\0"))
+    whole: dict = {}
+
+    def above(rel):      # the collapsed folder `rel` lies in, or None
+        parts = rel.split("/")
+        return next((w for w in ("/".join(parts[:i]) for i in range(1, len(parts))) if w in whole), None)
+
+    for d in sorted(dirs, key=len):
+        if d in ignored and d not in held and above(d) is None:
+            whole[d] = []
+    lines = []
+    for rel, kind, size, mtime, target in snap["walk"]:
+        top = above(rel)
+        if kind == "d":
+            continue
+        if top is not None:
+            whole[top].append((size, mtime))
+        elif rel not in tracked:
+            what = f"link to {_shown(target)}" if kind == "l" else _size_text(size)
+            lines.append(f"    {_shown(rel)}  ({what})")
+    for d, files in sorted(whole.items()):
+        newest = f", newest change {datetime.fromtimestamp(max(m for _, m in files) / 1e9):%Y-%m-%d %H:%M}" if files else ""
+        lines.append(f"    ignored folder {_shown(d)}/  ({len(files)} file(s), {_size_text(sum(s for s, _ in files))}{newest})")
+    return lines
+
+
+def _filter_lines(filters):
+    """The preview's block for clean filters: each filter's name, its file count and the first twenty names."""
+    lines = []
+    for name, files in filters:
+        more = f" and {len(files) - 20} more" if len(files) > 20 else ""
+        lines.append(f"    {_shown(name)}  ({len(files)} file(s)): {', '.join(map(_shown, files[:20]))}{more}")
+    return ["  tracked files that pass through a clean filter (the tree can hold more of them than git stores, deleted with it):"] \
+        + (lines or ["    none"])
+
+
+def _sprint_preview(root, home, sid, refused=""):
+    """-> (it may be removed, the lines). READ-ONLY. `refused`: why this process may remove no sprint tree (`_remove_refused`)."""
+    reasons, snap = _sprint_readings(root, home, sid)
+    if refused:
+        reasons.append(f"a removal from here would be refused: {refused}")
+    lines = [f"sprint {sid}"]
+    if "path" in snap:
+        lines += [f"  folder  {posix(snap['path'])}", f"  branch  sprint-{sid} at {snap.get('tip', 'an unread tip')}"]
+    if "walk" in snap:
+        try:
+            files = _sprint_files(snap)
+            lines += ["  files and links git does not track (all are deleted with the tree):"] + (files or ["    none"])
+        except Exception as e:
+            reasons.append(f"the files git does not track could not be listed ({e})")
+    if "filters" in snap:
+        lines += _filter_lines(snap["filters"])
+    if "folders" in snap:
+        lines.append(f"  copied first to {posix(Path(home) / ARCHIVE_DIR)}/sprint-{sid} (-2, -3, ... if that is taken): "
+                     f"{', '.join(snap['folders']) or 'nothing'}")
+    if reasons:
+        return False, lines + ["  KEPT, so there is no code:"] + [f"    - {r}" for r in reasons]
+    code = _sprint_code(snap)
+    return True, lines + [f"  code    {code}",
+                          f"  to remove it, once its owner has seen the lines above: worktree.py sprints remove {sid}@{code}"]
+
+
+def _sprint_list(root, home):
+    """Every sprint tree with "looks finished" or each reason it is kept, and what a stopped removal left. READ-ONLY."""
+    entries = _entries(root)
+    if entries is None:
+        print("worktree: git could not list the worktrees", file=sys.stderr)
+        return 2
+    named, blind = {}, []
+    for e in entries[1:]:
+        if _is_sprint_entry(e):
+            sid = sprint_entry_id(e)
+            if sid:
+                named.setdefault(sid, e["path"])
+            else:
+                blind.append(e["path"])
+    lines, finished = [f"sprint trees of {posix(root)}:"], 0
+    for sid in sorted(named):
+        reasons, snap = _sprint_readings(root, home, sid)
+        where = posix(snap.get("path", named[sid]))
+        if reasons:
+            lines += [f"  {sid}  {where}  kept:"] + [f"    - {r}" for r in reasons]
+        else:
+            finished += 1
+            lines.append(f"  {sid}  {where}  looks finished -> `worktree.py sprints {sid}` shows what it holds")
+    lines += [f"  (no id)  {posix(p)}  kept: {SPRINT_UNREAD}" for p in blind]
+    base = layout_root(root, load_layout(home))
+    try:
+        left = sorted(n for n in os.listdir(base) if re.fullmatch(rf"sprint-[a-z0-9-]{{1,32}}{re.escape(REMOVING)}", n))
+    except FileNotFoundError:
+        left = []
+    except OSError as e:
+        left = []
+        lines.append(f"  {posix(base)} cannot be listed ({e.strerror or e}), so what a stopped removal left there is not shown")
+    lines += [f"  left by a removal that stopped: {posix(base / n)} (nothing finishes it: look at it, then rename it back or delete "
+              f"it by hand)" for n in left]
+    lines.append(f"{len(named) + len(blind)} sprint tree(s), {finished} look finished")
+    print("\n".join(lines))
+    return 0
+
+
+def _rename_back(moved, path):
+    """-> what to say after a removal gave up: "" when the folder was never renamed."""
+    try:
+        if not os.path.lexists(_ext(moved)):
+            return ""
+        if os.path.lexists(_ext(path)):
+            raise OSError(f"something is at {posix(path)}")
+        os.rename(_ext(moved), _ext(path))
+    except OSError as e:
+        return (f"it could NOT be renamed back ({e}): the folder is at {posix(moved)}, git's record says {posix(path)}; nothing more "
+                f"is done")
+    return "renamed back, nothing deleted"
+
+
+def _remove_sprint(root, home, sid, code):
+    """THE CHECK-AND-REMOVE of one sprint tree its owner named -> (done, lines). Every reading; the code equal to the preview's; the
+    declared folders copied; the folder renamed (Windows refuses while a process is in it); every reading and the code again on
+    the renamed folder, else it goes back under its name; then the delete, the record, and the branch when `main` holds it."""
+    def kept(*why):
+        return False, [f"worktree: sprint {sid} KEPT: {w}" for w in why if w]
+
+    reasons, snap = _sprint_readings(root, home, sid)
+    if reasons:
+        return kept(*reasons)
+    if _sprint_code(snap) != code:
+        return kept("the code is not that of what is there now (something changed since the preview) -> preview it again")
+    path, moved = snap["path"], snap["path"] + REMOVING
+    copied, bad = _archive(root, home, {"path": path, "name": f"sprint-{sid}"}, folders=snap["folders"])
+    if bad:
+        return kept(bad)
+    if os.path.lexists(_ext(moved)):
+        return kept(f"{posix(moved)} is already there")
+    go, back = False, ""
+    try:
+        try:
+            os.rename(_ext(path), _ext(moved))
+        except OSError as e:
+            return kept(f"its folder could not be renamed, so something is using it ({e})")
+        again, now = _sprint_readings(root, home, sid, at=moved)
+        if not again and _sprint_code(now) != code:
+            again = ["something in it changed while it was being removed"]
+        go = not again
+    finally:                                # an error or Ctrl-C too
+        if not go:
+            back = _rename_back(moved, path)
+            if sys.exc_info()[0] is not None:
+                print(f"worktree: sprint {sid} KEPT: the removal was stopped; {back or 'nothing was changed'}", file=sys.stderr)
+    if not go:
+        return kept(*again, back)
+    try:
+        left = _remove_tree(moved)
+    except BaseException:
+        print(f"worktree: sprint {sid}: stopped while deleting: what is left is at {posix(moved)}; nothing finishes it",
+              file=sys.stderr)
+        raise
+    if left:
+        return False, [f"worktree: sprint {sid}: NOT fully removed ({left}): what is left is at {posix(moved)}; nothing finishes it -> "
+                       f"delete it by hand, then `git worktree remove {posix(path)}`"]
+    msgs = ([copied] if copied else []) + [f"removed {posix(path)}"]
+    if not _drop_record(root, path):
+        listed = _entries(root)
+        if listed is not None and not any(_same(e["path"], path) for e in listed):     # half dropped: `remove` no longer knows it
+            msgs.append("git no longer lists the tree but kept part of its record, which is harmless -> `git worktree prune` clears it "
+                        "(it also drops the record of any other worktree whose folder is missing)")
+        else:
+            msgs.append(f"git did not drop its record -> `git worktree remove {posix(path)}`")
+    why, failed = delete_branch_in_main(root, f"sprint-{sid}")
+    msgs.append(f"kept branch sprint-{sid}: {why}" if why else f"deleted branch sprint-{sid}")
+    said, stuck = _drop_empty_workers(path)
+    msgs += [said] if said else []
+    return not failed, [f"worktree: sprint {sid}: {'; '.join(msgs)}"] + ([f"worktree: sprint {sid}: {stuck}"] if stuck else [])
+
+
+def _drop_empty_workers(path):
+    """Remove the sprint's `<path>.worktrees` folder when, and only when, it is empty (`rmdir`, never a tree delete).
+    -> (what was removed, why an attempt failed); both "" when there is no such folder or it holds something."""
+    folder = path + ".worktrees"
+    try:
+        if _link_kind(_ext(folder)):
+            return "", ""
+        with os.scandir(_ext(folder)) as entries:
+            if any(True for _ in entries):
+                return "", ""
+        os.rmdir(_ext(folder))
+    except (FileNotFoundError, NotADirectoryError):
+        return "", ""
+    except OSError as e:
+        return "", f"the empty folder {posix(folder)} was left ({e.strerror or e})"
+    return f"removed the empty folder {posix(folder)}", ""
+
+
+def _remove_refused(root, main, home):
+    """Why this process may remove no sprint tree, "" when it may: the main checkout, its own home, no sprint's session."""
+    marks = [k for k in ("GITOS_SPRINT_ID", "GITOS_SPRINT") if os.environ.get(k)]     # the exclusive sprint sets no id
+    if marks:
+        return f"{marks[0]} is set: a sprint's session removes no sprint tree"
+    moved = [k for k in GIT_LOCATION_ENV if os.environ.get(k)]
+    if moved:
+        return f"{', '.join(moved)} is set, so git would not read the repository this folder is in"
+    rc, out, _ = git(root, "rev-parse", "--absolute-git-dir", "--git-common-dir")
+    lines = out.splitlines()
+    if rc != 0 or len(lines) != 2:
+        return "git could not say whether this is the main checkout"
+    if not _same(lines[0], os.path.join(str(root), lines[1])) or not _same(root, main):
+        return f"run it from the main checkout ({posix(main)})"
+    if not Path(home).is_dir() or _under(home, main) is None:
+        return f"{posix(home)} is not a home inside the main checkout, so its claims and worktrees.json would not be read"
+    return ""
+
+
+def cmd_sprints(root, home, args):
+    main = main_checkout(root) if toplevel(root) is not None else None
+    if main is None:
+        print(f"worktree: {posix(root)} is not a git repository", file=sys.stderr)
+        return 2
+    main = main.resolve()
+    remove = args[:1] == ["remove"]
+    named = [SPRINT_NAMED_RE.fullmatch(a) for a in args[1:]] if remove else []
+    if (remove and not (named and all(named))) or (not remove and not all(SPRINT_ID_RE.fullmatch(a) for a in args)):
+        print("worktree: `sprints` lists; `sprints <id>...` previews; `sprints remove <id>@<code>...` removes what a preview "
+              "printed the code of (every id named: there is no `all` and no force)", file=sys.stderr)
+        return 2
+    refused = _remove_refused(root, main, home) if args else ""      # read for a preview too: no code where removal always refuses
+    if remove:
+        if refused:
+            print(f"worktree: sprints remove refused: {refused}", file=sys.stderr)
+            return 1
+    elif not _same(main, root):                  # asked from a linked worktree: the main checkout's home answers
+        rel = _under(home, root)
+        home = main / rel if rel is not None else home
+    try:
+        load_layout(home)
+        if not args:
+            return _sprint_list(main, home)
+    except LayoutError as e:
+        print(f"worktree: {e}", file=sys.stderr)
+        return 1
+    status = 0
+    for i, arg in enumerate(args[1:] if remove else args):
+        ok, lines = _remove_sprint(main, home, *named[i].groups()) if remove else _sprint_preview(main, home, arg, refused)
+        print("\n".join(lines), file=sys.stderr if remove and not ok else None)
         status = status or (0 if ok else 1)
     return status
 
@@ -2154,12 +3158,12 @@ def _keeper_line(rc, out):
 
 def _record_flags(root, home, rel, base, say, head=None, commit=True):
     """Land step 3b (and `settle after`): `merge-check --record` writes the flags of the lessons a landing touches (each printed through
-    `say`) and the flags file is committed on `root`'s branch. -> "" or why the commit failed."""
+    `say`, as are the brain pages to re-read) and the flags file is committed on `root`'s branch. -> "" or why the commit failed."""
     flags = f"{rel}/upkeep/lesson-flags.json".removeprefix("./")
     argv = [sys.executable, str(SCRIPTS / "upkeep.py"), "merge-check", "--home", str(home), "--base", base, "--record"]
     rc, out = _run(argv + (["--head", head] if head else []), root, 120)
     for ln in out.splitlines():
-        if "lesson [" in ln:
+        if "lesson [" in ln or ln.startswith("upkeep merge-check: re-read "):
             say(ln.strip())
     if commit and rc == 0 and (git_ok(root, "status", "--porcelain", "--", flags) or "").strip():
         if git(root, "add", "--", flags)[0] != 0 or git(root, "commit", "-m", "land: record the lesson-review flags", "--", flags)[0] != 0:
@@ -2442,9 +3446,10 @@ def cmd_land(root, home, wait, pid_arg):
 # --------------------------------------------------------------------------------------- cli
 def main(argv=None):
     ap = argparse.ArgumentParser(description="One worktree per work-order; nothing left behind.")
-    ap.add_argument("cmd", choices=("new", "reap", "status", "lock", "land", "settle"))
+    ap.add_argument("cmd", choices=("new", "reap", "status", "sprints", "lock", "land", "settle"))
     ap.add_argument("args", nargs="*", help="new: NNN [ROOT]; reap: NNN [ROOT]; status: [ROOT]; "
-                                            "lock: acquire|release|status [ROOT]; land: [ROOT]; settle: before|after [ROOT]")
+                                            "lock: acquire|release|status [ROOT]; land: [ROOT]; settle: before|after [ROOT]; "
+                                            "sprints: [ID...] | remove ID@CODE...")
     ap.add_argument("--home", default=None, help="the home directory (default: auto-detected under ROOT)")
     ap.add_argument("--slice", default=None, metavar="SN",
                     help="new: bind the worktree to slice SN of a folder order (the edit hook reads the marker)")
@@ -2500,6 +3505,11 @@ def main(argv=None):
             target = target[3:]
         if a.cmd == "reap" and re.fullmatch(r"\d{3}-[sS]\d+[a-zA-Z]?", target):      # a slice named by order and number
             target = f"wo-{target.lower()}"
+    sprint_args = []
+    if a.cmd == "sprints":             # its positionals are ids, so the repository is the working folder's
+        if a.merged or a.json or a.slice:
+            ap.error("sprints takes no --merged, --json or --slice")
+        sprint_args, pos = pos, []
     if len(pos) > 1:
         ap.error("too many arguments")
     start = Path(pos[0] if pos else ".").resolve()
@@ -2520,6 +3530,8 @@ def main(argv=None):
         return cmd_status(root, home, a.json)
     if a.cmd == "new":
         return cmd_new(root, home, target, a.slice)
+    if a.cmd == "sprints":
+        return cmd_sprints(root, home, sprint_args)
     if a.cmd == "lock":
         return cmd_lock(root, home, action, a.wait, a.pid)
     if a.cmd == "land":

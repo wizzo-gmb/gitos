@@ -24,8 +24,9 @@ start.
 
 The persistent coordinator. Each session it:
 
-1. Reads `HANDOFF.md` **once** — the frozen birth record; never edited again.
-2. Reads `INDEX.md` — the board: the open and parked orders (generated).
+1. Reads `HANDOFF.md`, the frozen birth record, only while `work-orders/resolved/` holds no order, and again before
+   writing acceptance criteria or touching hold-out data.
+2. Reads `INDEX.md` — the board: the open and parked orders (generated) — and `RESUME.md`, where the last window left off.
 3. Reads the brain (`BRAIN.md` + `wiki/index.md`, then the pages relevant to today).
 4. Works with the operator: authors forward work-orders, sequences work, makes decisions.
 5. Invokes the **Diagnostic** finder (read-only) when evidence needs careful cataloging
@@ -76,7 +77,7 @@ approaches a domain; they are not an agent themselves.
 ## Role-flow diagram
 
 ```
-Inception ──seeds──▶ brain + writes──▶ HANDOFF.md ──read once──▶ Orchestrator
+Inception ──seeds──▶ brain + writes──▶ HANDOFF.md ──read at start──▶ Orchestrator
                                                                       │  ⇅ brain (read/query/update)
                                               calls (read-only)       ├──▶ Diagnostic ──▶ work-orders ──▶ INDEX
                                               dispatches + verifies   └──▶ Implementers ──▶ code

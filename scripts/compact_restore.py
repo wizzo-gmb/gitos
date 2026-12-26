@@ -126,6 +126,8 @@ DELEGATE_ENV = "GITOS_DELEGATE"             # the managed orchestrator driver's 
 SIDE_MODE = "side"
 ASK_CAP = 8                                  # open asks a side-assessor restore names
 MANAGED_DIR = "managed"                     # `<home>/managed/`: the managed drivers' lock, rotation and (later) quiet files
+NOTES_SAVED = "NOTES-orchestrator"          # there, the notes of the last recorded read-back. Not the READBACK record: a driver removes that one at each launch
+NOTE_SHOWN = 160                            # characters of a gone note that the read-back quotes
 MANAGED_RESUME = {"orchestrator": RESUME_FILENAME, "assessor": "assessments/RESUME.md"}     # role -> its resume file, relative to the home
 MANAGED_ASK_MAX = 3                         # times a sprint session is asked to rotate before the hook stops. A managed window is asked at every turn end that nothing holds and its count only climbs; from this count the ask calls itself the last one and the board stops showing an unmarked rotation as pending
 WINDOW_ENV = "GITOS_WINDOW_TOKENS"          # the auto-compact window, in tokens, the driver launched a managed or sprint session with: the first yardstick of the window
@@ -1066,15 +1068,48 @@ def owed_problems(home, state):
         return [], f"the owed-list check could not run ({e.__class__.__name__}); the read-back is recorded without it"
 
 
+def notes_compared(home, state):
+    """The notes half of the orchestrator's read-back -> (whether `## Notes (live)` is or was in use, whether an earlier read-back saved
+    notes, those of them now word for word (ending aside) neither in the resume nor in an `evidence/*-state.md` file, what the next
+    read-back compares with). Raises when a file cannot be read: a comparison that did not run is no pass."""
+    canary = _canary()
+
+    def items(path, under=None):
+        return [note for _, note, _ in canary.resume_note_items(Path(path).read_text(encoding="utf-8-sig", errors="replace"), under)]
+
+    saved = Path(home) / MANAGED_DIR / NOTES_SAVED
+    rec = json.loads(saved.read_text(encoding="utf-8")) if saved.exists() else {"live": False, "notes": []}
+    live = canary.resume_adopted(Path(state).read_text(encoding="utf-8-sig", errors="replace")) or bool(rec["live"])
+    keep = items(state, canary.RESUME_ANY_NOTES_RE)
+    gone = {}
+    if live:
+        key = canary.resume_note_key
+        noted, here = {key(t) for t in keep}, {key(t) for t in items(state)}
+        filed = {key(t) for f in sorted((Path(home) / "evidence").glob("*-state.md")) for t in items(f)}
+        for note in rec["notes"]:
+            if key(note) in here:
+                if key(note) not in noted:      # moved to another section: still compared, so a later removal shows
+                    keep.append(note)
+                    noted.add(key(note))
+            elif key(note) not in filed:
+                gone.setdefault(key(note), note)
+    return live, saved.exists(), list(gone.values()), {"live": live, "notes": keep}
+
+
 def read_back_ask(home, state, who):
     """The step before a rotation signal (WO-261): read the whole file back and correct it, then record that. `who` is the command's
     argument (`orchestrator`, `assessor`, `sprint [ID]`). Names what the ledger already contradicts."""
     found = ledger_findings(home, state)
+    does = "prints the file"
+    if who == "orchestrator":
+        with contextlib.suppress(Exception):
+            if notes_compared(home, state)[0]:
+                does = "prints no copy of it, lists what the ledger contradicts and each note gone since the last read-back,"
     listed = "" if not found else (" The ledger already contradicts it: " + "; ".join(found[:6])
                                    + (f" (+{len(found) - 6} more)" if len(found) > 6 else "") + ".")
     return (f"read {state} back whole, from the first line to the last: judge each record and line true, changed, done or expired against "
             f"the ledger and git, not your memory, and correct or delete it; then run `python \"{Path(__file__).resolve()}\" read-back {who} "
-            f"--home \"{home}\"`, which prints the file and records that read-back (run it again after any later edit).{listed}")
+            f"--home \"{home}\"`, which {does} and records that read-back (run it again after any later edit).{listed}")
 
 
 def managed_rotation_text(home, role, why="", live=None, card=True, asked=1, close=""):
@@ -1695,8 +1730,8 @@ class RotationGate:
         `rotation_gate.plan` calls `redispatch` (order open, worktree there, no hand-back, branch unmerged), as the live subagents they are
         taken for. A live list, when present, is never replaced by these."""
         home = Path(self.sprint_root) if self.sprint_root is not None else self.bg.parent.parent
-        root = home.parent if home.name == ".gitos" else home
         try:
+            root = (_home_root(str(home)) or (home, home.parent))[1]
             return [{"id": f"row:{v['row'].get('order', '')}:{v['row'].get('worktree', '')}", "kind": "subagent",
                      "description": v["row"].get("order", ""), "command": "", "agent_type": ""}
                     for v in inventory_plan(home, self.state, root) if v["verdict"] == "redispatch" and v["row"].get("kind", "").lower() == "subagent"]
@@ -2271,7 +2306,8 @@ def inventory_command(argv):
         return 3
     gate = RotationGate.sprint(home, sid) if sprint else RotationGate.managed(home, rest[1])
     if rest[0] == "plan":
-        text = rotation().plan_text(inventory_plan(home, gate.state, home.parent, card))
+        root = (_home_root(str(home)) or (home, home.parent))[1]
+        text = rotation().plan_text(inventory_plan(home, gate.state, root, card))
         print(text or "gitos compact_restore: no inventory rows in " + str(gate.state))
         return 0
     try:
@@ -2284,12 +2320,23 @@ def inventory_command(argv):
 
 
 def read_back_command(argv):
-    """`compact_restore.py read-back orchestrator|assessor|sprint [SID] [root | --home H]`: the step before a rotation (WO-261). Prints
-    the whole resume (a sprint: its STATE.md) with line numbers and what the ledger contradicts, and records that this content was read
-    back. A later edit makes the record stale."""
+    """`compact_restore.py read-back orchestrator|assessor|sprint [SID] [root | --home H] [--dropped N]`: the step before a rotation
+    (WO-261). Prints the whole resume (a sprint: its STATE.md) with line numbers and what the ledger contradicts, and records that this
+    content was read back. A later edit makes the record stale. An orchestrator RESUME on `## Notes (live)` is not printed: the command
+    lists each note saved by the last recorded read-back that is gone, and records nothing until the notes are restored or `--dropped N`
+    names exactly that many."""
+    usage = "usage: compact_restore.py read-back orchestrator|assessor|sprint [SID] [root | --home H] [--dropped N]"
+    dropped = None
+    if "--dropped" in argv:
+        at = argv.index("--dropped")
+        value = argv[at + 1] if at + 1 < len(argv) else ""
+        if not value.isdigit():
+            print(usage, file=sys.stderr)
+            return 2
+        dropped, argv = int(value), argv[:at] + argv[at + 2:]
     rest, _h = _take_home(argv)
     if not rest or rest[0] not in (*MANAGED_RESUME, "sprint"):
-        print("usage: compact_restore.py read-back orchestrator|assessor|sprint [SID] [root | --home H]", file=sys.stderr)
+        print(usage, file=sys.stderr)
         return 2
     sprint = rest[0] == "sprint"
     given = rest[1] if sprint and len(rest) > 1 and SPRINT_ID_RE.fullmatch(rest[1]) and rest[1] not in SPRINT_RESERVED_IDS else ""
@@ -2304,12 +2351,26 @@ def read_back_command(argv):
         print(f"gitos compact_restore: {gate.state} is not there or is empty, so there is nothing to read back")
         return 0
     lines = gate.state.read_text(encoding="utf-8-sig", errors="replace").splitlines()
-    print(f"gitos compact_restore: {gate.state}, {len(lines)} lines:")
-    print("\n".join(f"{n:4} | {line}" for n, line in enumerate(lines, 1)))
+    live, saved, gone, keep, unread = False, False, [], None, ""
+    orchestrator = rest[0] == "orchestrator"
+    if orchestrator:
+        try:
+            live, saved, gone, keep = notes_compared(home, gate.state)
+        except Exception as e:  # noqa: BLE001 -- said, and nothing recorded
+            unread = f"{e.__class__.__name__}: {e}"
+    print(f"gitos compact_restore: {gate.state}, {len(lines)} lines{' (not printed: read the file itself)' if live else ''}:")
+    if not live:
+        print("\n".join(f"{n:4} | {line}" for n, line in enumerate(lines, 1)))
     found = ledger_findings(home, gate.state)
     print("The ledger checks:" + ("" if found else " nothing they can see; they cannot tell whether a line is true."))
     for finding in found:
         print(f"- {finding}")
+    if live and not saved:
+        print("No earlier read-back saved any note, so none can be compared.")
+    elif gone:
+        print(f"{len(gone)} note(s) gone since the last recorded read-back, in neither {gate.state.name} nor an evidence/*-state.md file:")
+        for note in gone:
+            print(f"- {RESUME_BULLET_ITEM_RE.sub('', note)[:NOTE_SHOWN]}")
     if rest[0] == "orchestrator":                 # a broken owed list is not signed off as read (WO-276)
         broken, why = owed_problems(home, gate.state)
         if why:
@@ -2320,10 +2381,26 @@ def read_back_command(argv):
                 print(f"- {finding}")
             print("gitos compact_restore: nothing was recorded: `## Owed` is malformed. Correct it, then run this again.")
             return 1
+    if unread:
+        print(f"gitos compact_restore: nothing was recorded: the notes could not be compared ({unread}). If {home / MANAGED_DIR / NOTES_SAVED} "
+              "is what cannot be read, delete it to compare from the resume as it stands.")
+        return 1
+    if live and (dropped != len(gone) if dropped is not None else gone):
+        print(f"gitos compact_restore: nothing was recorded: {len(gone)} note(s) are gone. Restore them, or, when every one was dropped or "
+              f"reworded on purpose, run this again with `--dropped {len(gone)}`." if gone else
+              f"gitos compact_restore: nothing was recorded: no note is gone, so `--dropped {dropped}` is wrong. Run this again without it.")
+        return 1
+    try:
+        if keep is not None:
+            put_record(gate.readback.with_name(NOTES_SAVED), json.dumps(keep) + "\n")
+    except OSError as e:
+        print(f"gitos compact_restore: nothing was recorded: the notes could not be saved ({e})", file=sys.stderr)
+        return 1
     if not gate.record_read_back():
         print(f"gitos compact_restore: the read-back could not be recorded in {gate.readback}", file=sys.stderr)
         return 1
-    print("Recorded as read back, exactly as printed above. Judge each line against the ledger and git; if you change anything, run this again.")
+    print(f"Recorded as read back, {'the file as it stands' if live else 'exactly as printed above'}. Judge each line against the ledger and "
+          "git; if you change anything, run this again.")
     if not sprint and (marked := mark_records_read(home, rest[0])):
         print(f"{marked} record(s) of a forced close marked read.")
     return 0

@@ -20,10 +20,9 @@ job — a brain that sprawls with duplicates is worse than no brain. Follow the 
 - **Outside-party messages.** A message from a vendor, broker, regulator, customer or another team is stored verbatim as a
   source page the turn it arrives (`references/brain-schema.md`, Source), before anything is paraphrased from it.
 - **Checkpoint reconcile.** At a verified work-order, end of session, or **before a
-  likely compaction**: reflect on what was learned/invalidated, capture the deltas,
-  **merge near-duplicates** (canonical page wins; the loser becomes a
-  `see [[Canonical]]` stub), mark a replaced decision `status: superseded` with `superseded_by` (a decision is never
-  rewritten; a reversal is a new page), fix broken `[[links]]`, regenerate the index.
+  likely compaction**: run Layer 2 (`references/brain-schema.md` §5). A changed decision is replaced in place, a page
+  replaced whole is deleted and a page or rule leaves only on an event (§5, *Changing and removing*). Because
+  `brain_lint` is structural, this is also where you check the forward-positive invariant (§6).
 - **Generated index.** `wiki/index.md` (and, over the cap, the `wiki/index/*.md` section files; when it lists sections, open
   the one your work touches) is built from page front matter: run
   `python <home>/tools/brain_lint.py <home>/brain --write-index` after a page is added, retitled or retired; never edit
@@ -34,10 +33,8 @@ job — a brain that sprawls with duplicates is worse than no brain. Follow the 
   reading each page. Run it for a repo whose canary reports `brain-upgrade-diary` or placeholder `brain-schema` items.
 - **Lint backstop.** Run `python <home>/tools/brain_lint.py <home>/brain` at checkpoints to
   catch dup/near-dup, stale pages (age, `rests_on`, `superseded_by`), broken links, cross-layer redundancy, schema
-  and index drift. Small fixes inline; large restructures → a consolidation work-order.
-- **Forward-positive check (reflection pass).** Because `brain_lint` is structural, the
-  reflection pass also enforces the **forward-positive** invariant — pages stay factual
-  (cause + correction), with no dwelling/blame — per `references/brain-schema.md` §6.
+  and index drift. Small fixes inline; large restructures → a consolidation work-order. A cross-layer finding is
+  fixed as `references/brain-schema.md` §7 says.
 
 **The anti-redundancy invariants you enforce** (full statements in `brain-schema.md`
 §6): one atom = one page (link, never copy); knowledge (brain) ≠ work (INDEX) ≠

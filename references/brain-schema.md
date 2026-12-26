@@ -21,8 +21,9 @@ shared vault.
 
 ## 1. The write test
 
-**The brain holds only what cannot be found in the code, git, CLAUDE.md or a work order:** why a decision was made,
-what was rejected and why, conventions that are not obvious, and traps.
+**The brain holds only what cannot be found in the code, git, CLAUDE.md or an open work order:** why a decision was made,
+what was rejected and why, conventions that are not obvious, and traps. A resolved order is not a place where a fact is
+kept; an open order still is.
 
 **Before writing a note anywhere: is it something to do?** Then it is a work-order (the open order that covers it,
 or a new one) or a loose end (`references/glossary.md` → *Loose end*), never a note.
@@ -31,17 +32,20 @@ or a new one) or a loose end (`references/glossary.md` → *Loose end*), never a
 
 1. **Will it still be true and needed when this plan and this window are over?** No → a RESUME note (with its
    *until*), or the order if it is that order's scope.
-2. **Is it missing from the code, git, CLAUDE.md and every work order?** No → do not write it (a code comment is the
-   home of a fact about code; the order is the record of what an order decided).
+2. **Is it missing from the code, git, CLAUDE.md and every open work order?** No → do not write it (a code comment is the
+   home of a fact about code; an open order is the record of what it decides).
 3. **Would a future window get something wrong without it?** No → do not write it.
 
-All three yes → the brain; if a page already covers it, **update that page**, do not add a second. An owner
-instruction that holds from now on ("always", "never", a standing permission) is admitted to RESUME's Notes as a directive the same
-turn and consolidated to the brain's `standing-rules` page only on evidence (`orchestrator/checkpoint.md`); the page is never RESUME. **Unsure → a RESUME note with an *until***: it costs little to lose and is promoted at a checkpoint if
-it lasts.
+All three yes → the brain; if a page already covers it, **update that page**, do not add a second. **Unsure → a RESUME
+note with an *until***: it costs little to lose and is promoted at a checkpoint if it lasts.
+
+**An owner's "always" or "never"** (a standing permission is one) goes the same turn to the standing rules or its topic
+page (*Core rules and topic pages*), not by way of RESUME. A changed rule edits the existing entry; never a second one.
+The orchestrator still never promotes on its own reading of the stakes: any other owner ask is a RESUME directive
+(`orchestrator/checkpoint.md`).
 
 What fails the test: a temporary instruction (it governs this plan or window), what was built (the code says), the
-history of events (git says), the order's own adjudication (the order says), a catalog of files or tools, a
+history of events (git says), an order's own adjudication, a catalog of files or tools, a
 restatement of a reference doc. What passes: the reason a design won
 over its rejected alternatives, the trap a later change would walk into, the operator's standing rule, a convention
 no single file shows.
@@ -75,7 +79,7 @@ matter is the **source of truth**; the body is prose with `[[wikilinks]]` to oth
 ---
 type: source | entity | concept | decision     # must match the directory
 description: one line (at most 140 chars): when to read this page
-status: active | superseded
+status: active | superseded                    # superseded: older brains only (§5)
 superseded_by: <slug of the page that replaces it>   # required when superseded
 updated: YYYY-MM-DD
 rests_on: [path/or/commit, ...]                # optional: what the page depends on
@@ -84,7 +88,9 @@ rests_on: [path/or/commit, ...]                # optional: what the page depends
 
 - `description` is what the generated index shows. Write it as "read this when ...", concrete, not a title, by
   reading the page; never derive it from the page's first line (the lint reports `placeholder-description`).
-- `updated` is when the page was last changed or checked. For a decision it is the date the decision was made.
+- `updated` is when the page was last changed, or re-read and found true, decisions included. Reread the page's
+  `description` whenever the page changes.
+- A pointer to something outside the repo carries its title and one line on what it holds.
 - `rests_on` lists repo-root-relative paths (a path may carry `#anchor`) or commit hashes the page depends on. The lint
   reports one that no longer exists, which is the signal that the page may be wrong.
 - `historical: true` (optional) opts a page out of the age test (a page transcribing a fixed source).
@@ -97,9 +103,8 @@ Redact personal data and credentials (keep the role, not the name or address); i
 records where it lives. **Entity** — a noun (service, module, external system) whose cross-cutting
 facts or traps no single file shows; it maps into code and never copies it. **Concept** — a pattern, convention,
 invariant or trap spanning files. **Decision** — the highest-value type: context in a line, options weighed with the
-reason each lost, the decision and **why**, and what must stay true. A decision is **never rewritten**: a reversal is a
-new decision page, and the old one gets `status: superseded` and `superseded_by` (ADR practice). A decision page
-points at its order with one markdown link and does not restate the order's adjudication; if the whole content is
+reason each lost, the decision and **why**, and what must stay true. A changed decision is replaced in place (§5).
+A decision page points at its order with one markdown link and does not restate the order's adjudication; if the whole content is
 that adjudication, there is no page.
 
 ## 4. The generated index; no log
@@ -139,18 +144,29 @@ measured case this took the read from about 91 KB to about 55 KB.
 
 1. **Write test** (§1). Most facts fail it and are not written. A durable fact from an implementer's notes is sorted
    at resolve: a **code comment** where the fact lives (most), the tool's **reference doc**, a **brain page** only
-   if it passes the test, or **nowhere**.
+   if it passes the test (a topic page, not the standing rules), or **nowhere**.
 2. **Search first.** Read `wiki/index.md` and grep `wiki/` for a page on this atom.
 3. **Upsert.** Update that page and bump `updated`; create a new page only when the atom is distinct from every
-   existing page. A decision is updated only by a new decision that supersedes it.
+   existing page. A statement that changed is replaced, not added to (*Changing and removing*, below).
 4. **Route by kind.** If it is actionable, it is a work order, not a brain page.
 5. Regenerate the index (`--write-index`). No log entry.
 
+### Changing and removing
+
+**A changed decision is replaced in place.** Search the brain for the old statement and swap that sentence everywhere
+in the same edit, keeping every condition. Nothing of the old rule stays, except, when someone would plausibly propose
+it again, one line: "Do not go back to X: because Y (order link)". A page replaced whole is deleted; git keeps it.
+Never regenerate a page or RESUME from a summary. A line holding the owner's words is not deleted until those words
+are filed elsewhere.
+
+**A page or rule leaves on an event only:** replaced, now said by code or a reference doc, enforced by a tool, or its
+effort closed. An owner rule leaves only on the owner's word. Age, size and low use only put it up for review.
+
 ### Layer 2 — Checkpoint reconcile
 
-At a checkpoint (an order resolved, end of a session, before a likely compaction): ask what the session established
-that the brain does not hold **and passes the write test**, and what it invalidated. Re-read the pages you touched,
-merge near-duplicates, mark a replaced decision superseded, fix broken `[[links]]`, regenerate the index.
+At a checkpoint (an order resolved, end of a session, before a likely compaction): re-read the pages you touched,
+merge near-duplicates, replace what changed (above), check the forward-positive invariant (§6), fix broken
+`[[links]]`, regenerate the index.
 
 ### Layer 3 — Deterministic backstop
 
@@ -162,12 +178,12 @@ the index). Small fixes happen inline; a large restructure becomes a consolidati
 - **One atom, one page.** Everything else links and never copies.
 - **Knowledge, work, birth record and code are four layers.** The brain holds why / what is true; the INDEX holds
   what work is open; the frozen handoff is the birth record; the code holds what the system does. A brain page links
-  an order and never restates it.
+  an order and never retells it; a fact that still binds once the order is resolved is stated on the page (§1).
 - **The brain maps into code; it does not mirror it.** No pasted code, no restated docstring.
 - **Prefer update; create only when distinct.**
 - **Forward-positive.** Record issues factually as cause plus correction, because that prevents recurrence; no blame,
   no editorializing about people, no conversational aside enshrined as fact. This one is semantic: it lives in the
-  reflection pass, not in the lint.
+  checkpoint reconcile, not in the lint.
 
 ## 7. `brain_lint.py`
 
@@ -180,7 +196,8 @@ Without a mode flag it only reports. Classes:
   path or commit that no longer exists, a `superseded_by` that does not resolve.
 - **broken wikilinks** — `[[targets]]` with no matching page.
 - **cross-layer redundancy** — a page naming two or more different work-order ids in prose (a markdown link to an
-  order is a pointer and is not counted), or whose body is mostly a fenced code block.
+  order is a pointer and is not counted), or whose body is mostly a fenced code block. For order ids, remove the
+  order number, never the fact.
 - **schema** — missing or invalid `type`, `description`, `status`, `superseded_by`, `updated`; and a
   `placeholder-description`: a description that is empty, ends in `:`, has an unbalanced bracket or quote (a cut
   line), opens `Read this when you need <title>:`, or equals the page's title or first line. The lint can only see

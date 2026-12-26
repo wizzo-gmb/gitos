@@ -153,6 +153,10 @@ candidate's is the same path under ROOT.
   them (`--no-commit` leaves the file written for a lander that commits it in its own record commit), and, when ROOT is a sprint
   worktree, that sprint's finished worker worktrees reaped as `land` step 0 does. Exit 0, or 2 for an error.
 
+Neither `land` nor `settle` removes the sprint's own worktree. The driver does at the sprint's end when the branch has landed and
+the tree is clean; one it left is listed by `worktree.py sprints` and removed only by name (`references/sprint.md`, *Leftover
+sprint worktrees*).
+
 `upkeep.py merge-check`, `ledger_index.py <home>` and `brain_lint.py <brain> --write-index` keep their command lines and exit
 codes: a lander may still call them itself, and `settle` only calls them for it.
 

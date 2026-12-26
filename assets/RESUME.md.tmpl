@@ -82,14 +82,17 @@ The operator's list: `loose_ends.py status <repo-root>`.
 
 ---
 
-## Notes (short-term)
+## Notes (live)
 
-<!-- Directives and short-term notes: one bullet per note, owner directives first, `- <note> — until: <event or date>`,
-     a cap of 10 (the canary reports more: `resume-notes-over-cap`). A log, where one is kept, holds this window only.
-     No *until*, no note; the *until* must be checkable at a checkpoint
-     ("until: WO-155 lands", "until: 2026-11-30"; "until: later" is not). At every checkpoint each note is
-     deleted (met or untrue), kept (still live), promoted through the write test (`references/brain-schema.md` §1:
-     brain, standing rules or a code comment) or made a loose end or work-order. -->
+<!-- One bullet per note, owner directives first, 400 characters or fewer, ending `until: [<id>] done` (<id> is a record under
+     Owed) or `until: YYYY-MM-DD` (60 days ahead or fewer). A memory-keeper entry with its own `end:` field needs neither.
+     Limits: 8 notes per owed id, 10 dated ones (`resume-note-shape`). A note stays while something live points to it.
+     Size is no reason to delete a live note: the surplus moves word for word to `{{HOME}}/evidence/<id>-state.md`, and one
+     note points there. When its record leaves Owed or its date passes (`resume-note-ended`), take the first that fits:
+     re-tie it to the successor's id; move it to that state file (work parked: the parked order names the file); file it
+     in the brain by the write test (`references/brain-schema.md` §1); delete it.
+     An owner's "always" or "never" is not a note: see `references/brain-schema.md` §1 for where it goes.
+     Edit lines, never rewrite from a summary (`references/brain-schema.md` §5). -->
 
 *No notes.*
 
@@ -119,4 +122,4 @@ to prevent (`references/orchestrator/authoring.md` → *Rules go to files*).
 <!-- DELETABLE WITHOUT LOSS. Every line above is either volatile session state or a reference
      into a durable store. The test, one question: would this still be true in a fresh clone
      with no session running? Yes -> it belongs in the brain, the ledger or the handoff, and
-     this file carries a pointer to it. No -> it belongs here. Target: under 150 lines. -->
+     this file carries a pointer to it. No -> it belongs here. Target: under 150 lines outside Owed and Notes. -->

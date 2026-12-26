@@ -301,8 +301,8 @@ Internal-only? Payload that ships to every repo that upgrades?]
 [Scope boundaries — what NOT to change in the same landing. List the related work-orders that stay
 independent.]
 
-[Related work — point at adjacent work-orders, brain pages, or session notes the implementer should
-also be aware of.]
+[Related work — name the brain pages for the area this order touches, or say "none"; point at adjacent work-orders or session
+notes the implementer should also be aware of.]
 
 ### Follow-ups taken into an order
 
@@ -368,16 +368,20 @@ follow-up, each ending in exactly one destination:
 
 A deferred point without its out-of-scope reason is `→ rejected:` and goes back into this order as a revision.
 
+Every order also answers the brain question in this block, even when its notes are "nothing notable": `→ brain: <page>`
+for the page it changed, or `→ brain: none (read: <pages, or none>)` naming the pages read.
+
 The canary's `loose-ends` category reads it: a resolved order (engine v44 or later) with notes
 and no block is `order-notes-unadjudicated` (any content other than a "nothing notable" answer counts,
 whatever the headings), and a destination that does not exist is
 `adjudication-dangling`. Orders resolved before v44 are exempt and are not backfilled.
 
 Only when model optimization was enabled at dispatch: add one compact model/outcome entry —
-requested model/effort; confirmed effective values or an explicit unknown; acceptance, revisions, or
-escalation with a material reason. Observed usage is optional. The orchestrator adjudicates any
-model-selection lesson at normal closeout; no lesson is required. SSOT:
-`references/model-optimization.md`.
+requested model/effort; confirmed effective values or an explicit unknown; acceptance or
+escalation with a material reason; and `came back N time(s)`, written exactly so with a digit (`0` included): the returns
+to a worker after a report (a revision, failed check or review finding), filled in by the orchestrator at resolution.
+Observed usage is optional. The orchestrator adjudicates any model-selection lesson at normal closeout; no lesson is
+required. SSOT: `references/model-optimization.md`.
 
 ### Revisions
 

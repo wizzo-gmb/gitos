@@ -19,13 +19,8 @@ Established: {{DATE}}
 
 ## Scope
 
-This brain is **self-contained to this repo**. It depends on nothing outside it —
-no external service, no shared vault, no cross-repo registry. Every fact it holds
-originates from this repo's docs, code, decisions, and working sessions.
-
-The brain is the orchestrator's long-term memory. It is NOT a task list (tasks live in
-`{{HOME}}/INDEX.md`), NOT a changelog (that's git), and NOT a copy of the code
-(entity pages MAP into code via `maps_to:`, they never paste it).
+The orchestrator's long-term memory, self-contained to this repo. It is not the task list (`{{HOME}}/INDEX.md`) or the
+changelog (git). Point to code, never copy it (entity pages map in with `maps_to:`).
 
 ---
 
@@ -52,54 +47,7 @@ Leave empty if the standard types are sufficient.>
 
 ---
 
-## Schema
+## Before a write
 
-Canonical schema: `~/.claude/skills/gitos/references/brain-schema.md` — the
-authoritative reference for frontmatter, page types, conventions, and the maintenance loop.
-Read it when in doubt. The self-contained fallback below covers the essentials.
-
-### Four page types
-
-| Type | Lives in | What it holds |
-|------|----------|---------------|
-| `source` | `wiki/sources/` | Factual summary of one ingested document. No interpretation. |
-| `entity` | `wiki/entities/` | A repo "noun" — module, service, dep, person, tool. Maps into code via `maps_to:`. |
-| `concept` | `wiki/concepts/` | How this system works — patterns, conventions, invariants, architecture. |
-| `decision` | `wiki/decisions/` | ADR-style record of a non-trivial choice: context, options, decision + why. |
-
-### The write test, then UPSERT
-
-The brain holds only what cannot be found in the code, git, CLAUDE.md or a work order: why, what was rejected,
-non-obvious conventions, traps. Before writing ANYTHING to the brain:
-1. **Write test** — can this be found in a work order, the git log, the code or CLAUDE.md? If so, do not write it.
-2. **Search first** — read `wiki/index.md` and grep `wiki/` for an existing page on this atom.
-3. **UPDATE** the existing page (bump `updated:`); **CREATE** a new page ONLY if the atom is distinct from every page.
-4. **Route by kind** — if it's actionable ("we should do X"), it's a WORK-ORDER, not a brain page.
-5. **Regenerate the index** — `brain_lint.py <brain> --write-index`. The index is generated from front matter
-   (`type`, `description`, `status`, `updated`); never edit it by hand. There is no log: git keeps the history.
-
-### Anti-redundancy invariants
-
-- **One atom, one page** — one source of truth; everything else links, never copies.
-- **Knowledge ≠ work ≠ birth-record** — facts live in the brain; tasks in INDEX; birth record in HANDOFF.md (never edited).
-- **Maps into code, does not mirror it** — entity/concept pages link to files/symbols; they never paste code or restate docstrings.
-- **Prefer update; create only when distinct** — enforced at write-time, audited by `brain_lint.py`.
-
----
-
-## How this brain is maintained
-
-The orchestrator's three-layer maintenance loop:
-
-**Layer 1 — Inline (continuous):** UPSERT protocol on every write (see above).
-
-**Layer 2 — Checkpoint reconcile (at natural pauses):** REFLECT → RECONCILE.
-- Reflect: what did this session establish that the brain doesn't hold? What did it invalidate?
-- Capture deltas via the upsert protocol.
-- Reconcile: merge near-duplicates, mark superseded content, fix broken `[[links]]`.
-- Mark a replaced decision `status: superseded` (decisions are never rewritten); regenerate the index; refresh `.brainmeta.json`.
-
-**Layer 3 — Deterministic backstop:** `python {{ROOT}}/{{HOME}}/tools/brain_lint.py {{ROOT}}/{{HOME}}/brain`
-Reports: duplicate pages, stale pages (age, `rests_on`, `superseded_by`), broken wikilinks, cross-layer redundancy (brain page restating a work-order), front-matter schema, index drift and cap. Without `--write-index` it only reports. Small fixes happen inline; large restructures become a work-order in INDEX.
-
-Full protocol: `~/.claude/skills/gitos/references/brain-schema.md` §5 + §6.
+Before writing a page, read `references/orchestrator/brain.md` (in the gitos skill, `~/.claude/skills/gitos/`).
+The schema is `references/brain-schema.md` there.

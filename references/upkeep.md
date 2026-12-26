@@ -37,7 +37,7 @@ owner's answer.
 | `directives --role R` | The live directives that apply to R, the one home each. |
 | `merge-check --base B [--record]`, `review KEY --by WHO` | The land and merge step (below). |
 
-Budgets and ages are `<home>/upkeep.json` (every value overridable; the file is optional): RESUME `resume_chars` 8000, a line `line_chars` 400 (a RESUME or `STATE.md` line, and a new entry from `add`), a
+Budgets and ages are `<home>/upkeep.json` (every value overridable; the file is optional): RESUME `resume_chars` 8000 (none for an orchestrator RESUME on `## Notes (live)`, which is also left out of the role total and the growth figures), a line `line_chars` 400 (a RESUME or `STATE.md` line, and a new entry from `add`), a
 semantic page `page_chars` 10000, a role's start-up total `role_chars` 40000, a role's on-demand total `ondemand_chars` 120000, growth `growth_pct` 25 over `growth_rotations` 3, `directive_days` 14,
 `review_days` 60, `history_rotations` 20, `pass_rotations` 5; `veto_days` 7 (how recent a line must be to be flagged *fresh* by `decide`); `protected` (the home's own protected class, items `{id, text}`); `lessons` (area to
 page, below); `rotation.window_tokens` (the compaction window the rotation rule measures, `400000`, `400k` or `1m`; the driver's `--autocompact` and
@@ -87,6 +87,8 @@ An order that makes a gate, hook or test enforce a stored rule adds `## Enforces
 no page is an owner row (`lesson-page`); a key with no mechanism stays standing. A lessons page is a start-up store of every role but the implementer.
 At land, `merge-check` flags a landing whose diff touches a path a lesson names (a trailing `/` names a directory); `--record` writes the flag
 (`upkeep/lesson-flags.json`) and the canary is red until someone other than the author runs `review KEY --by WHO`.
+It also prints a reading list, with or without `--record`: `re-read <page> (rests on <files>)` for each brain page whose `rests_on`
+names a changed file (commit ids and superseded pages skipped). Printing only: the exit code and the last line do not change.
 
 ## When it runs
 

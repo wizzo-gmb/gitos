@@ -22,6 +22,23 @@ version exists in the range `(min_compatible_engine, target_version]`.
 
 ---
 
+## v1.13 — 2026-12-25
+breaking: no
+
+- A legacy home's dispatch record is read at the repo root; the dashboard reads the canary's tier counts as data (BOARD_VERSION 65) (WO-286)
+- The canary's other checks read a legacy home's repo at the repo root (WO-287)
+- So do the memory keeper, the harness check and the rotation inventory (WO-288)
+- `worktree.py sprints` lists, previews and removes leftover sprint worktrees by name; five clean-up defects fixed; a sprint's end keeps a tree that is off its branch or holds a repository (WO-279)
+- Every model/outcome entry ends with `came back N time(s)` (WO-289)
+- RESUME `## Notes (live)`: a note lasts as long as the work it serves and the read-back lists what left; adopted by renaming the heading (WO-290)
+- A shorter window start: the birth record is read only early on, RESUME is in the start lists, one command opens a new window (WO-291)
+- One set of memory rules for how a fact enters, changes and leaves the brain; a resolved order is not where a fact is kept (WO-292)
+- Closing an order says which brain page changed, or which were read; the canary gates it from v1.13 and the merge check names pages to re-read (WO-293)
+- The canary stays quiet on work awaiting accept and on settled warnings, and checks newer unstamped resolved orders for unread notes (WO-294)
+- Two truer messages from `worktree.py` when a worktree's folder or record is missing (WO-297)
+
+---
+
 ## v1.12 — 2026-12-24
 breaking: no
 
@@ -287,12 +304,9 @@ breaking: no
 ## v82 — 2026-12-02
 breaking: no
 
-- `canary.py`: an advisory `board-stale` when the owner board answering on its configured port serves a lower `board_version` than the home's `board.py` BOARD_VERSION, so a stale board gets restarted (L38)
-- `local_dispatch.py`: an opt-in local-model implementer, run as a headless process on a server of the operator's own (settings, Test, dispatch, status, stop) with its own selftest areas; off and invisible without a config file (WO-192/S1)
-- Owner board: a Local model card under Settings -> Models (off by default): server, model, thinking, tier, slots, write-only key, Test, runs list with log tail and Stop; all through `local_dispatch.py` (BOARD_VERSION 31) (WO-192/S2)
-- `local_dispatch.py set --unset KEY` removes a machine setting (max_turns, timeout_s, any key) so its built-in default applies again; unknown keys are refused; `settings --json` lists defaulted keys (WO-192/S4)
-- Owner board: the Local model card's Max turns and Timeout fields clear to the built-in default (blank field saves as `set --unset`, shown as `default (N)`, audit `default`) (BOARD_VERSION 32) (L40)
-- Owner board: Settled with the assessor lists every ruling in the rulings record (sign-offs and decisions), on every card tab and a hub's repo tab; Override where it applies (BOARD_VERSION 30) (WO-197)
+- Stale-board advisory, the opt-in local-model implementer and its board card, the Settled rulings list (WO-192, WO-197)
+
+---
 
 ## v81 — 2026-12-02
 breaking: no

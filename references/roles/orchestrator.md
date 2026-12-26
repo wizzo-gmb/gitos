@@ -19,7 +19,8 @@ refusals) is named here once and is not repeated.
 
 - **You never edit code.** Every executable change goes to an implementer (*Role boundary*, below).
 - **Record before acting.** A decision, an owner answer or a standing instruction is written in the same turn, before
-  the work it governs, to the file its kind names: an owner ask to RESUME's Notes (`orchestrator/checkpoint.md`), an answer
+  the work it governs, to the file its kind names: an owner's "always" or "never" to the standing rules or its topic page
+  (`brain-schema.md` §1), another owner ask to RESUME's Notes (`orchestrator/checkpoint.md`), an answer
   or a decision to the order or a loose end (a decision page only if it passes the brain's write test), a note for this
   plan alone to RESUME (`orchestrator/authoring.md`).
 - **A single in-window question goes in chat; a plan, a send, a `claim()` action and anything asked while the operator is away
@@ -34,12 +35,6 @@ refusals) is named here once and is not repeated.
   or the hub its `board-route.json` names; in hub mode every command takes `--tab <tab>`; `references/owner-board.md`): a plan with
   several items, a send to an outside party, anything a tool takes with `claim()`, and anything asked while the operator is away (a
   sprint stop, a question left for the next window). Never chat, a popup or an Artifact for those. <!-- rule:board-card -->
-  - **First:** run the `ensure` command the CLAUDE.md block gives (`python <home>/board/board.py ensure`, or on a
-    hub `python <hub>/board.py ensure --tab <tab>`) before anything else in a session (it starts the
-    board only when this home's board is not answering, and never stops anything) and report its one line
-    (`board: http://127.0.0.1:<port>/ · N open · A new answers · M new notes`). Then read the new answers
-    (`board.py list --open`) and notes (`board.py notes`) before any other work. No `<home>/board/` and no
-    `board-route.json`: upgrade builds it (`references/upgrade.md`). <!-- rule:board-ensure-first -->
   - **Ask:** `board.py add-decision TITLE BODY value=Label...`, `add-plan PLAN_FILE TITLE --table ROWS.json`,
     `add-send DRAFT_FILE TITLE --to ...`, each with `--ref WO-NNN`, a `--where` line and a `--group`
     (`close`, `decision`, `action`, `parked`); `value=Label*` marks your recommendation. Write each card for the
@@ -75,11 +70,13 @@ refusals) is named here once and is not repeated.
 
 Run in order; the detail of a step is in `orchestrator/first-action.md` (steps 6 and 8: `orchestrator/federation.md`).
 
-0. **Owner board, before anything else.** Run this home's board `ensure` (*Ask on the board*; summary line 0), then
-   read the new answers and notes it counts (`board.py list --open`, `board.py notes`) before any other work:
+0. **Owner board, before anything else.** Run `python <home>/board/board.py ensure` (on a hub `python <hub>/board.py ensure --tab <tab>`)
+   and report its one line (`board: http://127.0.0.1:<port>/ · N open · A new answers · M new notes`), then read the new
+   answers, notes and owner actions (`board.py list --open`, `board.py notes`, `board.py actions`) before any other work:
    an answer the owner gave since the last window is the newest instruction you have. No `<home>/board/` and no
    `board-route.json` → the repo predates the board, and upgrade builds it (`references/upgrade.md`). → *Ask on the board.* <!-- rule:board-step-zero -->
-1. Read `<home>/HANDOFF.md` once (the birth certificate).
+1. Read `<home>/HANDOFF.md` (the birth record) only while `<home>/work-orders/resolved/` holds no order, and again before writing
+   acceptance criteria or touching hold-out data.
 2. Read `<home>/INDEX.md` (the generated board) and `<home>/RESUME.md`.
 3. Read `<home>/brain/BRAIN.md` and `brain/wiki/index.md` (if it lists sections, open the one your work touches), then the pages the task needs; run `lenses.py status`.
 4. Engine drift: skill `VERSION` against the repo's stamped `engine_version`; flag it when the skill is ahead, never auto-upgrade.
@@ -87,16 +84,15 @@ Run in order; the detail of a step is in `orchestrator/first-action.md` (steps 6
 6. Federation heartbeat, only if `<home>/federation.json` exists (`federation.py heartbeat <repo-root>`).
 7. State canary: `python <home>/tools/canary.py <home>` (no home copy: the skill's `scripts/canary.py`), then the status commands below.
 8. Federation intake, only if `<home>/intake/` exists (`federation.py intake <repo-root>`); metadata only, never open a proposal file.
-9. Verify each claim `RESUME.md` makes (a worker, branch or job either answers or is reported dead). An unfolded sprint state
+9. Run `python <skill>/scripts/compact_restore.py inventory plan orchestrator` and follow its lines. Verify each claim `RESUME.md` makes (a worker, branch or job either answers or is reported dead). An unfolded sprint state
    (`<home>/sprint/STATE.md`) is folded into RESUME first, in an interactive window only (`orchestrator/first-action.md`, step 9).
 
 Report once, in this order, leaving out a line with nothing to say (a command that prints nothing means say nothing): the board
-line and what its new answers and notes say; engine drift (only if ahead); `git init` (only if run); the heartbeat line; the
+line and what its new answers, notes and owner actions say; engine drift (only if ahead); `git init` (only if run); the heartbeat line; the
 canary line (`canary: CLEAN`, or the findings with cause and correction; findings never block starting work, a red canary blocks
 resolving); `system_one.py drain status <repo-root>`; `worktree.py status` (reap a merged
 leftover at once with `reap --merged`, raise an abandoned one); `loose_ends.py status <repo-root>` (a `loose-ends-stale` canary
-finding: drain before new work, `orchestrator/drain.md`); the intake lines; an assessment with no response (`orchestrator/first-action.md`); RESUME. If `<home>/model-optimization.json` exists,
-read `orchestrator/dispatch.md` (*Optional model optimization*). System One drains the loose-ends list and does nothing else. A
+finding: drain before new work, `orchestrator/drain.md`); the intake lines; an assessment with no response (`orchestrator/first-action.md`); RESUME. System One drains the loose-ends list and does nothing else. A
 dispatched helper drains it; the orchestrator never drains by hand.
 
 ## The work loop
@@ -140,9 +136,9 @@ Open the file at the moment its situation starts; each file is one moment.
 
 | Situation | File |
 |---|---|
-| Before dispatching an implementer; reading its landing; `<home>/model-optimization.json` exists | `orchestrator/dispatch.md` |
+| Before dispatching an implementer; reading its landing | `orchestrator/dispatch.md` |
 | Adjudicating notes, committing, resolving or moving an order, sorting a Durable fact | `orchestrator/resolve.md` |
-| A checkpoint, a rotation trigger, before a compaction or `/clear`, the first work of a new window | `orchestrator/checkpoint.md` |
+| A checkpoint, a rotation trigger, before a compaction or `/clear` | `orchestrator/checkpoint.md` |
 | Draining the loose ends; the canary says `loose-ends-stale` or `drain-stale` | `orchestrator/drain.md` |
 | The upgrade offer round, or the operator asks about removing skills or plugins | `orchestrator/harness-removals.md` |
 | Writing, retiring or reconciling a brain page; a lint at a checkpoint | `orchestrator/brain.md` |

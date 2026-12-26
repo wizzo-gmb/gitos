@@ -17,7 +17,7 @@ The outbound confirm for a cross-file is a hard rule in `references/roles/orches
    the canary, so the canary observes a heartbeat that has already happened. SSOT:
    `references/federation.md`.
 8. **Federation intake — only if `<home>/intake/` exists.** Run
-   `python ~/.claude/skills/gitos/scripts/federation.py intake <repo-root>` (summary line 9).
+   `python ~/.claude/skills/gitos/scripts/federation.py intake <repo-root>` (summary line 8).
    Another repo has filed a finding here and
    it is waiting on this repo's operator. **If the directory does not exist, this step does not
    exist** — say nothing, run nothing. **Do not open a proposal file.** The listing is metadata

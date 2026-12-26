@@ -940,7 +940,7 @@ def check_links(home: Path) -> list[dict]:
     nowhere — the true-positive (a link to nothing) is untouched. (WO-029 class 2)
     """
     items: list[dict] = []
-    repo_root = home.parent
+    root = repo_root(home)
     sources: list[Path] = []
     if (home / "INDEX.md").is_file():
         sources.append(home / "INDEX.md")
@@ -951,7 +951,7 @@ def check_links(home: Path) -> list[dict]:
     for src in sources:
         rel = src.relative_to(home).as_posix()
         for tgt in extract_links(_read(src) or ""):
-            if (src.parent / tgt).exists() or (repo_root / tgt).exists():
+            if (src.parent / tgt).exists() or (root / tgt).exists():
                 continue
             items.append({"kind": "link-dead", "file": rel, "link": tgt,
                           "finding": f"{rel} -> {tgt} resolves neither beside the file nor at "
@@ -1613,7 +1613,7 @@ def _copied_rule(line: str) -> bool:
                 or (RESUME_ROLE_RE.search(line) and RESUME_VALUE_RE.search(line)))
 
 
-def resume_rule_lines(text: str) -> list[tuple[int, str]]:
+def resume_rule_lines(text: str, live: bool = False, today: "date | None" = None) -> list[tuple[int, str]]:
     """Lines of a RESUME that STATE a standing rule rather than point at one.
 
     Shared by the check and by the selftest's fixtures so the rule and the thing that measures
@@ -1622,11 +1622,14 @@ def resume_rule_lines(text: str) -> list[tuple[int, str]]:
     comment would be a bypass straight through the middle of the check. The rows of the
     `## Background inventory` table are skipped: they are required state (a dispatched worker's model and
     effort), not a rule. So are the records of the `## Owed` section (`resume_owed_record_lines`): an owed record is state
-    (`if: ... do not ship ...` is its trigger), never a rule; a malformed line there is still judged.
+    (`if: ... do not ship ...` is its trigger), never a rule; a malformed line there is still judged. `live` (an adopted
+    orchestrator RESUME, `resume_adopted`): a note with a valid ending is state that ends, and is skipped too.
     """
     out: list[tuple[int, str]] = []
     in_fence = in_inventory = False
     owed = resume_owed_record_lines(text)
+    if live:
+        owed |= {n for note in resume_live_notes(text, today) if note["valid"] for n in note["lines"]}
     for n, raw in enumerate(text.splitlines(), 1):
         if FENCE.match(raw):
             in_fence = not in_fence
@@ -1730,6 +1733,150 @@ def resume_rules_section_lines(text: str) -> list[tuple[int, str]]:
         if in_rules and RESUME_BULLET_RE.match(raw) and not RESUME_POINTER_RE.search(raw):
             out.append((n, raw.strip()[:RESUME_LINE_CAP]))
     return out
+
+
+# ------------------------------------------------------- notes that live with their work
+# An orchestrator RESUME whose notes heading is `## Notes (live)` has adopted the rule of `assets/RESUME.md.tmpl`: a note is kept while
+# something live points to it (an `## Owed` record, or a date). Every other RESUME, the assessor's file included, is judged as before.
+RESUME_LIVE_HEADING_RE = re.compile(r"^##\s+Notes\s*\(live\)", re.IGNORECASE)
+RESUME_ANY_NOTES_RE = re.compile(r"^#{1,6}\s+Notes\b", re.IGNORECASE)
+RESUME_DIVIDER_RE = re.compile(r"^\s*([-*_])(?:\s*\1){2,}\s*$")
+RESUME_ENDING_RE = re.compile(r"\buntil:\s*(?:\[([^\]\s][^\]]*)\]\s+done|(\d{4}-\d{2}-\d{2}))\.?$", re.IGNORECASE)
+RESUME_KEYED_END_RE = re.compile(r"^[-*]\s+\[[a-z][a-z0-9]*(?:[-._][a-z0-9]+)*\](?!\().*\s\u00b7\s*end:\s*([^\u00b7]*[^\u00b7\s])")   # a memory-keeper entry, its `end:`
+RESUME_KEYED_EVENT_RE = re.compile(r"(?:WO-\d{3,} resolved|sprint \S+ ends|L\d+ closed)$")   # the keeper's `end:` forms beside a date
+# The ending a comparison leaves out: `until: [<id>] done` or a date; and a free-text `until:` tail only when a separator (dash, `(`, `;`,
+# `|`, `·`) stands before `until` and the tail holds no further clause. Anything else is compared, so a note that was only re-ended may be listed.
+RESUME_ENDING_CUT_RE = re.compile(
+    r"\s*(?:[\u2014\u2013;,|\u00b7(-]*\s*\buntil\s*:\s*(?:\[[^\]\s][^\]]*\]\s+done|\d{4}-\d{2}-\d{2})\.?\)?\.?"
+    r"|[\u2014\u2013;|\u00b7(-]+\s*\buntil\s*:(?:(?!\.\s|\s-+\s|\)(?!\.?$))[^:;,\u2014\u2013(!?|\u00b7])*)$", re.IGNORECASE)
+RESUME_EFFORT_CAP = 8            # notes on one owed id
+RESUME_DATED_CAP = 10            # dated notes, the keeper's entries among them
+RESUME_DATE_AHEAD_DAYS = 60      # so an "always" cannot sit in RESUME behind a far date
+
+
+def _resume_walk(text: str, heading_re):
+    """(line number, line, whether it is in a section `heading_re` opens, "head" | "comment" | "") for each line. A section runs to the
+    next heading of its own level or higher; a heading or a comment opener inside a fence is neither."""
+    level, fence, comment = 0, False, False
+    for n, raw in enumerate(text.splitlines(), 1):
+        kind = ""
+        if comment:
+            comment, kind = "-->" not in raw, "comment"
+        elif FENCE.match(raw):
+            fence = not fence
+        elif not fence and raw.strip().startswith("<!--"):
+            comment, kind = "-->" not in raw, "comment"
+        elif not fence and (h := re.match(r"(#{1,6})\s+\S", raw)):
+            kind = "head"
+            if level and len(h.group(1)) <= level:
+                level = 0
+            if not level and heading_re is not None and heading_re.match(raw):
+                level = len(h.group(1))
+        yield n, raw, bool(level), kind
+
+
+def resume_section_numbers(text: str, heading_re) -> set[int]:
+    """The line numbers of every section `heading_re` opens, headings included."""
+    return {n for n, _, inside, _ in _resume_walk(text, heading_re) if inside}
+
+
+def resume_adopted(text: str) -> bool:
+    """Whether this orchestrator RESUME carries the `## Notes (live)` heading."""
+    return bool(resume_section_numbers(text, RESUME_LIVE_HEADING_RE))
+
+
+def resume_note_items(text: str, heading_re=None) -> list[tuple[list[int], str, bool]]:
+    """(line numbers, text, is a bullet) of each item of the sections `heading_re` opens, or of the whole text with none. A bullet takes
+    the deeper-indented lines under it; every other line stands alone. Headings, comments, dividers and the placeholder are no items."""
+    out, open_indent = [], None
+    for n, raw, inside, kind in _resume_walk(text, heading_re):
+        line = raw.strip()
+        if kind == "head" or (heading_re is not None and not inside) or RESUME_DIVIDER_RE.match(raw):
+            open_indent = None
+            continue
+        if kind == "comment" or not line or line == "*No notes.*":
+            continue
+        indent = len(raw) - len(raw.lstrip())
+        if open_indent is not None and indent > open_indent:
+            out[-1] = (out[-1][0] + [n], out[-1][1] + " " + line, True)
+            continue
+        bullet = bool(RESUME_BULLET_RE.match(raw))
+        out.append(([n], line, bullet))
+        open_indent = indent if bullet else None
+    return out
+
+
+def resume_note_key(note: str) -> str:
+    """A note as it is compared: list mark, ending and spacing aside."""
+    text = re.sub(r"\s\u00b7\s*end:[^\u00b7]*", "", re.sub(r"^(?:[-*+]|\d+[.)])\s+", "", note.strip()))
+    return " ".join((RESUME_ENDING_CUT_RE.sub("", text) or text).split())
+
+
+def resume_live_notes(text: str, today: "date | None" = None) -> list[dict]:
+    """The items of `## Notes (live)`: `lines`, `text`, `id` (the owed id it is tied to) or `date`, `valid` (a bullet with an ending in
+    a known form) and `problems` (what `resume-note-shape` says of it)."""
+    today = today or date.today()
+    out, per_id, dated = [], {}, 0
+    for nums, note, bullet in resume_note_items(text, RESUME_LIVE_HEADING_RE):
+        rid, when, valid, problems = None, None, False, []
+        m = RESUME_ENDING_RE.search(note)
+        if not bullet:
+            problems.append("prose that is no bullet")
+        elif keyed := RESUME_KEYED_END_RE.match(note):
+            end, dated = keyed.group(1), dated + 1
+            day = _iso(end) if re.fullmatch(r"\d{4}-\d{2}-\d{2}", end) else None
+            if day is None and not RESUME_KEYED_EVENT_RE.match(end):
+                problems.append(f"`end: {end[:40]}` is not a date, `WO-N resolved`, `sprint <id> ends` or `L<n> closed`")
+            elif day is not None and (day - today).days > RESUME_DATE_AHEAD_DAYS:
+                problems.append(f"a date more than {RESUME_DATE_AHEAD_DAYS} days ahead")
+            else:
+                valid = True
+        elif m and m.group(1):
+            rid, valid = m.group(1).strip(), True
+            per_id[rid] = per_id.get(rid, 0) + 1
+        elif m and (when := _iso(m.group(2))) is not None:
+            dated += 1
+            valid = (when - today).days <= RESUME_DATE_AHEAD_DAYS
+            if not valid:
+                problems.append(f"a date more than {RESUME_DATE_AHEAD_DAYS} days ahead")
+        else:
+            problems.append("no ending `until: [<id>] done` or `until: YYYY-MM-DD`")
+        if len(note) > RESUME_LINE_CHARS:
+            problems.append(f"{len(note)} characters, over {RESUME_LINE_CHARS}")
+        if rid and per_id[rid] > RESUME_EFFORT_CAP:
+            problems.append(f"note {per_id[rid]} on [{rid}], over {RESUME_EFFORT_CAP}")
+        if valid and not rid and dated > RESUME_DATED_CAP:
+            problems.append(f"dated note {dated}, over {RESUME_DATED_CAP}")
+        out.append({"lines": nums, "text": note, "id": rid, "date": when, "valid": valid, "problems": problems})
+    return out
+
+
+def resume_live_note_items(text: str, label: str, today: "date | None" = None) -> list[dict]:
+    """`resume-note-shape` (gates) and `resume-note-ended` (the id left `## Owed`: gates; the date passed: advisory) of an adopted
+    orchestrator RESUME."""
+    today = today or date.today()
+    owed = {m.group(1).strip() for _, line in (_owed_section(text) or []) if (m := RESUME_OWED_RECORD_RE.match(line))}
+    items: list[dict] = []
+    for note in resume_live_notes(text, today):
+        n, rid, when = note["lines"][0], note["id"], note["date"]
+
+        def add(kind, finding, **more):
+            items.append({"kind": kind, "line": n, "text": note["text"][:RESUME_LINE_CAP], "finding": f"{label}:{n} {finding}", **more})
+
+        if note["problems"]:
+            add("resume-note-shape", f"is not a well-formed note ({'; '.join(note['problems'])}) -> one bullet of at most "
+                f"{RESUME_LINE_CHARS} characters ending `until: [<id under Owed>] done` or `until: YYYY-MM-DD`; at most "
+                f"{RESUME_EFFORT_CAP} on one id and {RESUME_DATED_CAP} dated. A live note is never deleted for size: move the surplus word "
+                f"for word to `evidence/<id>-state.md` and leave one note that points there")
+        if rid and rid not in owed:
+            add("resume-note-ended", f"is tied to [{rid}], which is not a record under `## Owed` -> take the first that fits: re-tie it to "
+                f"the successor's id; move it to `evidence/{rid}-state.md` if the work is parked (the parked order names that file); file "
+                f"it in the brain by the write test (`references/brain-schema.md` §1); delete it. Restore the record if it was dropped by "
+                f"mistake")
+        if when is not None and when < today:
+            add("resume-note-ended", f"date {when} has passed -> give it a new date or an owed id if it still holds, else file it in the "
+                f"brain by the write test or delete it", advisory=True)
+    return items
 
 
 # The start-up manifest: the files each role reads at every start, with the budget (in characters) each is kept under. ONE table:
@@ -1841,12 +1988,34 @@ def resume_duplicate_items(text: str, label: str) -> list[dict]:
     return out
 
 
-def resume_long_line_items(text: str, label: str) -> list[dict]:
-    """`resume-line-oversized`: a line over RESUME_LINE_CHARS characters."""
-    return [{"kind": "resume-line-oversized", "advisory": True, "line": n, "chars": len(raw), "text": raw.strip()[:RESUME_LINE_CAP],
+def resume_long_line_items(text: str, label: str, elastic: "set[int] | None" = None) -> list[dict]:
+    """`resume-line-oversized`: a line over RESUME_LINE_CHARS characters. Advisory, except in an adopted resume (`elastic`: the lines of
+    its `## Owed` and `## Notes (live)`), where one outside them that is no table row gates."""
+    return [{"kind": "resume-line-oversized", "advisory": elastic is None or n in elastic or raw.lstrip().startswith("|"),
+             "line": n, "chars": len(raw), "text": raw.strip()[:RESUME_LINE_CAP],
              "finding": f"{label}:{n} is {len(raw)} characters, over {RESUME_LINE_CHARS} -> state is a short line and a pointer; "
                         f"move the prose to the brain or the order and point at it"}
             for n, raw in enumerate(text.splitlines(), 1) if len(raw) > RESUME_LINE_CHARS]
+
+
+def resume_size_items(text: str, label: str) -> list[dict]:
+    """`resume-oversized`: over RESUME_LINE_LIMIT lines (gates), else over RESUME_CHAR_BUDGET characters (advisory). Of an adopted
+    resume, `text` is what is left without `## Owed` and `## Notes (live)`: those two grow with the work."""
+    items: list[dict] = []
+    # the target existed only as prose; a resume past it is no longer a pointer file
+    n_lines = len(text.splitlines())
+    if n_lines > RESUME_LINE_LIMIT:
+        items.append({"kind": "resume-oversized", "lines": n_lines,
+                      "finding": f"{label} is {n_lines} lines, over the "
+                                 f"{RESUME_LINE_LIMIT}-line limit -> keep volatile state and pointers only, "
+                                 f"retire what is done or expired at every checkpoint and "
+                                 f"move anything durable to the brain or the ledger"})
+    elif len(text) > RESUME_CHAR_BUDGET:       # the byte budget is advisory; the line limit gates, as it always did
+        items.append({"kind": "resume-oversized", "advisory": True, "lines": n_lines, "chars": len(text),
+                      "finding": f"{label} is {len(text)} characters, over the {RESUME_CHAR_BUDGET} start-up budget -> every window reads it "
+                                 f"at every start; keep volatile state and pointers only, move anything durable to the brain or the "
+                                 f"ledger, and state each fact once"})
+    return items
 
 
 def check_startup_budget(home: Path) -> list[dict]:
@@ -2035,7 +2204,9 @@ def landed_order(subject: str) -> "str | None":
 
 
 def landed_unresolved(home: Path, skill_dir: "Path | None" = None) -> list[dict]:
-    """Open work-orders whose `wo-NNN` branch has a merge commit on the current branch.
+    """Open work-orders whose `wo-NNN` branch has a merge commit on the current branch and that nothing else tracks: an order
+    whose `landed:` stamp names a real commit awaits the owner's accept (`awaiting-stale` reminds after three days), except in a
+    sprint's session, which accepts its own work.
 
     Read-only, git optional: any git failure returns [] (the check did not look, and a canary
     that cannot look says nothing rather than inventing a finding). Shared with the `Stop` hook.
@@ -2057,8 +2228,12 @@ def landed_unresolved(home: Path, skill_dir: "Path | None" = None) -> list[dict]
     src = _ledger_index_src(home, skill_dir)
     li = _load_module("_gitos_ledger_index_landed", src) if src else None
     out: list[dict] = []
+    sprint = os.environ.get("GITOS_SPRINT") or os.environ.get("GITOS_SPRINT_ID")
     for nnn in sorted(set(on_root) & merged):
         name = on_root[nnn][0]
+        stamp = (parse_frontmatter(_read(home / "work-orders" / name) or "") or {}).get("landed", "")
+        if not sprint and _commit_age_days(home, stamp, date.today()) is not None:
+            continue
         if li is not None:                  # landed in part and kept open on purpose: parked, or waiting on `pending:` (WO-239)
             meta = li.parse_front_matter(_read(home / "work-orders" / name) or "")[0]
             if li.is_parked(meta) or _pending_text(meta):
@@ -2266,17 +2441,26 @@ def sprint_items(home: Path, skill_dir: "Path | None" = None) -> list[dict]:
     except Exception:
         return out
     seen: set[str] = set()
+    # the one recogniser `worktree.py` uses (branch, folder or git admin folder name); an older one beside a home copy has no id call
+    def older_id(e):      # the folder name says whose tree it is whatever is checked out in it, then the branch, then the admin folder
+        admin = getattr(mod, "_admin_name", None)
+        names = (Path(e["path"]).name, e["branch"] or "", (admin(e["path"]) if admin else None) or "")
+        return next((m.group(1) for m in map(mod.SPRINT_BRANCH_RE.fullmatch, names) if m), "")
+    id_of = getattr(mod, "sprint_entry_id", None) or older_id
     for e in entries[1:]:
-        m = mod.SPRINT_BRANCH_RE.fullmatch(e["branch"] or Path(e["path"]).name)
-        if not m:
+        if not mod._is_sprint_entry(e):
             continue
         seen.add(Path(e["path"]).name)
-        if m.group(1) not in live_ids:
-            out.append({"kind": "sprint-worktree-left", "advisory": True, "file": Path(e["path"]).name,
-                        "finding": f"worktree {e['path']} (branch {e['branch'] or 'detached'}) belongs to sprint {m.group(1)}, "
-                                   "which is not running -> if its branch is in the main branch and the tree is clean, `git worktree "
-                                   "remove` it and delete the branch; else its commits or edits are unlanded work: read STATE.md "
-                                   f"under {SPRINT_FOLDER}/{m.group(1)}/, then land or park it"})
+        sid = id_of(e)
+        if sid in live_ids:
+            continue
+        head = f"worktree {e['path']} (branch {e['branch'] or 'detached'})"
+        out.append({"kind": "sprint-worktree-left", "advisory": True, "file": Path(e["path"]).name,
+                    "finding": (f"{head} belongs to sprint {sid}, which is not running -> `worktree.py sprints {sid}` shows what it "
+                                "holds and whether it may be removed; it is removed only when its owner names it after seeing that "
+                                f"(unlanded work: read STATE.md under {SPRINT_FOLDER}/{sid}/)" if sid else
+                                f"{head} is a sprint's and its `.git` cannot be read -> `worktree.py sprints` lists it; look at "
+                                "what its folder holds")})
     try:
         names = sorted(p.name for p in wroot.iterdir() if p.is_dir() and p.name.endswith(".worktrees"))
     except OSError:
@@ -2551,7 +2735,7 @@ def resume_ledger_items(home: Path, path: Path, label: str) -> "tuple[list[dict]
     return items, None
 
 
-def check_resume(home: Path) -> tuple[list[dict], str | None]:
+def check_resume(home: Path, today: "date | None" = None) -> tuple[list[dict], str | None]:
     """The live session pointer: `<home>/RESUME.md`.  -> (items, skip-reason | None).
 
     A home with NO resume is a visible skip, not a finding — the same posture as the tool
@@ -2586,31 +2770,28 @@ def check_resume(home: Path) -> tuple[list[dict], str | None]:
     if skew is not None:
         items.append(skew)
 
-    items.extend(resume_text_items(text, RESUME_FILENAME))
+    items.extend(resume_text_items(text, RESUME_FILENAME, today=today))
     items.extend(resume_owed_items(text, RESUME_FILENAME))
     return items, None
 
 
-def resume_text_items(text: str, label: str, heading_re=RESUME_NOTES_HEADING_RE) -> list[dict]:
-    """The checks of a RESUME's TEXT (size, long lines, foreign sections, a carried log, duplicate lines, note cap, each note ends in an `until`, standing rules): the orchestrator's `<home>/RESUME.md`
-    and the side assessor's `<home>/assessments/RESUME.md` are judged by the same rules. `label` names the file in a finding."""
+def resume_text_items(text: str, label: str, heading_re=RESUME_NOTES_HEADING_RE, today: "date | None" = None) -> list[dict]:
+    """The checks of a RESUME's TEXT (size, long lines, foreign sections, a carried log, duplicate lines, the notes, standing rules): the orchestrator's `<home>/RESUME.md`
+    and the side assessor's `<home>/assessments/RESUME.md` are judged by the same rules. `label` names the file in a finding. An
+    orchestrator RESUME that has adopted `## Notes (live)` has its own note rule in place of the cap and the `until` advisory."""
     items: list[dict] = []
-    # 1b. size — the target existed only as prose; a resume past it is no longer a pointer file
-    n_lines = len(text.splitlines())
-    if n_lines > RESUME_LINE_LIMIT:
-        items.append({"kind": "resume-oversized", "lines": n_lines,
-                      "finding": f"{label} is {n_lines} lines, over the "
-                                 f"{RESUME_LINE_LIMIT}-line limit -> keep volatile state and pointers only, "
-                                 f"retire what is done or expired at every checkpoint and "
-                                 f"move anything durable to the brain or the ledger"})
-    elif len(text) > RESUME_CHAR_BUDGET:       # the byte budget is advisory; the line limit gates, as it always did
-        items.append({"kind": "resume-oversized", "advisory": True, "lines": n_lines, "chars": len(text),
-                      "finding": f"{label} is {len(text)} characters, over the {RESUME_CHAR_BUDGET} start-up budget -> every window reads it "
-                                 f"at every start; keep volatile state and pointers only, move anything durable to the brain or the "
-                                 f"ledger, and state each fact once"})
+    live = label == RESUME_FILENAME and resume_adopted(text)
+    # 1b. size
+    elastic, fixed = None, text
+    if live:
+        elastic = resume_section_numbers(text, RESUME_OWED_HEADING_RE) | resume_section_numbers(text, RESUME_LIVE_HEADING_RE)
+        fixed = "\n".join(line for n, line in enumerate(text.splitlines(), 1) if n not in elastic)
+    items.extend(resume_size_items(fixed, label))
 
-    # 1c. the short-term notes — a cap, so the restore hook's reprint stays small
-    n_notes = resume_note_count(text, heading_re)
+    # 1c. the notes: the live rule, else the short-term cap (so the restore hook's reprint stays small)
+    if live:
+        items.extend(resume_live_note_items(text, label, today))
+    n_notes = 0 if live else resume_note_count(text, heading_re)
     if n_notes > RESUME_NOTES_CAP:
         items.append({"kind": "resume-notes-over-cap", "notes": n_notes,
                       "finding": f"{label} carries {n_notes} short-term notes, over the "
@@ -2621,7 +2802,7 @@ def resume_text_items(text: str, label: str, heading_re=RESUME_NOTES_HEADING_RE)
     #    freshness: a stale resume costs a reader some confusion, but a rule written here is
     #    DESTROYED by the next checkpoint, which makes this file the cause of the goal drift
     #    the whole arrangement exists to prevent.
-    rule_lines = resume_rule_lines(text)
+    rule_lines = resume_rule_lines(text, live, today)
     for n, line in rule_lines:
         items.append({"kind": "resume-standing-rule", "line": n, "text": line,
                       "finding": f"{label}:{n} states a standing rule rather than "
@@ -2638,8 +2819,10 @@ def resume_text_items(text: str, label: str, heading_re=RESUME_NOTES_HEADING_RE)
                       "finding": f"{label}:{n} sits in a rules section but is not a "
                                  f"pointer -> a rules section here holds pointers only; move "
                                  f"the content to the brain and point at it from here"})
-    items.extend(resume_note_until_items(text, label, heading_re))
-    for check in (resume_long_line_items, resume_foreign_items, resume_log_carried_items, resume_duplicate_items):
+    if not live:
+        items.extend(resume_note_until_items(text, label, heading_re))
+    items.extend(resume_long_line_items(text, label, elastic))
+    for check in (resume_foreign_items, resume_log_carried_items, resume_duplicate_items):
         items.extend(check(text, label))
     # WO-233: every finding about a checkpoint file's TEXT names the file (home-relative) it is about. A finding stays gating; `worktree.py land`
     # alone reads this, to tell a prose finding about a file the landing branch did not change from one about its own work.
@@ -2686,14 +2869,14 @@ def _family_id_in(path: Path) -> "str | None":
 
 def _main_home(home: Path) -> "Path | None":
     """The same-named home of the main checkout when `home` sits in a linked worktree, else None."""
-    root = home.parent
+    root = repo_root(home)
     try:
         pointer = (root / ".git").read_text(encoding="utf-8").strip() if (root / ".git").is_file() else ""
         if not pointer.startswith("gitdir:"):
             return None
         gitdir = Path(pointer.split(":", 1)[1].strip())
         gitdir = gitdir if gitdir.is_absolute() else (root / gitdir)
-        return gitdir.resolve().parents[1].parent / home.name
+        return gitdir.resolve().parents[1].parent / home.relative_to(root)
     except (OSError, IndexError):
         return None
 
@@ -2808,7 +2991,7 @@ def side_reframe_items(home: Path, text: str) -> list[dict]:
     reason for the assessor to frame again before it rules; a Framing line with no readable path is not judged."""
     if not any(SIDE_FRAMING_HEADING_RE.match(ln.strip()) for ln in text.splitlines()):
         return []
-    root = home.parent.resolve()
+    root = repo_root(home).resolve()
     declared = _goal_source_paths(home)
     items: list[dict] = []
     framed = set()
@@ -2875,7 +3058,7 @@ def _managed_locks(home: Path) -> list[dict]:
 def _hand_run_hits(home: Path) -> list[tuple[str, int]]:
     """(file, line) of the first hand-run pattern in each of the repo's own notes: RESUME, HANDOFF, the brain wiki and the repo-root CLAUDE.md.
     Work-orders, the role briefs and the engine's tools are not read (they carry the engine's own words)."""
-    files = [home / "RESUME.md", home / "HANDOFF.md", home.parent / "CLAUDE.md"]
+    files = [home / "RESUME.md", home / "HANDOFF.md", repo_root(home) / "CLAUDE.md"]
     wiki = home / "brain" / "wiki"
     if wiki.is_dir():
         files.extend(sorted(wiki.rglob("*.md"))[:SIDE_SCAN_FILES])
@@ -2890,7 +3073,7 @@ def _hand_run_hits(home: Path) -> list[tuple[str, int]]:
         for n, ln in enumerate(lines, 1):
             if not SIDE_ENGINE_LINE_RE.search(ln) and any(rx.search(ln) for rx in SIDE_HAND_RUN_RES):
                 try:
-                    rel = f.relative_to(home.parent).as_posix()
+                    rel = f.relative_to(repo_root(home)).as_posix()
                 except ValueError:
                     rel = f.name
                 hits.append((rel, n))
@@ -3148,9 +3331,26 @@ def _cwd_in_root(line: str, rootn: str) -> bool:
     return c == rootn or c.startswith(rootn + "/")
 
 
+def _refused_calls(lines: list[str]) -> set:
+    """The `tool_use_id`s of a session log whose result is an error from the dispatch guard: calls it refused."""
+    out: set = set()
+    for ln in lines:
+        if "gitos dispatch_guard:" not in ln:
+            continue
+        try:
+            content = json.loads(ln)["message"]["content"]
+        except (ValueError, KeyError, TypeError):
+            continue
+        for blk in content if isinstance(content, list) else []:
+            if (isinstance(blk, dict) and blk.get("type") == "tool_result" and blk.get("is_error") is True
+                    and "gitos dispatch_guard:" in json.dumps(blk.get("content"))):
+                out.add(blk.get("tool_use_id"))
+    return out
+
+
 def unrouted_dispatches(root: Path, projects: "Path | None" = None, now: "datetime | None" = None) -> list[dict]:
     """The `Agent` dispatches of the last UNROUTED_DAYS days in this repo's session logs that lack `model` or `effort`
-    (a `fork` is skipped), newest first: [{session, at, description, missing}]. Reads `<projects>/<repo slug>/*.jsonl` and
+    (a `fork`, and a call the dispatch guard refused, are skipped), newest first: [{session, at, description, missing}]. Reads `<projects>/<repo slug>/*.jsonl` and
     `*/subagents/*.jsonl`; a bad line or unreadable file is skipped. Read-only."""
     projects = projects or _projects_dir()
     now = now or datetime.now(timezone.utc)
@@ -3174,6 +3374,7 @@ def unrouted_dispatches(root: Path, projects: "Path | None" = None, now: "dateti
             if d.name.lower() != slug and not any(_cwd_in_root(ln, rootn) for ln in lines if '"cwd"' in ln):
                 continue                  # a session started in a parent or child folder counts only once its cwd is in this repo
             sess = f.parent.parent.name if f.parent.name == "subagents" else f.stem
+            refused = _refused_calls(lines)
             for ln in lines:
                 if '"tool_use"' not in ln:
                     continue
@@ -3190,6 +3391,8 @@ def unrouted_dispatches(root: Path, projects: "Path | None" = None, now: "dateti
                     if not (isinstance(blk, dict) and blk.get("type") == "tool_use" and blk.get("name") in ("Agent", "Task")):
                         continue
                     inp = blk.get("input")
+                    if blk.get("id") in refused:
+                        continue
                     if not isinstance(inp, dict) or inp.get("subagent_type") == "fork":
                         continue
                     missing = [k for k in ("model", "effort") if not inp.get(k)]
@@ -3284,7 +3487,8 @@ def check_compact_restore(root: Path, skill_dir: Path | None) -> tuple[list[dict
 # resolved row is checked for `order-notes-unadjudicated` only when the version its "Fix landed in" cell
 # names (`v44`, `engine **v44**`) is at or past LOOSE_ENDS_FROM_VERSION. A row that names no
 # version is older than the habit and is exempt, so adopting the check never floods an existing
-# ledger; backfilling is not asked for.
+# ledger; backfilling is not asked for. The one exception: an order with no version stamp numbered
+# above the lowest-numbered order stamped v44 or later is newer than the habit and is checked.
 LOOSE_ENDS_FROM_VERSION = 44
 PARKED_HEADING = "## Parked"
 ADJUDICATION_HEADING_RE = re.compile(r"^#{3,4}\s*Adjudication\b", re.IGNORECASE)
@@ -3948,6 +4152,115 @@ def _wo_path(home: Path, nnn: str) -> "Path | None":
     return None
 
 
+# The brain question at close: a resolved order released at or past this version answers it in its adjudication.
+BRAIN_LINE_FROM_VERSION = 113
+BRAIN_ADJ_HEADING_RE = re.compile(r"^(#{2,4})\s*Adjudication\b", re.IGNORECASE)
+BRAIN_LINE_RE = re.compile(r"(?:→|->)\s*brain:\s*(\S.*)$")
+BRAIN_NONE_RE = re.compile(r"none(?![\w./-])", re.IGNORECASE)
+BRAIN_NONE_READ_RE = re.compile(r"none\s*\(read:\s*[^\s)]", re.IGNORECASE)
+BRAIN_PAGE_RE = re.compile(r"(?:`|\[\[)?(\.?[A-Za-z0-9][\w./-]*)(?:`|\]\])?")
+
+
+def _brain_answer(value: str) -> "list[str] | None":
+    """The pages a `-> brain:` value names; [] for `none (read: ...)`; None when it is no answer."""
+    if BRAIN_NONE_RE.match(value):
+        return [] if BRAIN_NONE_READ_RE.match(value) else None
+    pages: list[str] = []
+    for piece in re.split(r"\s*,\s*", value):
+        m = BRAIN_PAGE_RE.match(piece)
+        rest = piece[m.end():].lstrip() if m else ""
+        if not m or (pages and rest and not rest.startswith(("(", ";", "."))):
+            break                                  # prose after the comma, not another page
+        pages.append(m.group(1).rstrip("."))
+    return pages or None
+
+
+def _brain_answers(text: str) -> list:
+    """The answered `-> brain:` lines inside the `## Adjudication` / `### Adjudication` blocks of one file."""
+    out: list = []
+    level, fenced = 0, False
+    for ln in text.splitlines():
+        if FENCE.match(ln):
+            fenced = not fenced
+            continue
+        if fenced:
+            continue
+        head = re.match(r"^(#{1,6})\s", ln)
+        if head:
+            adj = BRAIN_ADJ_HEADING_RE.match(ln)
+            if adj:
+                level = len(adj.group(1))
+            elif len(head.group(1)) <= level:
+                level = 0
+            continue
+        m = BRAIN_LINE_RE.search(ln) if level else None
+        answer = _brain_answer(m.group(1)) if m else None
+        if answer is not None:
+            out.append(answer)
+    return out
+
+
+def _git_at(home: Path, *args: str) -> "tuple[int | None, str]":
+    """(exit code, stdout) of git run in `home`; the code is None when git could not be run."""
+    try:
+        cp = subprocess.run(["git", "-C", str(home), *args], capture_output=True, text=True, encoding="utf-8",
+                            errors="replace", timeout=20)
+    except (OSError, subprocess.SubprocessError):
+        return None, ""
+    return cp.returncode, cp.stdout.strip()
+
+
+def _brain_page_fault(home: Path, name: str) -> "str | None":
+    """Why a named page does not count as changed by an uncommitted resolution (None when it does). Where git cannot tell,
+    or ignores the brain, existence is all that is asked."""
+    wiki = home / "brain" / "wiki"
+    rel = name.split("wiki/", 1)[-1].removesuffix(".md")
+    if "/" in rel:
+        found = [wiki / f"{rel}.md"] if (wiki / f"{rel}.md").is_file() else []
+    else:
+        found = [p for p in wiki.rglob("*.md") if p.stem == rel]
+    if not found:
+        return "does not exist"
+    for path in found:
+        at = path.relative_to(home).as_posix()
+        rc, out = _git_at(home, "status", "--porcelain", "--untracked-files=all", "--", at)
+        if rc != 0 or out or _git_at(home, "check-ignore", "-q", "--", at)[0] == 0:
+            return None
+    return "is not changed from HEAD"
+
+
+def check_brain_line(home: Path) -> list[dict]:
+    """Every order resolved from BRAIN_LINE_FROM_VERSION on says which brain page it changed, or that none needed it and
+    which pages were read. While the resolution is uncommitted, each named page must exist and differ from HEAD."""
+    if not (home / "brain" / "wiki").is_dir():
+        return []
+    done = home / "work-orders" / "resolved"
+    items: list[dict] = []
+    for nnn, names in sorted(_wo_files(done)[0].items()):
+        path = done / names[0]
+        meta = parse_frontmatter(_read(path) or "") or {}
+        stamp = meta.get("released")
+        vers = cell_versions(stamp) if isinstance(stamp, str) else []
+        if not vers or max(vers) < BRAIN_LINE_FROM_VERSION:
+            continue
+        files = [path] + (sorted((path.parent / "slices").glob("*.md")) if path.name == ORDER_FILE else [])
+        answers = [a for f in files for a in _brain_answers(_read(f) or "")]
+        if not answers:
+            items.append({"kind": "order-brain-line-missing", "wo": f"WO-{nnn}", "file": names[0],
+                          "finding": f"WO-{nnn} is resolved with no brain line in its Adjudication -> add `→ brain: <page>` "
+                                     "for the page it changed, or `→ brain: none (read: <pages, or none>)`"})
+            continue
+        if _git_at(home, "cat-file", "-e", "HEAD:./" + path.relative_to(home).as_posix())[0] == 0:
+            continue                               # committed: history, not re-judged (a page may since be gone)
+        for page in sorted({p for a in answers for p in a}):
+            fault = _brain_page_fault(home, page)
+            if fault:
+                items.append({"kind": "order-brain-page-unchanged", "wo": f"WO-{nnn}", "file": names[0], "page": page,
+                              "finding": f"WO-{nnn} says it changed the brain page {page}, which {fault} -> change the page "
+                                         "in the commit that resolves the order, or correct the line"})
+    return items
+
+
 def check_loose_ends(home: Path, today: "date | None" = None) -> tuple[list[dict], str | None]:
     """-> (findings, skip-reason). Reads INDEX.md, the work-order files and `loose-ends.md`."""
     idx_text = _read(home / "INDEX.md")
@@ -3956,6 +4269,7 @@ def check_loose_ends(home: Path, today: "date | None" = None) -> tuple[list[dict
     items: list[dict] = check_loose_list(home, today) + check_drain_pile(home, today) + check_carried(home, today)
     loose_rows = parse_loose_list(_read(home / LOOSE_LIST_NAME) or "")["rows"]
     items += check_not_now_stores(home, loose_rows)
+    items += check_brain_line(home)
     wo_dirs = (home / "work-orders", home / "work-orders" / "resolved")
     exist: set[str] = set()
     for d in wo_dirs:
@@ -3997,23 +4311,26 @@ def check_loose_ends(home: Path, today: "date | None" = None) -> tuple[list[dict
         stamp = meta.get("released") or meta.get("landed") or ""
         if isinstance(stamp, str) and VERSION_IN_CELL_RE.search(stamp):
             res_ver[nnn] = cell_versions(stamp)
-    for nnn in sorted(res_ver):
-        vers = res_ver[nnn]
-        if not vers or max(vers) < LOOSE_ENDS_FROM_VERSION:
-            continue                              # older than the habit: exempt
+    first = min((int(n) for n, v in res_ver.items() if v and max(v) >= LOOSE_ENDS_FROM_VERSION), default=None)
+    for nnn in sorted(set(res_ver) | set(res_files)):
+        vers = res_ver.get(nnn)
+        if vers:
+            if max(vers) < LOOSE_ENDS_FROM_VERSION:
+                continue                          # older than the habit: exempt
+        elif first is None or int(nnn) <= first:
+            continue                              # no version stamp, and no newer than the habit: exempt
         path = _wo_path(home, nnn)
         text = _read(path) if path else None
         notes = all_sections_lines(text, NOTES_HEADING) if text else None
         if not notes:
             continue
-        cut = next((k for k, ln in enumerate(notes) if ADJUDICATION_HEADING_RE.match(ln.strip())),
-                   len(notes))
-        if cut < len(notes):
+        if _adjudication_text(notes, text) is not None:
             continue
         if notes_filled(notes):
             items.append({"kind": "order-notes-unadjudicated", "wo": f"WO-{nnn}",
                           "file": path.name,
                           "finding": f"WO-{nnn} is resolved with Implementer notes and no "
+                                     f"{'' if vers else '(it has no version stamp and is newer than the oldest order stamped v44 or later) '}"
                                      "'### Adjudication' block -> route each point "
                                      "(-> WO-NNN / -> WO-NNN/SN / -> brain: <page> / -> rejected: <reason> "
                                      "/ -> L<n>)"})
@@ -4106,7 +4423,7 @@ def board_route(home: Path) -> "tuple[dict | None, str | None]":
 
 def board_pointers(home: Path) -> "tuple[str | None, str | None]":
     """(the CLAUDE.md managed block, RESUME.md text): None for what is not there."""
-    claude_text = _read(home.parent / "CLAUDE.md") or ""
+    claude_text = _read(repo_root(home) / "CLAUDE.md") or ""
     block = None
     if CLAUDE_ANCHOR_START in claude_text and CLAUDE_ANCHOR_END in claude_text:
         i = claude_text.index(CLAUDE_ANCHOR_START)
@@ -4115,13 +4432,13 @@ def board_pointers(home: Path) -> "tuple[str | None, str | None]":
 
 
 def board_exposed(home: Path) -> list[dict]:
-    """Advisory `board-exposed`: this home's board listens on 127.0.0.1 and Docker is on the machine, so a container
+    """Advisory `board-exposed`: this home's board.json states no `host` (so it listens on 127.0.0.1) and Docker is on the machine, so a container
     reaches it through Docker Desktop's host gateway and can read the page (its token too) and answer."""
     try:
         cfg = json.loads(_read(home / BOARD_DIRNAME / "board.json") or "")
     except ValueError:
         return []
-    if not isinstance(cfg, dict) or cfg.get("host", "127.0.0.1") != "127.0.0.1" or not docker_present():
+    if not isinstance(cfg, dict) or "host" in cfg or not docker_present():
         return []
     return [{"kind": "board-exposed", "advisory": True,
              "finding": f'<home>/{BOARD_DIRNAME}/board.json has no `host` (127.0.0.1) and Docker is installed -> a container '
@@ -4147,7 +4464,7 @@ def check_board_hub(home: Path, route: "dict | None", why: "str | None") -> list
             routes = json.loads(_read(hub / "board.json") or "").get("routes")
         except (ValueError, AttributeError):
             routes = None
-        mine = os.path.normcase(str(home.parent.resolve()))
+        mine = os.path.normcase(str(repo_root(home).resolve()))
         if not (isinstance(routes, dict) and isinstance(routes.get(tab), str)
                 and os.path.normcase(str(Path(routes[tab]).resolve())) == mine):
             items.append({"kind": "board-tab-unregistered",
@@ -4517,7 +4834,7 @@ def check_order_paths(home: Path) -> tuple[list[dict], "str | None"]:
     per order, naming up to three paths; advisory — it never turns the canary red. The skip reason is not
     None when the check could not look (no git, no branch, ls-tree failed) — a visible skip, never a
     false CLEAN (discipline (i))."""
-    root = home.parent
+    root = repo_root(home)
     branch = _main_branch(root)
     if branch is None:
         return [], "no git repository or no branch to compare against"
@@ -4528,7 +4845,7 @@ def check_order_paths(home: Path) -> tuple[list[dict], "str | None"]:
     tracked_lower = {p.lower() for p in tracked_set}
     basenames = {p.rsplit("/", 1)[-1].lower() for p in tracked_set}
 
-    home_rel = home.name                      # root is home.parent by construction
+    home_rel = home.relative_to(root).as_posix()
     per_order: dict[str, dict] = {}
     pending: list[tuple[str, str]] = []
     seen: set = set()
@@ -4692,10 +5009,10 @@ def run(home: Path, skill_dir: Path | None, today: date, stale_days: int = 90,
     elif skill_dir is not None:
         skip("lenses:global", "no global lenses selected in lenses.json")
 
-    # durable context anchor: the gitos block in repo-root CLAUDE.md (home is <root>/.gitos,
-    # so its parent is the repo root). A wholly absent CLAUDE.md is a VISIBLE skip — whether
+    # durable context anchor: the gitos block in repo-root CLAUDE.md (`repo_root`: a legacy home
+    # sits two folders below it). A wholly absent CLAUDE.md is a VISIBLE skip — whether
     # a repo should carry one is inception/upgrade's concern, not a false-CLEAN here.
-    claude = home.parent / "CLAUDE.md"
+    claude = repo_root(home) / "CLAUDE.md"
     if claude.is_file():
         r["anchor"].extend(check_anchor(claude))
         checked.add("anchor")
@@ -4727,7 +5044,7 @@ def run(home: Path, skill_dir: Path | None, today: date, stale_days: int = 90,
     # live session resume: behind the durable state it points at, and — the half worth more
     # than freshness — holding a standing rule instead of a pointer to one. No resume = a
     # visible skip, never a silent CLEAN.
-    rs_items, rs_reason = check_resume(home)
+    rs_items, rs_reason = check_resume(home, today)
     r["resume"].extend(rs_items)
     r["resume"].extend(check_rules_pages(home))
     r["resume"].extend(check_startup_budget(home))
@@ -4779,13 +5096,14 @@ def run(home: Path, skill_dir: Path | None, today: date, stale_days: int = 90,
     # repo the engine actually scaffolded, which the CLAUDE.md anchor is the evidence for - an
     # unscaffolded home never had the gate laid, so it gets no key and no line at all.
     if claude.is_file() and CLAUDE_ANCHOR_START in (_read(claude) or ""):
-        d_items, d_reason = check_dispatch_gate(home.parent, skill_dir)
-        r["dispatch"] = d_items + check_agent_turn_cap(home.parent) + check_unrouted_dispatch(home.parent)
+        root = repo_root(home)
+        d_items, d_reason = check_dispatch_gate(root, skill_dir)
+        r["dispatch"] = d_items + check_agent_turn_cap(root) + check_unrouted_dispatch(root)
         if d_reason is None:
             checked.add("dispatch")
         else:
             skip("dispatch", d_reason)
-        c_items, c_reason = check_compact_restore(home.parent, skill_dir)
+        c_items, c_reason = check_compact_restore(root, skill_dir)
         r["restore"] = c_items
         if c_reason is None:
             checked.add("restore")
@@ -4844,18 +5162,24 @@ def upkeep_info(home: Path, skill_dir: Path | None) -> str | None:
             return None
         up = _load_module("_gitos_canary_upkeep", found)
         res = up.run_check(home, up.ROLES, Path.home() / ".claude", found.parent.parent / "references", date.today())
-        return (f"[info] Memory keeper: {up.summary(res).removeprefix('upkeep: ')}; the findings are listed by "
-                f"`python {found.as_posix()} check` (read only), applied by `upkeep.py pass`.")
+        line = f"[info] Memory keeper: {up.summary(res).removeprefix('upkeep: ')}"
+        if not res["findings"]:
+            return line + "."
+        return f"{line}; the findings are listed by `python {found.as_posix()} check` (read only), applied by `upkeep.py pass`."
     except Exception:
         return None
 
 
-def dispatch_distribution(home: Path, skill_dir: Path | None) -> str | None:
-    """INFORMATIONAL: the tier distribution over the recorded allowed dispatches, or None.
+def repo_root(home: Path) -> Path:
+    """The repo a home belongs to: `outputs/debug` and `docs/agents` sit two folders below its root, every other home one."""
+    return home.parents[1] if home.parts[-2:] in (("outputs", "debug"), ("docs", "agents")) else home.parent
 
-    REPORTING ONLY. It never touches `r`, so it cannot change the total or the exit code. No
-    records, no mapping, or anything unreadable -> None and no line. Garbage lines in the record
-    are skipped. The count is stated so a thin sample reads as thin. Each (model, effort) pair is
+
+def dispatch_counts(home: Path, skill_dir: Path | None) -> dict | None:
+    """{"n": records, "tiers": {name: count}} over the recorded allowed dispatches, or None.
+
+    REPORTING ONLY. No records, no mapping, or anything unreadable -> None. Garbage lines in the
+    record are skipped. Each (model, effort) pair is
     mapped to a tier through the repo's own model-optimization.json; `inherit` is a dispatch that
     named no pair, `unmapped` one that names a pair no tier uses. A tier may list several choices; a pair matches
     the tier when it matches any of them. A pair several tiers share is reported under all of them.
@@ -4872,7 +5196,7 @@ def dispatch_distribution(home: Path, skill_dir: Path | None) -> str | None:
             return None
         mapping = json.loads(cfg_path.read_text(encoding="utf-8-sig"))["harnesses"]["claude"]
         choices, tiers = mapping["choices"], mapping["tiers"]
-        log = guard.log_path(home.parent)
+        log = guard.log_path(repo_root(home))
         if not log.is_file():
             return None
         records = []
@@ -4906,11 +5230,20 @@ def dispatch_distribution(home: Path, skill_dir: Path | None) -> str | None:
                         hit.append(tier)
                         break
             counts["/".join(hit) if hit else "unmapped"] += 1
-        body = ", ".join(f"{k} {n}" for k, n in sorted(counts.items()))
-        return (f"[info] Dispatch tiers over the last {len(records)} recorded allowed "
-                f"dispatch(es): {body}. Informational; a sample, not a count of every dispatch.")
+        return {"n": len(records), "tiers": dict(sorted(counts.items()))}
     except Exception:
         return None
+
+
+def dispatch_distribution(home: Path, skill_dir: Path | None) -> str | None:
+    """INFORMATIONAL: `dispatch_counts` as one line, or None. It never touches `r`, so it cannot change the total or the exit
+    code. The number of records is stated so a thin sample reads as thin."""
+    got = dispatch_counts(home, skill_dir)
+    if got is None:
+        return None
+    body = ", ".join(f"{k} {n}" for k, n in got["tiers"].items())
+    return (f"[info] Dispatch tiers over the last {got['n']} recorded allowed "
+            f"dispatch(es): {body}. Informational; a sample, not a count of every dispatch.")
 
 
 def check_index_drift(home: Path, skill_dir: Path | None) -> tuple[list[dict], str | None]:

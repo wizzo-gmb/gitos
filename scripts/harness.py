@@ -2016,10 +2016,16 @@ def render_mcp_plan(plan: dict) -> str:
 
 
 # --------------------------------------------------------------------------- canary entry
+def _repo_root(home: Path) -> Path:
+    """canary.py's `repo_root` rule (a legacy home sits two folders below its repo), written out here because this
+    script also runs copied alone, with no other file beside it."""
+    return home.parents[1] if home.parts[-2:] in (("outputs", "debug"), ("docs", "agents")) else home.parent
+
+
 def canary_check(home: Path) -> "tuple[list, str | None, bool]":
     """-> (findings, skip_reason | None, applicable). Called by canary.py; reads the REAL machine
     state resolved from the environment (HOME / CLAUDE_CONFIG_DIR), which selftests override."""
-    root = home.parent
+    root = _repo_root(home)
     ch, cj = claude_paths(None, None)
     r = drift(root, home, ch, cj)
     if not r["applicable"]:
@@ -2036,7 +2042,7 @@ def main(argv: "list | None" = None) -> int:
     ap = argparse.ArgumentParser(description="Per-project harness file (audit/drift/sync).")
     ap.add_argument("cmd", choices=("audit", "drift", "offer", "update", "sync", "popup", "set", "mcp", "context"))
     ap.add_argument("--home", default=".gitos", help="the home directory (default: ./.gitos)")
-    ap.add_argument("--root", default=None, help="repo root (default: parent of --home)")
+    ap.add_argument("--root", default=None, help="repo root (default: the repo of --home)")
     ap.add_argument("--claude-home", default=None)
     ap.add_argument("--claude-json", default=None)
     ap.add_argument("--context-window", type=int, default=None,
@@ -2079,7 +2085,7 @@ def main(argv: "list | None" = None) -> int:
     except (AttributeError, OSError):
         pass
     home = Path(a.home).resolve()
-    root = Path(a.root).resolve() if a.root else home.parent
+    root = Path(a.root).resolve() if a.root else _repo_root(home)
     ch, cj = claude_paths(a.claude_home, a.claude_json)
     window, window_source = (a.context_window, "flag") if a.context_window else resolve_window(home)
 

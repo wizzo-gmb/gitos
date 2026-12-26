@@ -5,10 +5,11 @@ state canary, the RESUME verification, or the order and wording of the first-act
 
 Bootstrap your state before doing anything:
 
-1. Read `<home>/HANDOFF.md` **once** — the project's birth certificate (identity,
+1. Read `<home>/HANDOFF.md` — the project's birth certificate (identity,
    acceptance criteria, hold-out discipline, outcome definition, predecessor
-   lessons, production target). After this read, the brain is your living state; the
-   handoff is the immutable record and you don't edit it.
+   lessons, production target) — only while `<home>/work-orders/resolved/` holds no
+   order, and again before writing acceptance criteria or touching hold-out data. The
+   brain is your living state; the handoff is the immutable record and you don't edit it.
 2. Read `<home>/INDEX.md` — the board: the open and parked orders, generated. Live state and next steps are in `RESUME.md`; history is in `work-orders/resolved/` and `git log`.
 3. Read the brain: `<home>/brain/BRAIN.md` + `<home>/brain/wiki/index.md` (when it lists sections, open the
    section your work touches), then the specific pages relevant to today's task. The brain is *why the repo is the way it
@@ -27,12 +28,12 @@ Bootstrap your state before doing anything:
    a dir *or* a file (worktrees/submodules), *or* `git rev-parse --is-inside-work-tree`
    succeeds (a parent repo). If none is found, **report your intent**, then run `git init`
    and lay a starter `.gitignore` (do NOT ignore the pipeline home) + `.gitattributes`
-   (`* text=auto`), and tell the operator what you did (summary line 2). Every session — this catches repos
+   (`* text=auto`), and tell the operator what you did. Every session — this catches repos
    that predate the guarantee or lost git, so the `.gitos/` ledger + brain stay a durable
    audit trail. This is an environment action (like the `git diff` you already run to
    verify landings), not a code edit, so it does not violate the no-direct-code-edits rule.
 7. **State canary and the status commands.** Run `python <home>/tools/canary.py <home>` (home copy
-   missing → run the installed skill's `scripts/canary.py`) (summary line 4). SSOT: `references/canary.md` →
+   missing → run the installed skill's `scripts/canary.py`). SSOT: `references/canary.md` →
    *State canary*. Then run the status commands of summary lines 5-8, below, in that order.
 9. **Fold an unfolded sprint state first (interactive windows only; a sprint session skips this).** A sprint keeps its own
    state in `<home>/sprint/STATE.md` and never writes RESUME, so when that file exists the last unattended run left state
@@ -44,9 +45,9 @@ Bootstrap your state before doing anything:
    **Several named sprints may have left state:** fold every unfolded one, `<home>/sprint/STATE.md` (the exclusive sprint) and
    each `<home>/sprint/<id>/STATE.md`, with one archive each (`<home>/sprint/<id>/archive/STATE-<timestamp>.md` for a named
    one), into **one** RESUME entry that says which sprint each part came from. A sprint still running owns its state: leave
-   it. Name any sprint worktree left behind (`worktree.py status`, the canary's `sprint-worktree-left` and
-   `sprint-workers-left`): its path, its branch, whether it holds unlanded commits. A leftover is never removed here without
-   reading it. A dead claim, merge lock or exclusive marker (`sprint-claim-stale`, `merge-lock-stale`,
+   it. Name any sprint worktree left behind (`worktree.py sprints`, the canary's `sprint-worktree-left` and
+   `sprint-workers-left`): its path, its branch, whether it holds unlanded commits. A leftover is removed only as step 6 says.
+   A dead claim, merge lock or exclusive marker (`sprint-claim-stale`, `merge-lock-stale`,
    `sprint-exclusive-stale`) is named too; the next sprint or lock takes it over.
    **A STATE that `--resume` archived** (`<home>/sprint/<id>/archive/STATE-<timestamp>-resumed.md`) is not yet folded: the driver moved
    it there to start the same id again, and no window has read it. Fold it too, into the same RESUME entry (under that sprint, before
@@ -56,7 +57,7 @@ Bootstrap your state before doing anything:
    once, in the background: it watches every live sprint, one launched after it too, so do not arm a watch per id and arm it again
    only after it returns. A sprint that stops for the operator's answer is started again with `gitos-sprint.py --resume <id> --orders
    <list>` once the answer is given.
-   Then read RESUME as below.
+   Run `python <skill>/scripts/compact_restore.py inventory plan orchestrator` and follow its lines. Then read RESUME as below.
 
    **Read `<home>/RESUME.md`** — where the last window left off (what is serving, what is in
    flight and how to reattach it, who is waited on, the owed work as `## Owed` records, pointers to the
@@ -69,24 +70,22 @@ Bootstrap your state before doing anything:
    no running session to resume → nothing to do here; the ledger and the brain are the state.
    → *Checkpoint + rotation.*
 
-**First-action summary — the one place that lists what first action reports, in order.** After the
-steps, report once, in this order. A line with nothing to say is left out (a command that prints
+**First-action summary.** After the steps, report once, in the order of the core's report sentence; the lines below
+are those with more detail than that sentence. A line with nothing to say is left out (a command that prints
 nothing means say nothing); none of these blocks starting work, except where a line says so.
 
 0. **Owner board** (step 0): its one line, then what the new answers and notes say, then the owner's new actions (`board.py actions`: apply each to the ledger, commit, close it with `action-done ID` or `action-done ID --rejected "<reason>"`; on a hub repo, both take `--tab <tab>` (`actions --tab <tab>`, `action-done ID --tab <tab>`), and refuse without it; `references/owner-board.md` -> *Owner actions*); the restore hook (compact, clear, resume) and the canary's `owner-action-open` advisory also surface an open one mid-session. <!-- rule:board-summary-line -->
 1. **Engine drift** (step 4), only if the skill is ahead: *"engine vN available, this repo on vM — run the
    `upgrade` command (or this product's engine-sync bridge, if it has one) to adopt the latest
    directives"*. Do not auto-upgrade; let the operator decide.
-2. **Version control** (step 5), only if you ran `git init`: what you did.
-3. **Federation heartbeat** (step 6, federated repos only): its one line.
-4. **Canary** (step 7): one line — `canary: CLEAN`, or the findings first, forward-positive, cause + correction
-   ("counts.decisions=16, files=17 → set 17"). Findings never block starting work; a red canary does block
-   resolving any work-order (work-loop step 7).
+3. **Federation heartbeat** (step 6, federated repos only): its one line (`federation.md` points here).
 5. **Drain**: run `python ~/.claude/skills/gitos/scripts/system_one.py drain status <repo-root>` and report its line
    (`drain: N pending (J join, B new-order, Q ask, P park, C close, R read)`) the way the intake count is
    reported; with no `<home>/drain/pending/` it prints nothing, say nothing.
 6. **Worktrees**: run `python ~/.claude/skills/gitos/scripts/worktree.py status`: a reapable leftover is reaped at
    once (`reap --merged`) and reported, an abandoned one is raised to the operator.
+   Then `worktree.py sprints`: report how many sprint trees are left (its last line). Before asking about one, show the owner the
+   output of its preview (`sprints <id>`); run `sprints remove` only for ids the owner named after seeing it, and record their word.
 7. **Loose ends and what waits on the operator**: run `python ~/.claude/skills/gitos/scripts/loose_ends.py status
    <repo-root>` and report what it prints: the one-line count, then the waiting view when something waits (nothing
    waits and no list file: it prints nothing, say nothing). If the canary reported

@@ -32,7 +32,8 @@ named list of them out (`references/landing.md`).
 **Brain**
 The orchestrator's long-term memory: typed, cross-linked pages (sources, entities, concepts, decisions) under
 `<home>/brain/wiki/`, kept true by the maintenance loop (write test, upsert, checkpoint reconcile, `brain_lint.py`).
-It holds only what the code, git, CLAUDE.md and the orders cannot say (why, what was rejected, traps). Its index is
+It holds only what the code, git, CLAUDE.md and the open orders cannot say (why, what was rejected, traps), and a statement
+that changed is replaced in place (`references/brain-schema.md`). Its index is
 generated from page front matter and it has no log. The brain holds knowledge, the ledger holds work, the handoff
 holds the birth record: nothing is in two places. A federation
 consult reads another repo's brain; nothing is copied into this one.
@@ -51,7 +52,8 @@ not the thesis's verb "hand off".
 **RESUME** (`<home>/RESUME.md`)
 The live session pointer: what is serving or running and how to stop it, what is in flight and how to reattach,
 who is waited on, the owed work (`## Owed`, first: a count line and one single-item record per line), the owner's *directives*
-(its Notes), pointers to the standing rules. State only, each fact in one section, edited in place at every checkpoint (a record or
+(its Notes; under `## Notes (live)` each is tied to an owed record or a date and lasts as long as that does), pointers to the
+standing rules. State only, each fact in one section, edited in place at every checkpoint (a record or
 a section at a time, never appended to) and deletable without loss:
 a line that would still be true in a fresh clone belongs in the brain, the ledger or the handoff, and RESUME only points
 at it. It holds no rule and no procedure, a log in it holds the current window only, and provenance stays in the ledger
@@ -64,10 +66,12 @@ held true (brain pages, standing rules, the handoff, CLAUDE.md, a harness's memo
 (gates, hooks, canary checks, templates, tools, tests, product code).
 
 **Memory operations**
-Five, each stated once in `references/orchestrator/checkpoint.md`. *Admit*: every new owner ask enters working memory with its scope,
-the roles it applies to and an end. *Consolidate*: to semantic memory only on evidence (the owner's explicit word, the repo's
+Five, each stated once in `references/orchestrator/checkpoint.md`. *Admit*: a new owner ask enters working memory with its scope,
+the roles it applies to and an end; an "always" or "never" goes straight to the standing rules or its topic page. *Consolidate*: to
+semantic memory only on evidence (the owner's explicit word, the repo's
 *protected class*, or reaffirmation across rotations); the orchestrator never promotes on its own reading of the stakes. *Revise*: a
-conflict resolves by entrenchment, then specificity, then recency, and the loser is marked superseded, not deleted. *Compile*: a rule a
+conflict resolves by entrenchment, then specificity, then recency; a keyed entry that loses is marked superseded for the memory keeper,
+and brain page text is replaced in place. *Compile*: a rule a
 mechanism now enforces is replaced by a pointer to that mechanism, which is then protected. *Forget*: an end, else a maximum age, sends an
 entry out or to review; each store has a budget per role (*start-up budget*). The tool that does them: `references/upkeep.md`.
 
@@ -76,12 +80,14 @@ How firmly an entry holds, weakest first. *Directive*: working memory, ends. *St
 *Cardinal rule*: semantic, by the owner's explicit word or the protected class, never auto-retired.
 
 **Standing rule**
-An owner rule that holds until retired, in the brain (`concepts/standing-rules.md`); RESUME points at it. It gets there by
-*consolidation* of a directive, never by the orchestrator's own reading, and carries a *review date*, a short why and its origin.
+An owner rule that holds until retired, in the brain (`concepts/standing-rules.md`); RESUME points at it. It gets there on the
+owner's "always" or "never", or by *consolidation* of a directive, never by the orchestrator's own reading, and carries a *review
+date*, a short why and its origin.
 
 **Directive**
-An owner ask in working memory: RESUME's `## Notes (short-term)`, first, each ending `until: <event or date>`, with its scope and the
-roles it applies to. It is not a rule and leaves at its end unless consolidated. Procedure: `references/orchestrator/checkpoint.md`.
+An owner ask in working memory: a note of RESUME's Notes, first, ending `until:` (under `## Notes (live)` `until: [<id>] done` or a
+date; under the older `## Notes (short-term)` an event or a date), with its scope and the roles it applies to. It is not a rule and
+leaves at its end unless consolidated. Procedure: `references/orchestrator/checkpoint.md`.
 
 **Cardinal rule**
 The top tier: set by the owner's explicit word or by the *protected class*, never by the orchestrator. It carries no review date and never
@@ -259,7 +265,7 @@ A cheap read-only GO/NO-GO the implementer runs before any edit; NO-GO stops the
 
 **Severity**
 `critical | high | medium | low | unconfirmed`: consequence if unfixed, not certainty. *Severity calibration* is the
-rule set for choosing one.
+rule set for choosing one (`references/work-order-template.md`).
 
 **Risk notes** (`## Risk notes`)
 The shared order section: reproducibility, blast radius, the discipline letters that apply, scope boundaries,
@@ -306,7 +312,8 @@ routing grammar of `loose_ends.py drop --to` and `drain decline --route` (`close
 
 **Worktree**
 The implementer's own git checkout, `<parent>/<repo>.worktrees/wo-NNN` on branch `wo-NNN` (`wo-NNN-sN` for a slice), reaped once merged and
-clean. A **slice marker** in a slice worktree's git dir arms the `slice_guard` hook.
+clean. A reap keeps a branch no holder has (the main branch, or the sprint branch for a reap run in that sprint's tree) and says
+so. A **slice marker** in a slice worktree's git dir arms the `slice_guard` hook.
 
 **Named sprint**
 A sprint started with `--id NAME` and `--orders`. Several run in one home at once, each launched by the orchestrator in its own window (or by hand in its own terminal), state folder
@@ -314,7 +321,8 @@ A sprint started with `--id NAME` and `--orders`. Several run in one home at onc
 
 **Sprint worktree**
 A named sprint's own checkout, `<repo>.worktrees/sprint-<id>` on branch `sprint-<id>`. Its session runs there, its workers go to
-`sprint-<id>.worktrees/` beside it, and its orders land on its branch before *land* takes them to the main branch.
+`sprint-<id>.worktrees/` beside it, and its orders land on its branch before *land* takes them to the main branch. One its sprint
+left behind is removed only by name, after a preview (`worktree.py sprints`).
 
 **Order claim**
 `<home>/sprint/claims/WO-NNN.json`: the one sprint working an order, with its pid and process start time. Dead process, stale
@@ -421,11 +429,7 @@ to `new`. Reject: the adjudication verdict.
 ## Disciplines and verification
 
 **Discipline**
-An agnostic principle with a letter, cited by that letter (`references/disciplines.md`): (a) gate-math-is-code,
-(b) precondition-guards, (c) cheap-probe-before-expensive-sweep, (d) check-the-path-not-the-schedule,
-(e) copy-without-rename leak, (f) disproofs-are-deliverables, (g) trust-but-verify-the-landing,
-(h) a-check-must-be-able-to-fail, (i) no-answer-is-not-a-pass, (j) a-null-needs-a-positive-control,
-(k) attack-your-own-win, (l) name-the-clock, (m) evidence-or-name-the-gap, (n) a-rule-needs-a-mechanism.
+An agnostic principle with a letter, cited by that letter; the index is at the top of `references/disciplines.md`.
 A lens implements disciplines for a domain; a profile packages a domain.
 
 **Gate**
