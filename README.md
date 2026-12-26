@@ -57,6 +57,19 @@ Code's memory for the project. It is set up only after you confirm the project r
 overwrites no existing state. A directory without git is initialised during setup. `.gitos/` is committed with your code, so in a public
 repository it is public.
 
+**To remove it.**
+
+1. Stop what is still running for this repository: the owner board, a sprint, a managed window.
+2. Before removing any worktree (in `<repo>.worktrees/` or `.claude/worktrees/`) or `wo-*` branch, merge or keep the work in it. Do not force a removal.
+3. In the repository, delete only what gitos added: the block in `CLAUDE.md` from `<!-- gitos:agent-system START -->` to
+   `<!-- gitos:agent-system END -->`; the hook entries in `.claude/settings.json` that mention `skills/gitos` (other hooks stay);
+   `gitos-implementer.md`, `Explore.md` and `Plan.md` in `.claude/agents/`, except any you already had; and its lines in `.gitignore`
+   (if you keep `.gitos/`, keep the ones under it). If setup initialised git, it also wrote a starter `.gitignore` and `.gitattributes`.
+4. `.gitos/` (or the existing folder setup used instead) is your project's record of work and decisions. Keep it or delete it: your choice.
+5. In Claude Code's memory for the project (`~/.claude/projects/<project>/memory/`), delete `gitos_role_brief.md` and its line in `MEMORY.md`.
+6. Last, and only when no repository uses it, delete `~/.claude/skills/gitos`. First keep its `agents/` folder if you imported your own
+   lenses there. If you ran `dispatch_guard.py install-user`, also remove that hook from `~/.claude/settings.json`.
+
 ## The method
 
 | Role | Responsibility | Writes |
