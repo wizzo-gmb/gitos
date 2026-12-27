@@ -22,6 +22,13 @@ version exists in the range `(min_compatible_engine, target_version]`.
 
 ---
 
+## v1.14 — 2026-12-25
+breaking: no
+
+- The dispatch brief sizes an order's checks to its own risk, with one check area for each other consumer of a touched script (WO-299)
+
+---
+
 ## v1.13 — 2026-12-25
 breaking: no
 
@@ -295,11 +302,9 @@ breaking: no
 ## v83 — 2026-12-03
 breaking: no
 
-- `local_dispatch.py`: context size from the machine settings, windows below the 66000 floor refused, `context-full` and `server-lost` end states (BOARD_VERSION 33) (WO-198)
-- `local_dispatch.py`: local runs open in a visible window like a sprint (`--headless` keeps `claude -p`); quiet replies, explicit acceptEdits, operator settings cannot change the request (WO-199 R1-R3)
-- `local_dispatch.py`: the effort shown matches the effort sent; the window size is read from the server on any engine (WO-199 R4-R5)
-- `local_dispatch.py`: edits to the main checkout denied; a done window closes after `close_when_done` s (default 10, board Settings, BOARD_VERSION 34) (WO-199 R6-R7)
-- Managed and sprint orchestrators never rotate over a live subagent: deferred rotation, background inventory, re-dispatch in the next window (WO-200)
+- Local-model runs in a visible window with server-read limits; no rotation over a live subagent (WO-198 to WO-200)
+
+---
 
 ## v82 — 2026-12-02
 breaking: no

@@ -132,6 +132,12 @@ When you delegate implementation to agents:
   not the worker's notes or report (a positive result gets (k) attack-your-own-win).
 - After a second independent read of one change, fix what is in scope and prove it by test; order a third only for wrong
   behaviour, a safety problem or a failed acceptance line.
+- **Size the checks to the order's own risk.** An order gets the checks its own risk calls for and no more: acceptance
+  lines that test the change, the check areas that hold the touched files, and a review where the two rules above ask for
+  one. The stakes of the repo and a wish for completeness add none. The order's Acceptance names them when it is written,
+  and you run those lines at the verify step.
+- **One area per consumer.** When a touched script is also run another way (a copy laid into a home, a page or tool that
+  imports it), the Acceptance names one check area for each such consumer.
 - **See where the spend went** (orchestrator window versus workers, by model, before and after a change) with
   `python scripts/cost_report.py --repo <path>` (read-only; dollars approximate, shares reliable).
 - **Audit where tokens go, only when the operator asks.** Nothing runs this on a schedule or at a checkpoint. Run
