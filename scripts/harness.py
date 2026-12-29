@@ -55,36 +55,36 @@ STALE_CHECK_DAYS = 7
 
 # What this tool cannot do, stated rather than implied. Printed by `audit`, listed in --json.
 LIMITS = (
-    "No per-project switch for claude.ai skill/plugin sync: `false` is honoured from user, local "
+    "No per-project switch for claude.ai skill/plugin sync. `false` is honoured from user, local "
     "or --settings scope only (a `false` in the shared project file is ignored). Sync writes it "
-    "to settings.local.json; it cannot make a project file carry it.",
+    "to settings.local.json. Sync cannot make a project file carry it.",
     "skillOverrides does not reach plugin skills, and no single skill inside a plugin can be "
-    "switched off: the only lever is the whole plugin (enabledPlugins false).",
+    "switched off. The only lever is the whole plugin (enabledPlugins false).",
     "No per-MCP-tool disablement exists client-side: whole server (via ~/.claude.json "
     "disabledMcpServers, written by `/mcp`) or permissions.deny only.",
     "List keys MERGE across scopes, so a project file can never subtract a user-scope entry. "
     "Removal is an override (skillOverrides off, enabledPlugins false), never a deletion.",
     "disableClaudeAiConnectors is all-or-none: declaring a subset of connectors cannot be "
-    "expressed; claude.ai connectors are only enumerable if ~/.claude.json lists them.",
+    "expressed. claude.ai connectors are only enumerable if ~/.claude.json lists them.",
     "claude.ai-synced skills are on disk in <claude-home>/skills/synced/ (Claude Code v2.1.273+) "
-    "and are enumerated as scope `synced`; they are hidden per repo by skillOverrides off with sync "
+    "and are enumerated as scope `synced`. These skills are hidden per repo by skillOverrides off with sync "
     "left on. UNVERIFIED: whether skillOverrides matches a synced skill by its short name or only "
     "as `anthropic-skills:<name>`.",
     "claude.ai-synced plugins are read from <claude-home>/plugins/synced/<dir>/ (name from "
     ".claude-plugin/plugin.json, else the dir name: the layout below synced/ is not documented) and "
-    "load as `<name>@synced`; one is hidden here by enabledPlugins `<name>@synced: false`.",
+    "load as `<name>@synced`. One is hidden here by enabledPlugins `<name>@synced: false`.",
     "The sync switches are all-or-none. A false in settings.local.json stops synced items loading in "
-    "this checkout; per the settings reference only a user- or managed-scope false also moves the "
+    "this checkout. Per the settings reference only a user- or managed-scope false also moves the "
     "copies to .trash. Only false counts (true = unset), so turning sync back on removes the false.",
     "Plugin auto-update is per MARKETPLACE, never per plugin, and no per-plugin version pin is "
-    "documented: `update: pinned` writes nothing and a pinned plugin on an auto-updating marketplace "
+    "documented. `update: pinned` writes nothing and a pinned plugin on an auto-updating marketplace "
     "is reported as a conflict. known_marketplaces.json is the client's record: read, never written. "
     "The plugins root is assumed to be <claude-home>/plugins (CLAUDE_CODE_PLUGIN_CACHE_DIR not followed).",
-    "Managed (enterprise) settings are not read; a managed value can override anything reported.",
+    "Managed (enterprise) settings are not read. A managed value can override anything reported.",
     "The tool-definition count is a LOWER BOUND (MCP tools observed in this repo's session logs "
     "plus counts you declare). Built-in and not-yet-invoked MCP tool counts are not on disk.",
     "The listing budget assumes a context window (default 200000, --context-window) and counts "
-    "characters as the docs state the budget; the exact per-line overhead is estimated.",
+    "characters as the docs state the budget. The exact per-line overhead is estimated.",
     "User-scope changes (the baseline) are PROPOSED only. `sync` has no code path that writes "
     "<claude-home>/settings.json.",
 )
@@ -838,7 +838,7 @@ def listing_budget(m: dict, usage: dict, window: int, only: "set | None" = None,
                             else "estimated"),
             "assumptions": (f"estimated budget = {m['listing_fraction']:.0%} x an assumed "
                             f"{window}-token context window (a guess, and it may mix tokens with "
-                            "chars); the client's own limit is not read")}
+                            "chars). The client's own limit is not read")}
 
 
 PROTECTED_SKILLS = frozenset({"gitos"})   # the audit runs inside gitos: never a removal candidate
@@ -912,8 +912,8 @@ def removal_plan(m: dict, usage: dict, lb: dict, vouch: dict) -> dict:
         cands.append({"name": scope[len("plugin:"):], "scope": scope, "mechanism": "enabledPlugins",
                       "desc_chars": chars, "skill_count": len(members), "uses": dict(uses0),
                       "span": vouch["span"], "vouched": True,
-                      "reason": f"None of its {len(members)} skill(s) was invoked ({vouch['span']}); "
-                                f"disabling the whole plugin reclaims {chars} listing chars."
+                      "reason": f"None of its {len(members)} skill(s) was invoked ({vouch['span']}). "
+                                f"Disabling the whole plugin reclaims {chars} listing chars."
                                 + (" A claude.ai-synced plugin: hidden here by `"
                                    + scope[len("plugin:"):] + "`: false, sync left on."
                                    if scope.endswith("@synced") else "")})
@@ -1006,11 +1006,11 @@ def audit(root: Path, home: Path, ch: Path, cj_path: Path, window: int = DEFAULT
                              f"uses ({vouch['span']}): candidate for skillOverrides off")
     if plan["candidates"] and plan["sufficient"] is False:
         proposals.append(f"removing EVERY candidate above reclaims {plan['reclaim_chars']} chars and the "
-                         f"listing is still over the estimated budget by {plan['still_over_by']}: skill-by-skill pruning "
-                         "will not get there; the lever is plugin-level (disable whole plugins - "
+                         f"listing is still over the estimated budget by {plan['still_over_by']}. Skill-by-skill pruning "
+                         "will not get there. The lever is plugin-level (disable whole plugins - "
                          "skillOverrides cannot split them)")
     elif lb["over_budget"] and not plan["candidates"] and vouch["ok"]:
-        proposals.append("listing is over the estimated budget and no loose skill is a vouched candidate: the lever is "
+        proposals.append("listing is over the estimated budget and no loose skill is a vouched candidate. The lever is "
                          "plugin-level (disable whole plugins - skillOverrides cannot split them)")
     rep = {
         "repo": str(root), "declaration": ("none" if decl is None else
@@ -1060,25 +1060,25 @@ def render_audit(r: dict) -> str:
     if r["declaration_error"]:
         L.append(f"  !! {r['declaration_error']}")
     u = r["usage"]
-    L.append(f"usage (THIS repo only): {u['sessions']} session log(s); scanned: "
+    L.append(f"usage (THIS repo only): {u['sessions']} session log(s). Scanned: "
              + (", ".join(u["scanned_dirs"]) or u["log_dir"])
              + ("" if u["found"] else "  [no log dir: usage counts are zero, not measured]"))
     ts_, ss_ = sum(u["skills_by_tool"].values()), sum(u["skills_by_slash"].values())
     L.append(f"  skill uses counted: {ts_} by Skill tool call, {ss_} by operator slash command, "
-             f"{u['slash_deduped']} tool call(s) absorbed as the same action as a slash command; "
-             f"span {u['span']}")
+             f"{u['slash_deduped']} tool call(s) absorbed as the same action as a slash command. "
+             f"Span {u['span']}")
     L.append("  zero-use evidence: " + ("vouched" if u["vouched"] else
              "NOT ESTABLISHED (" + "; ".join(u["not_vouched_because"]) + ") - no removal proposed"))
     b = r["listing_budget"]
     L.append(f"skill listing: {b['used_chars']} chars "
              f"({'client-reported' if b['used_source'] == 'client-reported' else 'estimated'}) vs an "
-             f"ESTIMATED budget of {b['budget_chars']} chars; {b['listed']} of {r['skills']['visible']} "
-             f"visible skills listed; estimated headroom {b['headroom']}"
+             f"ESTIMATED budget of {b['budget_chars']} chars. {b['listed']} of {r['skills']['visible']} "
+             f"visible skills listed. Estimated headroom {b['headroom']}"
              + ("  (estimated: over)" if b["over_budget"] else ""))
     L.append(f"  assumptions: {b['assumptions']}")
     if b["at_risk"]:
         L.append("  the client may drop these descriptions first (its least-invoked-first order, "
-                 "estimated; not advice and not a removal candidate): " + ", ".join(b["at_risk"]))
+                 "estimated, not advice and not a removal candidate): " + ", ".join(b["at_risk"]))
     if b["client_would_drop_in_use"]:
         L.append("  the client's order would also reach in-use/protected skill(s) "
                  + ", ".join(b["client_would_drop_in_use"]) + ": that is the client's behaviour, "
@@ -1091,7 +1091,7 @@ def render_audit(r: dict) -> str:
     band = "OVER the 30-50 band" if t["over_band"] else ("inside the band" if t["in_band"]
                                                          else "below the 30-50 band")
     L.append(f"tool definitions (lower bound): {t['lower_bound']} from MCP servers "
-             f"{t['servers_live'] or 'none'} - {band}; disabled: {t['servers_disabled'] or 'none'}")
+             f"{t['servers_live'] or 'none'} - {band}. Disabled: {t['servers_disabled'] or 'none'}")
     L.append(f"tool search: {r['tool_search']['text']}")
     L.append(f"claude.ai sync: skills {'OFF' if r['claude_ai']['sync_skills_off'] else 'on/unset'}, "
              f"plugins {'OFF' if r['claude_ai']['sync_plugins_off'] else 'on/unset'}, connectors "
@@ -1099,7 +1099,7 @@ def render_audit(r: dict) -> str:
     L.append(f"plugins enabled: {len(r['plugins_enabled'])} {r['plugins_enabled']}")
     L.append(r["plugin_auto_update"]["text"])
     h = r["hooks"]
-    L.append(f"hooks by scope: {h['by_scope'] or 'none'}; reaching EVERY repo (user/plugin scope): "
+    L.append(f"hooks by scope: {h['by_scope'] or 'none'}. Reaching EVERY repo (user/plugin scope): "
              f"{len(h['broadcast_to_every_repo'])}")
     for x in h["broadcast_to_every_repo"]:
         L.append(f"    - {x}")
@@ -1193,7 +1193,7 @@ def drift(root: Path, home: Path, ch: Path, cj_path: Path) -> dict:
             chan = e.get("update", "review")
             msg = f"plugin '{e['name']}' version {e['version']} -> {pl['version']}"
             if chan == "auto":
-                out["notices"].append(msg + " (update: auto; recorded by `harness update --apply`)")
+                out["notices"].append(msg + " (update: auto, recorded by `harness update --apply`)")
             elif chan == "pinned":
                 add("plugin-pin-moved", msg + " but the entry is pinned", "restore the pinned version or change the declaration")
             else:
@@ -1206,12 +1206,12 @@ def drift(root: Path, home: Path, ch: Path, cj_path: Path) -> dict:
         au = marketplace_auto_update(m, mk)
         if au["on"] and au_env["off"]:
             out["notices"].append(f"pinned plugin '{e['name']}': marketplace '{mk}' would auto-update "
-                                  f"({au['source']}), held only by the machine-wide override; "
-                                  "if that is unset the pin conflicts")
+                                  f"({au['source']}), held only by the machine-wide override. "
+                                  "If that is unset the pin conflicts")
         elif au["on"]:
             add("plugin-pinned-auto-updates",
                 f"plugin '{e['name']}' is pinned but its marketplace '{mk}' auto-updates ({au['source']})",
-                f"the operator decides: turning '{mk}' autoUpdate off freezes EVERY plugin from it; or set "
+                f"the operator decides: turning '{mk}' autoUpdate off freezes EVERY plugin from it. Or set "
                 "this entry's update to review/auto. No per-plugin pin is documented, so nothing is written")
     # MCP + connectors
     for n, s in sorted(m["mcp"].items()):
@@ -1227,7 +1227,7 @@ def drift(root: Path, home: Path, ch: Path, cj_path: Path) -> dict:
                              ("sync_plugins_off", "sync_plugins", "syncClaudeAiPlugins")):
         if ca.get(key) is False and not m["flags"][flag]:
             add("harness-sync-not-off", f"{label} is on/unset for this repo but the declaration says off",
-                "answer the sync question in `harness popup`; on 'turn off', `harness sync "
+                "answer the sync question in `harness popup`. On 'turn off', `harness sync "
                 f"--accept-sync-{key.split('_')[1]}` writes {label}: false to settings.local.json")
     if ca.get("connectors") == [] and not m["flags"]["connectors_off"]:
         add("harness-connectors-not-off", "claude.ai connectors are on but the declaration allows none",
@@ -1246,7 +1246,7 @@ def drift(root: Path, home: Path, ch: Path, cj_path: Path) -> dict:
     for a in m["agents"]:
         if a["scope"] == "project" and a["name"] not in d["agents"]:
             add("agent-undeclared", f"project subagent '{a['name']}' is not declared",
-                "declare it under agents (WO-055 writes definitions; this file only declares them)")
+                "declare it under agents (WO-055 writes definitions, and this file only declares them)")
     for e in decl.get("agents") or []:
         e = e if isinstance(e, dict) else {"name": e}
         a = next((x for x in m["agents"] if x["name"] == e.get("name")), None)
@@ -1265,7 +1265,7 @@ def drift(root: Path, home: Path, ch: Path, cj_path: Path) -> dict:
 def offer(home: Path) -> "str | None":
     decl, derr = load_declaration(home)
     if derr:
-        return f"harness: {HARNESS_FILENAME} is unreadable ({derr}); repair it or remove it."
+        return f"harness: {HARNESS_FILENAME} is unreadable ({derr}). Repair it or remove it."
     if decl is None:
         return ("harness: this repo declares no harness. `python <skill>/scripts/harness.py audit` "
                 "measures skill-listing crowding and tool-definition load (read-only, writes nothing).")
@@ -1276,7 +1276,7 @@ def offer(home: Path) -> "str | None":
         age = None
     if is_adopted(decl) and (age is None or age >= STALE_CHECK_DAYS):
         return ("harness: pinned skills/plugins not checked in "
-                f"{'ever' if age is None else str(age) + ' days'}; `/gitos upgrade` runs the harness step.")
+                f"{'ever' if age is None else str(age) + ' days'}. `/gitos upgrade` runs the harness step.")
     return None
 
 
@@ -1297,16 +1297,16 @@ def measure_summary(root: Path, home: Path, ch: Path, cj_path: Path,
                  f"({'client-reported' if b['used_source'] == 'client-reported' else 'estimated'}) vs "
                  f"an ESTIMATED budget of {b['budget_chars']} chars, estimated headroom {b['headroom']}"
                  + ("  (estimated: over)" if b["over_budget"] else "")
-                 + f"; tool definitions >= {t['lower_bound']} (lower bound)"]
+                 + f". Tool definitions >= {t['lower_bound']} (lower bound)"]
         if b["at_risk"]:
             lines.append("  the client may drop these descriptions first (estimated, not advice): "
                          + ", ".join(b["at_risk"][:5]) + (", ..." if len(b["at_risk"]) > 5 else ""))
         if b["client_would_drop_in_use"]:
             lines.append("  the client's order would also reach in-use/protected skill(s) "
                          + ", ".join(b["client_would_drop_in_use"][:5]) + ": client behaviour, not a candidate")
-        lines.append(f"  estimated: {b['assumptions']}; pass --listing-chars N from /context or /doctor to "
+        lines.append(f"  estimated: {b['assumptions']}. Pass --listing-chars N from /context or /doctor to "
                      "replace the estimate. The tool count misses what no log shows"
-                     + ("" if u["found"] else "; no session logs found, so the drop order is "
+                     + ("" if u["found"] else ". No session logs found, so the drop order is "
                         "not usage-ranked"))
         if r["declaration_error"]:
             lines.append(f"  declaration unreadable: {r['declaration_error']}")
@@ -1470,7 +1470,7 @@ def _sync_answers(m: dict, decl: "dict | None", accept, restore, plan: dict) -> 
                 drop.append(key)
             if user.get(key) is False:
                 plan["proposals"].append(f"USER SCOPE (proposal only): {key} is false in the user "
-                                         "settings.json, so sync stays off in every repo; remove it there "
+                                         "settings.json, so sync stays off in every repo. Remove it there "
                                          "with the operator's approval")
             dkey = "sync_skills" if key == "syncClaudeAiSkills" else "sync_plugins"
             if ca.get(dkey) is False:
@@ -1507,7 +1507,7 @@ def plan_sync(root: Path, home: Path, ch: Path, cj_path: Path, confirmed: "dict 
         if not (confirmed and (confirmed.get("skills") or confirmed.get("plugins"))) \
                 and not set(accept) and not set(restore):
             plan["refused"] = ("no harness.json" if decl is None else
-                               "harness.json is not adopted (adopted: false); nothing will be written")
+                               "harness.json is not adopted (adopted: false). Nothing will be written")
             return plan
         confirmed = confirmed or {}
         m = scan_machine(root, ch, cj_path)
@@ -1543,8 +1543,8 @@ def plan_sync(root: Path, home: Path, ch: Path, cj_path: Path, confirmed: "dict 
             continue
         src_sha, dest = dir_sha(lib / n), root / ".claude" / "skills" / n
         if e.get("sha256") and src_sha != e["sha256"]:
-            plan["proposals"].append(f"skill '{n}': library moved past its pin; "
-                                     "run `harness update --approve` first")
+            plan["proposals"].append(f"skill '{n}': library moved past its pin. "
+                                     "Run `harness update --approve` first")
             continue
         if dir_sha(dest) != src_sha:
             plan["copies"].append({"name": n, "src": str(lib / n), "dest": str(dest)})
@@ -1601,22 +1601,22 @@ def plan_sync(root: Path, home: Path, ch: Path, cj_path: Path, confirmed: "dict 
             continue
         mk = _marketplace(e["name"])
         au = marketplace_auto_update(m, mk)
-        tail = (f"; but {au_env['text']}" if au_env["off"] else "")
+        tail = (f". But {au_env['text']}" if au_env["off"] else "")
         if au["on"]:
             plan["proposals"].append(f"plugin '{e['name']}' (update: auto): marketplace '{mk}' already "
-                                     f"auto-updates ({au['source']}); nothing to change" + tail)
+                                     f"auto-updates ({au['source']}). Nothing to change" + tail)
         else:
             plan["proposals"].append(f"USER SCOPE (proposal only): plugin '{e['name']}' (update: auto) - "
                                      f"set autoUpdate: true for marketplace '{mk}' (now off: {au['source']}) "
-                                     "on its extraKnownMarketplaces entry in the user settings.json, or "
-                                     "/plugin > Marketplaces > Enable auto-update; it applies to EVERY "
+                                     "on its extraKnownMarketplaces entry in the user settings.json. Or "
+                                     "use /plugin > Marketplaces > Enable auto-update. The setting applies to EVERY "
                                      f"plugin from '{mk}'. known_marketplaces.json is never written" + tail)
     user_ep = _dict(m["settings"]["user"].get("enabledPlugins"))
     for pname, pl in m["plugins"].items():
         if pl["enabled"] and user_ep.get(pname) is True and pname not in d["plugins"] \
                 and pname not in d["base_plugins"]:
             plan["proposals"].append(f"USER SCOPE (proposal only): plugin '{pname}' is on at user "
-                                     "scope outside the baseline; set it false there with the "
+                                     "scope outside the baseline. Set it false there with the "
                                      "operator's approval")
     return plan
 
@@ -1666,14 +1666,14 @@ def sync_questions(state: dict) -> "tuple[list, dict]":
     qs, flags = [], {}
     for key, (kind, header, trash, lever) in _SYNC_META.items():
         s = state[key]
-        q = (f"claude.ai {kind} sync is {s['state']}; {s['synced_on_disk']} synced {kind} on disk. "
+        q = (f"claude.ai {kind} sync is {s['state']}. {s['synced_on_disk']} synced {kind} on disk. "
              f"Keep as is, turn off, or turn back on? Last resort only: first {lever} (the removal "
-             f"questions). Off is all-or-none, written to settings.local.json (this checkout only): every "
-             f"synced {kind[:-1]} stops loading and stops updating here; a user- or managed-scope false "
+             f"questions). Off is all-or-none, written to settings.local.json (this checkout only). Every "
+             f"synced {kind[:-1]} stops loading and stops updating here. A user- or managed-scope false "
              f"also moves the copies to ~/.claude/{trash}/ at the next launch.")
         off = (f"Already off in this checkout: writes nothing." if s["local_false"] else
                f"Writes {key}: false to settings.local.json (this checkout only).")
-        on = (f"Removes {key}: false from settings.local.json; never writes true (true counts as unset)."
+        on = (f"Removes {key}: false from settings.local.json. Never writes true (true counts as unset)."
               if s["local_false"] else "Nothing local to remove: writes nothing.")
         if s["user_false"]:
             on += " The user-scope false stays: user settings are only ever proposed."
@@ -1724,7 +1724,7 @@ def popup_questions(removal: dict, sync_question: bool = False, sync: "dict | No
             if len(opts) < 2:
                 opts.append(_opt(KEEP_ALL, "Select nothing here.", None))
             qs.append({"question": f"Batch {q + 1} of {nq}: switch these off in THIS repo? "
-                                   "Ticked = confirmed; unticked = kept.",
+                                   "Ticked = confirmed, unticked = kept.",
                        "header": f"Remove {q + 1}/{nq}", "multiSelect": True, "options": opts})
     if sync_question:
         qs.append({"question": "Also turn off claude.ai skill sync? All-or-none: synced skills stop "
@@ -1736,11 +1736,11 @@ def popup_questions(removal: dict, sync_question: bool = False, sync: "dict | No
     qs += sq
     remainder = {"count": len(rest), "chars": sum(c["desc_chars"] for c in rest)}
     remainder["text"] = (f"{remainder['count']} more candidate(s) holding {remainder['chars']} chars are "
-                         "not shown; a second popup can be offered." if rest else "")
+                         "not shown. A second popup can be offered." if rest else "")
     return {"questions": qs, "remainder": remainder, "claude_only": True,
             "label_to_name": {_cand_label(c): c["name"] for c in shown},
             "sync_flags": sync_flags,
-            "note": "AskUserQuestion is a Claude Code tool; elsewhere present these options as a "
+            "note": "AskUserQuestion is a Claude Code tool. Elsewhere present these options as a "
                     "numbered text list and take the answer in text."}
 
 
@@ -1777,7 +1777,7 @@ def resolve_confirmation(removal: dict, confirmed_names, headroom: "int | None" 
         out["verdict"] = f"confirmed set reclaims {reclaimed} chars: listing gets within the estimated budget"
     else:
         out["verdict"] = (f"confirmed set reclaims {reclaimed} chars: still over the estimated budget by "
-                          f"{-headroom - reclaimed}; the lever is a whole plugin")
+                          f"{-headroom - reclaimed}. The lever is a whole plugin")
     return out
 
 
@@ -1846,8 +1846,8 @@ def apply_sync(root: Path, home: Path, ch: Path, cj_path: Path, plan: dict) -> d
         shutil.copy2(cj_path, bdir / ".claude.json")
         after = cj_path.stat()
         if before is not None and (after.st_mtime_ns, after.st_size) != (before.st_mtime_ns, before.st_size):
-            raise RuntimeError(f"{cj_path} changed while syncing (Claude Code is writing it); "
-                               "nothing was written to it - re-run")
+            raise RuntimeError(f"{cj_path} changed while syncing (Claude Code is writing it). "
+                               "Nothing was written to it - re-run")
         _write_json(cj_path, obj)
         res["wrote"].append(str(cj_path))
     # 4. record first-time pins in harness.json (the repo's own file)
@@ -1902,7 +1902,7 @@ def plan_mcp(root: Path, ch: Path, cj_path: Path, disable=(), enable=(), force_u
     if set(force_used) - set(disable):
         why.append("--force-used names a server that is not being disabled: " + ", ".join(sorted(set(force_used) - set(disable))))
     if not (disable or enable):
-        why.append("no server named: pass --disable NAME and/or --enable NAME")
+        why.append("no server named: pass --disable NAME, --enable NAME or both")
     if why:
         plan["refused"] = "; ".join(why)
         return plan
@@ -1915,11 +1915,11 @@ def plan_mcp(root: Path, ch: Path, cj_path: Path, disable=(), enable=(), force_u
         return plan
     key = m["project_key"]
     if not key:
-        plan["refused"] = f"{cj_path} has no entry for this project ({root}); open Claude Code here once so it makes one"
+        plan["refused"] = f"{cj_path} has no entry for this project ({root}). Open Claude Code here once so it makes one"
         return plan
     cur = _dict(_dict(m["claude_json"].get("projects")).get(key)).get("disabledMcpServers")
     if cur is not None and not (isinstance(cur, list) and all(isinstance(x, str) for x in cur)):
-        plan["refused"] = "this project's disabledMcpServers is not a list of names; refusing to rewrite it"
+        plan["refused"] = "this project's disabledMcpServers is not a list of names. Refusing to rewrite it"
         return plan
     cur = list(cur or [])
     plan["project_key"], plan["before"] = key, cur
@@ -1934,7 +1934,7 @@ def plan_mcp(root: Path, ch: Path, cj_path: Path, disable=(), enable=(), force_u
         if calls:
             plan["used"][n] = calls
             if n not in force_used:
-                why.append(f"{n}: used {calls} time(s) in this repo's session logs; refused unless the operator ticks it (--force-used {n})")
+                why.append(f"{n}: used {calls} time(s) in this repo's session logs. Refused unless the operator ticks it (--force-used {n})")
                 continue
             plan["forced"].append(n)
         (plan["already"] if n in cur else plan["disable"]).append(n)
@@ -1972,7 +1972,7 @@ def apply_mcp(ch: Path, cj_path: Path, plan: dict) -> dict:
     if not proj and not (isinstance(obj, dict) and key in _dict(obj.get("projects"))):
         raise RuntimeError(f"refusing to write {cj_path}: the project entry is gone")
     if list(proj.get("disabledMcpServers") or []) != plan["before"]:
-        raise RuntimeError(f"{cj_path} changed since the dry run; nothing was written - re-run")
+        raise RuntimeError(f"{cj_path} changed since the dry run. Nothing was written - re-run")
     expect_rest = _without_mcp_key(obj, key)
     stamp = now_utc().strftime("%Y%m%d-%H%M%S-%f")
     bdir = ch / "backups" / f"harness-mcp-{stamp}"
@@ -1980,22 +1980,22 @@ def apply_mcp(ch: Path, cj_path: Path, plan: dict) -> dict:
     backup = bdir / cj_path.name
     shutil.copy2(cj_path, backup)
     if backup.read_bytes() != raw0:
-        raise RuntimeError(f"backup of {cj_path} did not match the file; nothing was written")
+        raise RuntimeError(f"backup of {cj_path} did not match the file. Nothing was written")
     res["backup"] = str(bdir)
     after = cj_path.stat()
     if (after.st_mtime_ns, after.st_size) != (st0.st_mtime_ns, st0.st_size):
-        raise RuntimeError(f"{cj_path} changed while preparing the write (Claude Code is writing it); nothing was written - re-run")
+        raise RuntimeError(f"{cj_path} changed while preparing the write (Claude Code is writing it). Nothing was written - re-run")
     proj["disabledMcpServers"] = list(plan["after"])
     try:
         _write_json(cj_path, obj)
         back, err = _load_json(cj_path)
     except OSError as e:
-        raise RuntimeError(f"could not write {cj_path}: {e}; nothing was changed")
+        raise RuntimeError(f"could not write {cj_path}: {e}. Nothing was changed")
     ok = (err is None and isinstance(back, dict) and _without_mcp_key(back, key) == expect_rest
           and _dict(_dict(back.get("projects")).get(key)).get("disabledMcpServers") == plan["after"])
     if not ok:
         shutil.copy2(backup, cj_path)
-        raise RuntimeError(f"the rewritten {cj_path} differs from the original in more than disabledMcpServers; the backup was put back")
+        raise RuntimeError(f"the rewritten {cj_path} differs from the original in more than disabledMcpServers. The backup was put back")
     res["wrote"].append(str(cj_path))
     return res
 
@@ -2005,7 +2005,7 @@ def render_mcp_plan(plan: dict) -> str:
         return f"harness mcp: refused - {plan['refused']}"
     L = [f"harness mcp plan ({plan['claude_json']}, project {plan['project_key']}):"]
     for n in plan["disable"]:
-        L.append(f"  disable {n}" + (f"  (USED {plan['used'][n]}x in this repo's logs; operator-forced)" if n in plan["forced"] else ""))
+        L.append(f"  disable {n}" + (f"  (USED {plan['used'][n]}x in this repo's logs, operator-forced)" if n in plan["forced"] else ""))
     for n in plan["enable"]:
         L.append(f"  enable {n}")
     for n in plan["already"]:
@@ -2050,17 +2050,17 @@ def main(argv: "list | None" = None) -> int:
                          f"model's window, else {DEFAULT_CONTEXT_WINDOW})")
     ap.add_argument("--file", default=None, help='context: a saved `claude -p "/context"` output to parse and record')
     ap.add_argument("--listing-chars", type=int, default=None,
-                    help="the client's own skill-listing size in chars (/context Skills row or /doctor); "
-                         "replaces gitos's estimate of used chars")
+                    help="the client's own skill-listing size in chars (/context Skills row or /doctor). "
+                         "Replaces gitos's estimate of used chars")
     ap.add_argument("--apply", action="store_true", help="sync/update: actually write")
     ap.add_argument("--approve", action="append", default=None, help="update: move this review pin")
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--confirm", action="append", default=[],
-                    help="sync: a candidate the operator confirmed (repeatable); only these are removed")
+                    help="sync: a candidate the operator confirmed (repeatable). Only these are removed")
     ap.add_argument("--accept-sync-skills", action="store_true",
-                    help="sync: the operator ACCEPTED turning claude.ai skill sync off; without it nothing is written")
+                    help="sync: the operator ACCEPTED turning claude.ai skill sync off. Without it nothing is written")
     ap.add_argument("--accept-sync-plugins", action="store_true",
-                    help="sync: the operator ACCEPTED turning claude.ai plugin sync off; without it nothing is written")
+                    help="sync: the operator ACCEPTED turning claude.ai plugin sync off. Without it nothing is written")
     ap.add_argument("--restore-sync-skills", action="store_true",
                     help="sync: the operator chose to turn claude.ai skill sync back on (removes the local false)")
     ap.add_argument("--restore-sync-plugins", action="store_true",
@@ -2144,7 +2144,7 @@ def main(argv: "list | None" = None) -> int:
                 print(f"harness mcp: {e}", file=sys.stderr)
                 return 2
         tail = ("" if plan["refused"] else f"\napplied: backup={res['backup']} wrote={res['wrote']}" if a.apply
-                else "\n(dry run - pass --apply to write; backup first)")
+                else "\n(dry run - pass --apply to write, with a backup first)")
         emit({"plan": plan, "applied": bool(res["wrote"]), **res}, render_mcp_plan(plan) + tail)
         return 2 if plan["refused"] else 0
     if a.cmd == "audit":
@@ -2189,7 +2189,7 @@ def main(argv: "list | None" = None) -> int:
         emit(plan, render_plan(plan))
         return 2
     if not a.apply:
-        emit(plan, render_plan(plan) + "\n(dry run - pass --apply to write; backup first)")
+        emit(plan, render_plan(plan) + "\n(dry run - pass --apply to write, with a backup first)")
         return 0
     try:
         res = apply_sync(root, home, ch, cj, plan)

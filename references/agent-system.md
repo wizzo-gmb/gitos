@@ -10,11 +10,13 @@ role briefs listed at the bottom.
 
 ### 1. Inception (once per repo)
 
-Run once on an uninitialized repo. Inception interviews the operator to understand the
-project, scaffolds the `.gitos/` tree (work-order ledger, brain, work-order
-template), **seeds the brain** at the agreed depth (minimal / moderate / aggressive),
-fills `HANDOFF.md` — the immutable birth record — and then hands control to the
-Orchestrator in the same session.
+Run once on an uninitialized repo. Inception does these in order:
+
+1. interviews the operator to understand the project
+2. scaffolds the `.gitos/` tree (work-order ledger, brain, work-order template)
+3. **seeds the brain** at the agreed depth (minimal / moderate / aggressive)
+4. fills `HANDOFF.md` — the immutable birth record
+5. hands control to the Orchestrator in the same session
 
 Inception does NOT write application source code. Its only product is the pipeline
 itself: a live brain and a frozen handoff that give every future session a standing
@@ -27,7 +29,7 @@ The persistent coordinator. Each session it:
 1. Reads `HANDOFF.md`, the frozen birth record, only while `work-orders/resolved/` holds no order, and again before
    writing acceptance criteria or touching hold-out data.
 2. Reads `INDEX.md` — the board: the open and parked orders (generated) — and `RESUME.md`, where the last window left off.
-3. Reads the brain (`BRAIN.md` + `wiki/index.md`, then the pages relevant to today).
+3. Reads the brain (`BRAIN.md` + `wiki/index.md`, then the pages for today's work).
 4. Works with the operator: authors forward work-orders, sequences work, makes decisions.
 5. Invokes the **Diagnostic** finder (read-only) when evidence needs careful cataloging
    before action is taken.
@@ -41,36 +43,38 @@ The persistent coordinator. Each session it:
 Investigates without editing. Two phases:
 
 1. **Scan** across the anomaly families (`references/anomaly-families.md`).
-2. Write evidence-first **work-orders** in the bug form (`references/work-order-template.md` holds
-   both forms and the file convention), one per distinct finding, and append each to `INDEX.md`.
+2. Write evidence-first **work-orders** in the bug form, one per distinct finding, and append each to `INDEX.md`.
+   `references/work-order-template.md` holds both forms and the file convention.
 
 The Diagnostic never edits source code or configuration. All fixes flow through
 work-orders dispatched by the Orchestrator.
 
 ### 4. Assessor (read-only judge of direction — started by the operator, never dispatched)
 
-Asks whether, given the goal, the project is doing the right work and what it is fooling itself about; the diagnostic
+Asks whether, given the goal, the project is doing the right work and what it is fooling itself about. The diagnostic
 asks what is broken. The operator opens a fresh window ("assess this project", or a question such as "is the beta scope
-right?"); it runs on the model the operator chose and refuses while a sprint runs or `<home>/sprint/STATE.md` is
-unfolded. It reads the goal, the work and the claims (checked against code and tests), messages the live orchestrator
-session directly for what it cannot read (an answer is a claim; no live session means the question is recorded as
-unanswered), and writes one durable report, `<home>/assessments/<YYYY-MM-DD>-<slug>/report.md`. It edits nothing else and
-writes no work-order. The orchestrator puts the report to the operator as one board card and records its response below
-the assessor's text. Full brief: `references/roles/assessor.md`.
+right?"). It runs on the model the operator chose. It refuses while a sprint runs or `<home>/sprint/STATE.md` is
+unfolded.
+
+It reads the goal, the work and the claims (checked against code and tests). It messages the live orchestrator session
+directly for what it cannot read. An answer is a claim. No live session means the question is recorded as unanswered.
+It writes one durable report, `<home>/assessments/<YYYY-MM-DD>-<slug>/report.md`. It edits nothing else and writes no
+work-order. The orchestrator puts the report to the operator as one board card and records its response below the
+assessor's text. Full brief: `references/roles/assessor.md`.
 
 ### The implementer (entered on a work-order, not on the repo)
 
 The four roles above are **repo-entry** — reached by state detection + operator intent on the *repo*.
-The **implementer** is the fourth role, entered on a single **work-order**: the orchestrator
+The **implementer** is the fourth role, entered on a single **work-order**. The orchestrator
 dispatches it, **or** the operator points a fresh window at one work-order ("implement this", "do
-`wo_046`"). Either way it reads that work-order in full, **plans first**, edits only what its
-Proposed fix scope names, fills its Implementer notes, and returns — it lands one order, never drives
+`wo_046`"). Either way it reads that work-order in full, **plans first**, and edits only what its
+Proposed fix scope names. Then it fills its Implementer notes and returns. It lands one order and never drives
 the ledger. It holds no long-term state between orders. Full brief: `references/roles/implementer.md`.
 
-**Lenses are not a role.** Operator-imported specialist prompts (under `<home>/agents/`, per
-`references/agent-import.md`) are **cross-role injected context** — read on demand by whatever role is
-active and folded in within that role's boundary, never dispatched or entered. They steer *how* a role
-approaches a domain; they are not an agent themselves.
+**Lenses are not a role.** Lenses are operator-imported specialist prompts (under `<home>/agents/`, per
+`references/agent-import.md`). They are **cross-role injected context**, never dispatched or entered. Whatever role
+is active reads them on demand and folds them in within that role's boundary. They steer *how* a role
+approaches a domain. They are not an agent themselves.
 
 ---
 
@@ -101,9 +105,9 @@ honest.
 
 If the repo is already initialized and the intent is build/drive, it's the
 Orchestrator — even if the operator says "start over" or "what's left". Detection always
-runs first; see `SKILL.md §First action`.
+runs first. See `SKILL.md §First action`.
 
-The **implementer** is entered differently — on a single **work-order**, not on the repo: the
+The **implementer** is entered differently — on a single **work-order**, not on the repo. The
 orchestrator dispatches it, **or** the operator points a fresh window at one work-order ("implement
 `wo_046`"). It lands that order and returns. See `references/roles/implementer.md`.
 
@@ -111,22 +115,22 @@ orchestrator dispatches it, **or** the operator points a fresh window at one wor
 
 ## The Four Artifacts — One Atom, One Place
 
-Each fact or artifact lives in exactly one layer. They **link** across layers; they
+Each fact or artifact lives in exactly one layer. They **link** across layers. They
 never copy content into a second home. This is the single most important structural
 rule — it's what keeps the system from drifting out of sync as it grows.
 
 | Artifact | What it holds | Location | Editable after inception? |
 |---|---|---|---|
 | **Brain** | *Why / what-is-true* — decisions, domain concepts, entities, ingested sources | `.gitos/brain/wiki/` | Yes — Orchestrator only, via the maintenance loop |
-| **INDEX** | *What work is open* — the generated board of open and parked work-orders; history is `work-orders/resolved/` and `git log` | `.gitos/INDEX.md` + `work-orders/` | Generated by `ledger_index.py` from the order files |
-| **Handoff** | *The birth record* — project identity, acceptance criteria, hold-out discipline, outcome definition, predecessor lessons | `.gitos/HANDOFF.md` | No — frozen after Inception; evolution goes into brain pages |
-| **Code** | *What the system does* — the actual implementation | `src/`, `tests/`, etc. | Yes — Implementers only (never the orchestrator directly); the orchestrator authorizes + dispatches + verifies |
+| **INDEX** | *What work is open* — the generated board of open and parked work-orders. History is `work-orders/resolved/` and `git log` | `.gitos/INDEX.md` + `work-orders/` | Generated by `ledger_index.py` from the order files |
+| **Handoff** | *The birth record* — project identity, acceptance criteria, hold-out discipline, outcome definition, predecessor lessons | `.gitos/HANDOFF.md` | No — frozen after Inception. Evolution goes into brain pages |
+| **Code** | *What the system does* — the actual implementation | `src/`, `tests/`, etc. | Yes — Implementers only (never the orchestrator directly). The orchestrator authorizes + dispatches + verifies |
 
 **The one-atom-one-place rule:** if a fact is *why something is true*, it belongs in
 the brain. If it is *what work is open*, it belongs in the INDEX. If it was true at
 birth and should never drift, it belongs in the handoff. If it is *what the system
-does*, it belongs in the code. A brain page may link to a work-order; it never
-restates it. The handoff is never edited; anything that evolves migrates to a brain
+does*, it belongs in the code. A brain page may link to a work-order. It never
+restates it. The handoff is never edited. Anything that evolves migrates to a brain
 page. Full invariant statements: `references/brain-schema.md §6`.
 
 ---

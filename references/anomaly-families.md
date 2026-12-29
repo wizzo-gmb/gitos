@@ -2,7 +2,7 @@
 
 These are the nine families to scan systematically in Phase 1. They're ordered
 roughly by blast radius (1 highest, 9 lowest), but a system's domain may
-reorder them. The structure is universal; the specifics adapt.
+reorder them. The structure is universal, and the specifics adapt.
 
 Adapt the examples to the project's domain when scanning. For each family,
 look for log evidence first — anomalies you can't prove from logs become
@@ -28,7 +28,7 @@ What to look for:
 - Billing: per-unit pricing, tax, discounts, currency conversion.
 - ML: loss-function components, weighted aggregates, normalization.
 - Data pipeline: aggregations, joins (cardinality bugs), windowed stats.
-- Trading/quant: a `dd_throttle=0.5` log followed by a `contracts=14` sizing calculation that didn't apply it; commission or rake where the count of "sides" or "legs" is wrong.
+- Trading/quant: a `dd_throttle=0.5` log followed by a `contracts=14` sizing calculation that didn't apply it. Another is commission or rake where the count of "sides" or "legs" is wrong.
 
 **Evidence pattern:** quote the input log line, quote the output log line,
 show the recomputation, show the drift.
@@ -54,9 +54,9 @@ What to look for:
 - Trading/quant: a streak-state loader that fires at data-ready time, before the account context is resolved.
 
 **Common bug shape:** "X is initialized in phase A but first used in phase B
-which runs before A on cold start" — e.g., a streak-state loader that fires at
-data-ready time before the account/user context is resolved, freezing the file
-path to a placeholder. Analogous in web services to auth-context populated after
+which runs before A on cold start". For example, a streak-state loader fires at
+data-ready time before the account/user context is resolved, which freezes the file
+path to a placeholder. The web-service analogue is auth-context populated after
 the first middleware that reads it.
 
 ---
@@ -72,7 +72,8 @@ What to look for:
   trailing comma tolerance.
 
 **Domain adaptations:**
-- IoT/telemetry: a device config JSON written by one language (e.g., a Python provisioner) and consumed by another (e.g., a C# firmware bridge) — field-name and type mismatches are silent.
+- IoT/telemetry: a device config JSON written by one language (e.g., a Python provisioner) and consumed by another
+  (e.g., a C# firmware bridge). Field-name and type mismatches are silent.
 - Microservices: API contract drift between client and server across independent deploy cycles.
 - ML: feature-name drift between training-time schema and inference-time schema.
 - Data pipeline: column-name drift between extractor and loader.
@@ -101,7 +102,7 @@ What to look for:
 - Permissions: ACL evaluation, role checks.
 
 **Pattern:** if a guard exists in code but never appears in logs even under
-conditions you'd expect it to fire, file an `unconfirmed` work-order — the
+conditions you'd expect it to fire, file an `unconfirmed` work-order. The
 absence of evidence is itself evidence.
 
 ---
@@ -124,7 +125,7 @@ What to look for:
 - CLI tools: rc-file lookup, working-directory assumptions, env-var defaults.
 - Trading/quant: behavior that differs between a chart or platform host that is already open and one freshly started.
 
-**Test pattern:** read multi-day logs and look for whether observably-derived
+**Test pattern:** read multi-day logs. Look for whether observably-derived
 state (like a high-water mark, a streak counter, a session token, a trained
 checkpoint path) survives the restart boundary. If a `loaded from <X>` log line
 never appears after restart, the state isn't persisting.
@@ -185,7 +186,7 @@ What to look for:
 
 **Domain adaptations:**
 - IoT/telemetry: alert threshold sweeps where the winning value (e.g., 0.0) degenerates the live gate — the optimizer picked a boundary that removes the filter entirely.
-- ML: train-vs-serve skew; a preprocessing parameter tuned on training data applied differently at inference.
+- ML: train-vs-serve skew, where a preprocessing parameter tuned on training data is applied differently at inference.
 - Web service / A/B testing: stat-significance threshold used to select a variant, but the deployment activation condition uses a different comparison.
 - Data pipeline: aggregation window tuned on historical cadence, deployed against a streaming feed with different timing.
 - Trading/quant: a threshold T=0 chosen as the profit-factor (PF) maximum, which removes the live filter.
@@ -206,17 +207,17 @@ What to look for:
   entities, suspended users).
 
 **Domain adaptations:**
-- IoT/telemetry: `enabled=false` devices should skip sampling entirely;
+- IoT/telemetry: `enabled=false` devices should skip sampling entirely, and
   a zeroed rate-budget should not emit telemetry.
-- Web service: deactivated accounts must not be able to authenticate; deleted
+- Web service: deactivated accounts must not be able to authenticate, and deleted
   resources must not be returned by list endpoints.
 - ML: out-of-distribution detector must trigger when expected, not silently
   return predictions.
-- Trading/quant: negative-EV paths that should never fire; disabled tickers that should stay dormant.
+- Trading/quant: negative-EV paths that should never fire, and disabled tickers that should stay dormant.
 
 **Critical insight:** for this family, **the absence of log evidence IS
 evidence**. If a guard exists in code but never produces its expected log line
-in the conditions where it should fire, that's either (a) the condition has
+in the conditions where it should fire, there are two explanations. Either (a) the condition has
 never occurred or (b) the guard isn't actually firing. File as `unconfirmed`
 with the test condition that would distinguish (a) from (b).
 

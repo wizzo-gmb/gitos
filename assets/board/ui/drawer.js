@@ -95,7 +95,7 @@ export function createOrderPanel(id, { onClose }) {
   r.act = h("ul", { class: "activity", "aria-label": "Requests on this order" });
   r.actEmpty = h("p", { class: "muted small" }, "No owner actions yet.");
   r.actSec = h("section", { class: "od-sec" }, h("h3", null, "Owner actions"), r.quick,
-    h("p", { class: "muted small" }, "Actions are requests. The orchestrator applies them to the ledger; this board never edits an order file."), r.act, r.actEmpty);
+    h("p", { class: "muted small" }, "Actions are requests. The orchestrator applies them to the ledger. This board never edits an order file."), r.act, r.actEmpty);
 
   r.detSec = h("section", { class: "od-sec" }, h("h3", null, "Details"), r.dl);
   r.tabs = h("gb-segmented", { class: "od-tabs", "aria-label": "Order view" });

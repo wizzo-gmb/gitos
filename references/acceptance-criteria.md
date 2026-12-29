@@ -1,6 +1,6 @@
 # Acceptance Criteria
 
-**What goes here:** the project's promotion gates — the explicit, precommitted tests a deliverable must pass before it advances to the next lifecycle stage. This reference explains what makes a gate system rigorous and gives cross-domain examples; for worked end-to-end instantiations see `references/profiles.md`.
+**What goes here:** the project's promotion gates. These are the explicit, precommitted tests a deliverable must pass before it advances to the next lifecycle stage. This reference explains what makes a gate system rigorous and gives cross-domain examples. For worked end-to-end instantiations see `references/profiles.md`.
 
 ---
 
@@ -15,18 +15,26 @@ Write the gates before you run anything. The most common way acceptance criteria
 "Performance is acceptable" is not a gate. "p95 response time < 200 ms on the baseline load profile" is. Each gate should produce a boolean verdict you could check by script without asking anyone's opinion. If you can't write `assert measured_value >= threshold`, the gate isn't finished.
 
 **3. Evaluated on a locked hold-out — not the data you built on.**
-Whatever you optimized, tuned, or trained against is compromised for honest evaluation. A hold-out (a frozen test or validation split, a staged-rollout cohort, or a sample the labeler never saw) must be designated at project start and never touched during development. If you peek at it — to check a threshold, to debug an anomaly — it's no longer a hold-out. Reserve it. The final verdict runs exactly once, or under strict attestation if it runs more than once.
+Whatever you optimized, tuned, or trained against is compromised for honest evaluation. A hold-out must be designated at project start and never touched during development. It can be a frozen test or validation split, a staged-rollout cohort, or a sample the labeler never saw. If you peek at it — to check a threshold, to debug an anomaly — it's no longer a hold-out. Reserve it. The final verdict runs exactly once, or under strict attestation if it runs more than once.
 
-Treat the hold-out as a budget with a ledger. Enforce it on every path that can read it, not only the main one: a side tool or a debug view that reaches the hold-out is a bypass. Log each read as spend, accidental reads included. A change made after a read has seen the hold-out, so it contaminates the split and needs a fresh one.
+Treat the hold-out as a budget with a ledger. Enforce it on every path that can read it, not only the main one. A side tool or a debug view that reaches the hold-out is a bypass. Log each read as spend, accidental reads included. A change made after a read has seen the hold-out, so it contaminates the split and needs a fresh one.
 
 **4. Compared to a null/baseline — "is it actually better than nothing?"**
-Every project should answer: what does the simplest imaginable alternative score? Random guess, majority-class classifier, mean prediction, a sleep-1-second stub, a `git blame` of the previous version — pick one and make the candidate beat it. A system that beats nothing is not ready. Gate 0 is always: does it outperform the null? If the candidate fails to beat it and that is the finding, the null result needs a positive control (`references/disciplines.md` (j)).
+Every project should answer: what does the simplest imaginable alternative score? Pick one of these. The candidate must beat it:
+
+- a random guess
+- a majority-class classifier
+- a mean prediction
+- a sleep-1-second stub
+- a `git blame` of the previous version
+
+A system that beats nothing is not ready. Gate 0 is always: does it outperform the null? If the candidate fails to beat it and that is the finding, the null result needs a positive control (`references/disciplines.md` (j)).
 
 **5. Gate math is code — regression-test your checks.**
-The arithmetic inside a gate is itself software, and software has bugs. A gate that consumes the wrong statistic (e.g. excess kurtosis where the formula expected full kurtosis, or a rate where a count was expected) will silently invert pass/fail verdicts with no test suite error. Write at least one known-answer regression test per gate: feed a hand-computed input, assert the exact verdict. Test that it BLOCKS a bad input AND PASSES a good one. A gate with no regression test is a claim, not a check. (`references/disciplines.md` (a).)
+The arithmetic inside a gate is itself software, and software has bugs. A gate that consumes the wrong statistic will silently invert pass/fail verdicts with no test suite error. Examples: excess kurtosis where the formula expected full kurtosis, or a rate where a count was expected. Write at least one known-answer regression test per gate: feed a hand-computed input, assert the exact verdict. Test that it BLOCKS a bad input AND PASSES a good one. A gate with no regression test is a claim, not a check. (`references/disciplines.md` (a).)
 
 **6. A negative control per gate — show that it can block.**
-Known-answer tests prove the arithmetic on inputs you chose. They do not prove that the gate, as wired, can go red: that a production path calls it, that a real producer feeds it, and that it measures what its name says. For each gate, plant the defect it exists to catch, run it through the real pipeline, and confirm the verdict flips to BLOCK. A gate that has never been seen to block has not been shown to work. (`references/disciplines.md` (h).)
+Known-answer tests prove the arithmetic on inputs you chose. They do not prove that the gate, as wired, can go red. Nor do they prove that a production path calls it, that a real producer feeds it, or that it measures what its name says. For each gate, plant the defect it exists to catch, run it through the real pipeline, and confirm the verdict flips to BLOCK. A gate that has never been seen to block has not been shown to work. (`references/disciplines.md` (h).)
 
 ---
 
@@ -37,7 +45,7 @@ These are illustrative shapes. Your project defines the thresholds.
 **Web / API service**
 - p95 latency on the baseline synthetic load profile < 200 ms (evaluated on the reserved traffic replay, not synthetic load you tuned against)
 - Error rate < 0.1% over a 24-hour staged-rollout window
-- Null baseline: a hard-coded stub returning the most-common response in under 1 ms — the new system must beat the stub on every non-latency metric
+- Null baseline: a hard-coded stub returning the most-common response in under 1 ms. The new system must beat the stub on every non-latency metric
 - Gate math: a percentile-computation function is unit-tested against a hand-crafted sorted array with a known p95 value
 - Negative control: a deliberately slowed build is run through the latency gate, which must block it
 
@@ -54,7 +62,7 @@ These are illustrative shapes. Your project defines the thresholds.
 - Processing time < 15 minutes on the reference dataset size
 - Null baseline: the previous pipeline version's output used as the expected reference — the new run must match within tolerance
 - Gate math: the reconciliation tolerance check is unit-tested with a constructed count pair that should barely pass and one that should barely fail
-- Negative control: a run with rows deliberately dropped from one source is pushed through the pipeline, and reconciliation must block it
+- Negative control: a run with rows deliberately dropped from one source is pushed through the pipeline. Reconciliation must block it
 
 **Library / SDK**
 - Public API surface is backward-compatible with the previous minor version (checked by a programmatic diff of the exported symbol set)

@@ -115,8 +115,8 @@ def parse_message(text: str) -> dict:
         if m:
             keys[m.group(1)] = m.group(2)
         elif keys:
-            raise ValueError(f"{w!r} follows a key=value word: the header ends at its last key=value word (for a ruling, read=); "
-                             f"put a remark in a section, not on the header line")
+            raise ValueError(f"{w!r} follows a key=value word. The header ends at its last key=value word (for a ruling, read=). "
+                             f"Put a remark in a section, not on the header line")
         else:
             phrase.append(w)
     msg = {"type": kind, "id": words[1], "keys": keys, "sections": {}, "bounds": []}
@@ -451,7 +451,7 @@ def record_ruling(home, text: str, *, today: "str | None" = None, sleep=time.sle
         pat = re.compile(rf"^## (RL-\d{{4}}-\d{{2}}-\d{{2}}-\d+) {re.escape(msg['word'])} {re.escape(msg['keys']['ref'])}\n- Ask: {re.escape(msg['id'])}[ ;(]", re.M)
         dup = pat.search(body)
         if dup:
-            return True, f"already recorded as {dup.group(1)}; nothing was appended"
+            return True, f"already recorded as {dup.group(1)}. Nothing was appended"
         n = 1 + max([int(m.group(1)) for m in re.finditer(rf"^## RL-{re.escape(day)}-(\d+) ", body, re.M)] or [0])
         rl = f"RL-{day}-{n}"
         block = render_block(msg, rl, side_ask.read_ledger(home).get(msg["id"]))
@@ -466,7 +466,7 @@ def record_ruling(home, text: str, *, today: "str | None" = None, sleep=time.sle
                 path.unlink(missing_ok=True)
             else:
                 path.write_bytes(old)
-            return False, f"not recorded, the commit failed ({detail}); the file is as it was"
+            return False, f"not recorded, the commit failed ({detail}). The file is as it was"
         return True, f"recorded {rl} (commit {detail})"
     finally:
         worktree.lock_release(mhome, HOLDER, pid, True)

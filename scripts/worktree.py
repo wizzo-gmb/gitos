@@ -268,7 +268,7 @@ SESSION_EXE_NAMES = ("claude", "claude.exe")                      # the Claude C
 SESSION_NODE_NAMES = ("node", "node.exe")                         # ... or one of these running Claude Code (command line)
 SESSION_CMDLINE_MARKS = ("claude-code", "@anthropic-ai/claude-code")
 SESSION_WALK_STEPS = 64       # the ancestor walk is bounded
-NO_SESSION_MSG = ("no Claude Code session found among the parent processes of this command, so no process is known to live "
+NO_SESSION_MSG = ("no Claude Code session found among the parent processes of this command. So no process is known to live "
                   "through the merge -> pass `--pid N` of one that does (never the shell this command runs in)")
 GATE_FILE = "sprint-gate.json"
 GATE_DEFAULT_S = 600
@@ -640,7 +640,7 @@ def delete_branch_in_main(root, branch, run=None, sprint=""):
             return f"git could not compare it with `{holder}`", True
     else:
         said = f"`{main}` does not hold it" if main else why
-        return said + (f"; `{sprint}` does not either" if sprint else ""), False
+        return said + (f". `{sprint}` does not either" if sprint else ""), False
     why = _branch_in_use(root, branch, run)
     if why:
         return why, True
@@ -841,7 +841,7 @@ def classify(item):
             return "in flight", "no commits of its own yet"
         into = item.get("merged_into")
         if not item.get("held_by_main", True):
-            return "in flight", f"merged into {into}; the branch stays until `main` or `master` holds it"
+            return "in flight", f"merged into {into}. The branch stays until `main` or `master` holds it"
         why = "merged and clean" if item.get("merged_head", True) else f"merged into {into} and clean"
         return "reapable", why
     if kind == "declared":
@@ -1092,7 +1092,7 @@ def cmd_new(root, home, nnn, slice_id=None):
     sprint = sprint_of(root)
     if is_linked(root) and not sprint:
         print(f"worktree: {posix(root)} is itself a linked worktree -> run this from the main "
-              f"checkout; worktrees do not nest", file=sys.stderr)
+              f"checkout. Worktrees do not nest", file=sys.stderr)
         return 1
     try:
         layout = load_layout(home)
@@ -1125,14 +1125,14 @@ def cmd_new(root, home, nnn, slice_id=None):
         if e["branch"] == branch:
             if _under(e["path"], path.parent) is None:
                 print(f"worktree: {branch} already has a worktree at {posix(Path(e['path']))}, outside {posix(path.parent)} (where this "
-                      f"caller's worktrees go): it belongs to another sprint or window, so it is not reused -> leave it to its owner",
+                      f"caller's worktrees go). That worktree belongs to another sprint or window, so it is not reused -> leave it to its owner",
                       file=sys.stderr)
                 return 1
             lost = _folder_missing(e["path"])
             if lost:
-                print(f"worktree: {branch} has a worktree record whose folder is missing ({posix(Path(e['path']))}), nothing changed -> "
+                print(f"worktree: {branch} has a worktree record whose folder is missing ({posix(Path(e['path']))}). Nothing changed -> "
                       f"if that folder is gone for good, drop its record with `git worktree remove \"{posix(Path(e['path']))}\"` (or "
-                      f"`git worktree prune`, which drops every record whose folder is missing), then retry", file=sys.stderr)
+                      f"`git worktree prune`). Prune drops every record whose folder is missing. After either command, retry", file=sys.stderr)
                 return 1
             print(f"worktree: {branch} already exists, nothing changed"
                   + (" but the slice marker" if slice_id else ""))
@@ -1142,17 +1142,17 @@ def cmd_new(root, home, nnn, slice_id=None):
             return 0
     if git_ok(root, "rev-parse", "--verify", "-q", f"refs/heads/{branch}") is not None:
         print(f"worktree: branch {branch} exists but has no worktree -> not recreating it over "
-              f"existing work; check it with `git log {branch}` and decide", file=sys.stderr)
+              f"existing work. Check it with `git log {branch}` and decide", file=sys.stderr)
         return 1
     for e in entries:
         if not _same(e["path"], root) and _under(path, e["path"]) is not None:
             if _folder_missing(e["path"]):
-                print(f"worktree: {posix(path)} cannot be made: a worktree record whose folder is missing is in the way "
+                print(f"worktree: {posix(path)} cannot be made. A worktree record whose folder is missing is in the way "
                       f"({posix(e['path'])}) -> if that folder is gone for good, drop its record with "
-                      f"`git worktree remove \"{posix(e['path'])}\"`, then retry", file=sys.stderr)
+                      f"`git worktree remove \"{posix(e['path'])}\"`. Then retry", file=sys.stderr)
             else:
                 print(f"worktree: {posix(path)} would be inside the worktree {posix(e['path'])} -> a worktree is never made "
-                      f"inside another one; change `root` in worktrees.json", file=sys.stderr)
+                      f"inside another one. Change `root` in worktrees.json", file=sys.stderr)
             return 1
     if path.exists():
         print(f"worktree: {posix(path)} exists but is not a worktree of this repository -> "
@@ -1160,7 +1160,7 @@ def cmd_new(root, home, nnn, slice_id=None):
         return 1
     inside = _under(path.parent, root)
     if inside and inside != "." and ensure_ignored(root, inside):
-        print(f"worktree: added `{inside}/` to .gitignore (it was not ignored); commit that "
+        print(f"worktree: added `{inside}/` to .gitignore (it was not ignored). Commit that "
               f"line with your next state edit")
     rc, _, err = git(root, "worktree", "add", "-b", branch, str(path), "HEAD")
     if rc != 0:
@@ -1170,9 +1170,9 @@ def cmd_new(root, home, nnn, slice_id=None):
     if slice_id:
         marker = write_slice_marker(path, nnn, slice_id)
         print(f"worktree: slice marker WO-{nnn}/{slice_id} " + (f"written to {posix(marker)}" if marker else
-              "NOT written (git gave no git dir); the edit hook will not bind this worktree"))
+              "NOT written (git gave no git dir). The edit hook will not bind this worktree"))
     print(posix(path.resolve()))
-    print("worktree: dispatch the implementer with this path as its working root; keep the "
+    print("worktree: dispatch the implementer with this path as its working root. Keep the "
           "orchestrator's own cwd on the main checkout")
     return 0
 
@@ -1307,7 +1307,7 @@ def guard_links(worktree):
     try:
         gone, stuck = link_guard(worktree)
     except UnreadableDir as e:
-        return 0, (f"cannot read the directory {posix(e.path)} under it, so a link in it could not be checked -> make it readable "
+        return 0, (f"cannot read the directory {posix(e.path)} under it. A link in that directory could not be checked -> make it readable "
                    f"(or remove it by hand), then retry")
     if stuck:
         return 0, (f"cannot unlink {posix(stuck[0])}, a link that points outside the worktree -> remove that link by hand, "
@@ -1425,7 +1425,7 @@ def _archive(root, home, it, archive_home=None, folders=None, check=False):
         except (OSError, shutil.Error) as e:
             return "", f"archive of {rel} failed: {e}"
         done.append(key)
-    big = f", kept until you delete it; narrow `archive` in {LAYOUT_FILE}" if total > ARCHIVE_WARN_BYTES else ""
+    big = f", kept until you delete it. Narrow `archive` in {LAYOUT_FILE}" if total > ARCHIVE_WARN_BYTES else ""
     where = f"{posix(area)}" + (f" as {dest_base.name}" if n > 1 else "")
     return f"archived {', '.join(rel for rel, _, _ in found)} to {where} ({_size_text(total)}{big})", None
 
@@ -1540,23 +1540,23 @@ def _reap_one(root, it, current, home=None, by_order=False, archive_home=None):
                        f"integration branch), where work lands"]
     sid = sprint_entry_id({"branch": it["branch"], "path": it["path"] or ""}) if it.get("sprint") else ""
     if it.get("sprint"):
-        return False, [f"worktree: {name} NOT reaped: {SPRINT_UNREAD}; look at what its folder holds and remove it by hand"
+        return False, [f"worktree: {name} NOT reaped: {SPRINT_UNREAD}. Look at what its folder holds and remove it by hand"
                        if it.get("sprint_why") == SPRINT_UNREAD else
-                       f"worktree: {name} NOT reaped: it is a sprint's worktree; the sprint driver removes it, and only when its "
-                       f"branch is in the main branch and it is clean; one the driver left: `worktree.py sprints"
+                       f"worktree: {name} NOT reaped: it is a sprint's worktree. The sprint driver removes it, and only when its "
+                       f"branch is in the main branch and it is clean. For one the driver left: `worktree.py sprints"
                        f"{' ' + sid if sid else ''}`"]
     if it.get("claimed"):
-        return False, [f"worktree: {name} NOT reaped: WO-{it['nnn']} is claimed by {it['claimed']}; reap it once that "
+        return False, [f"worktree: {name} NOT reaped: WO-{it['nnn']} is claimed by {it['claimed']}. Reap it once that "
                        f"sprint has finished (its claim goes with it)"]
     if it["ahead"] != 0:
         n = "an unknown number of" if it["ahead"] is None else str(it["ahead"])
         return False, [f"worktree: {name} NOT reaped: {n} commit(s) are not merged into "
                        f"{current or 'HEAD'}. Merge it, or if it is abandoned remove it by hand "
-                       f"(`git worktree remove`, `git branch -D` are yours to run, not this tool's; remove any junction in "
+                       f"(`git worktree remove`, `git branch -D` are yours to run, not this tool's. Remove any junction in "
                        f"it first: git deletes through one)"]
     if by_order and _is_slice(it) and it["fresh"] and it["wo"] == "open":
-        return False, [f"worktree: {name} NOT reaped: it has no commits of its own yet and WO-{it['nnn']} is open (a worker "
-                       f"may be about to start in it) -> `worktree.py reap {name}` names it and removes it anyway"]
+        return False, [f"worktree: {name} NOT reaped: it has no commits of its own yet, and WO-{it['nnn']} is open. A worker "
+                       f"may be about to start in it -> `worktree.py reap {name}` names it and removes it anyway"]
     if it["path"] and _inside(Path.cwd(), it["path"]):
         return False, [f"worktree: {name} NOT reaped: this process's working directory is inside "
                        f"it. `cd` to {posix(root)} and run it again"]
@@ -1627,8 +1627,8 @@ def cmd_reap(root, home, target, merged_all):
               f"whose HEAD is what the branch is merged into", file=sys.stderr)
         return 1
     if target and SPRINT_BRANCH_RE.fullmatch(target):
-        print(f"worktree: {target} NOT reaped: it is a sprint's worktree and branch; the sprint driver removes them, and only "
-              f"when the branch is in the main branch and the worktree is clean; one the driver left: `worktree.py sprints "
+        print(f"worktree: {target} NOT reaped: it is a sprint's worktree and branch. The sprint driver removes them, and only "
+              f"when the branch is in the main branch and the worktree is clean. For one the driver left: `worktree.py sprints "
               f"{SPRINT_BRANCH_RE.fullmatch(target).group(1)}`", file=sys.stderr)
         return 1
     try:
@@ -1749,7 +1749,7 @@ def _sprint_identity(root, home, sid, at, snap):
     if len(mine) != 1 or mine[0] is entries[0]:
         said = (f"{len(mine)} worktrees have branch {branch} checked out" if len(mine) > 1 else
                 f"branch {branch} is checked out in the main checkout" if mine else f"no worktree has branch {branch} checked out")
-        return [said + "".join(f"; {e['path']} is on {e['branch'] or 'a detached HEAD'}" for e in entries[1:]
+        return [said + "".join(f". {e['path']} is on {e['branch'] or 'a detached HEAD'}" for e in entries[1:]
                                if e["branch"] != branch and _is_sprint_entry(e) and sprint_entry_id(e) == sid)]
     entry = mine[0]
     path = os.path.normpath(entry["path"])
@@ -1762,7 +1762,7 @@ def _sprint_identity(root, home, sid, at, snap):
         return [f"{posix(path)} is a link or junction, not a folder"]
     if not os.path.isdir(_ext(place)):
         if os.path.lexists(_ext(path + REMOVING)):
-            return [f"its folder is gone: a removal stopped part-way and what is left is at {posix(path + REMOVING)}; nothing "
+            return [f"its folder is gone: a removal stopped part-way and what is left is at {posix(path + REMOVING)}. Nothing "
                     f"finishes it (rename it back, or delete it by hand)"]
         return [f"its folder is gone: `git worktree remove {posix(path)}` drops the record"]
     reasons = []
@@ -1927,7 +1927,7 @@ def _sprint_admin(root, home, sid, snap):
                 found.append(name)
     if not found:
         return []
-    return [f"its git admin folder, which is deleted with the tree, holds what a finished tree does not leave there: {_some(found)} "
+    return [f"its git admin folder is deleted with the tree. That folder holds what a finished tree does not leave there: {_some(found)} "
             f"-> finish or abort what left it, or look at it in {posix(admin)}"]
 
 
@@ -2215,7 +2215,7 @@ def _rename_back(moved, path):
             raise OSError(f"something is at {posix(path)}")
         os.rename(_ext(moved), _ext(path))
     except OSError as e:
-        return (f"it could NOT be renamed back ({e}): the folder is at {posix(moved)}, git's record says {posix(path)}; nothing more "
+        return (f"the folder could NOT be renamed back ({e}): it is at {posix(moved)}, git's record says {posix(path)}. Nothing more "
                 f"is done")
     return "renamed back, nothing deleted"
 
@@ -2252,23 +2252,23 @@ def _remove_sprint(root, home, sid, code):
         if not go:
             back = _rename_back(moved, path)
             if sys.exc_info()[0] is not None:
-                print(f"worktree: sprint {sid} KEPT: the removal was stopped; {back or 'nothing was changed'}", file=sys.stderr)
+                print(f"worktree: sprint {sid} KEPT: the removal was stopped ({back or 'nothing was changed'})", file=sys.stderr)
     if not go:
         return kept(*again, back)
     try:
         left = _remove_tree(moved)
     except BaseException:
-        print(f"worktree: sprint {sid}: stopped while deleting: what is left is at {posix(moved)}; nothing finishes it",
+        print(f"worktree: sprint {sid}: stopped while deleting: what is left is at {posix(moved)}. Nothing finishes it",
               file=sys.stderr)
         raise
     if left:
-        return False, [f"worktree: sprint {sid}: NOT fully removed ({left}): what is left is at {posix(moved)}; nothing finishes it -> "
+        return False, [f"worktree: sprint {sid}: NOT fully removed ({left}): what is left is at {posix(moved)}. Nothing finishes it -> "
                        f"delete it by hand, then `git worktree remove {posix(path)}`"]
     msgs = ([copied] if copied else []) + [f"removed {posix(path)}"]
     if not _drop_record(root, path):
         listed = _entries(root)
         if listed is not None and not any(_same(e["path"], path) for e in listed):     # half dropped: `remove` no longer knows it
-            msgs.append("git no longer lists the tree but kept part of its record, which is harmless -> `git worktree prune` clears it "
+            msgs.append("git no longer lists the tree but kept part of its record. That is harmless -> `git worktree prune` clears it "
                         "(it also drops the record of any other worktree whose folder is missing)")
         else:
             msgs.append(f"git did not drop its record -> `git worktree remove {posix(path)}`")
@@ -2325,7 +2325,7 @@ def cmd_sprints(root, home, args):
     remove = args[:1] == ["remove"]
     named = [SPRINT_NAMED_RE.fullmatch(a) for a in args[1:]] if remove else []
     if (remove and not (named and all(named))) or (not remove and not all(SPRINT_ID_RE.fullmatch(a) for a in args)):
-        print("worktree: `sprints` lists; `sprints <id>...` previews; `sprints remove <id>@<code>...` removes what a preview "
+        print("worktree: `sprints` lists. `sprints <id>...` previews. `sprints remove <id>@<code>...` removes what a preview "
               "printed the code of (every id named: there is no `all` and no force)", file=sys.stderr)
         return 2
     refused = _remove_refused(root, main, home) if args else ""      # read for a preview too: no code where removal always refuses
@@ -2633,14 +2633,14 @@ def lock_acquire(mhome, holder, pid, wait=0.0, say=None):
             if time.monotonic() >= deadline:
                 return False, f"the merge lock is held by {_who(cur)}: wait for it, or retry with `--wait S`", None
             if not announced and say:
-                say(f"worktree: the merge lock is held by {_who(cur)}; waiting up to {wait:g}s")
+                say(f"worktree: the merge lock is held by {_who(cur)}. Waiting up to {wait:g}s")
                 announced = True
             time.sleep(0.2)
             continue
         with _takeover_guard(path) as got:
             if not got:
                 if time.monotonic() >= deadline:
-                    return False, f"the merge lock is stale ({_who(cur)}) but its takeover guard stayed busy; retry", None
+                    return False, f"the merge lock is stale ({_who(cur)}) but its takeover guard stayed busy. Retry", None
                 continue
             again, state = _read_lock(path)
             if state != "held" or again != cur or _live(again):
@@ -2648,8 +2648,8 @@ def lock_acquire(mhome, holder, pid, wait=0.0, say=None):
             if not _remove_lock(path):
                 return False, f"the stale merge lock {posix(path)} could not be removed -> remove it by hand", None
             if _create_lock(path, rec):
-                return True, (f"took over a stale merge lock held by {_who(cur)}: that process is gone; "
-                              f"acquired it as {holder} (pid {pid})"), rec
+                return True, (f"took over a stale merge lock held by {_who(cur)}: that process is gone. "
+                              f"Acquired it as {holder} (pid {pid})"), rec
 
 
 def lock_release(mhome, holder, pid, pid_known):
@@ -2672,7 +2672,7 @@ def lock_release(mhome, holder, pid, pid_known):
             return True, "released the merge lock"
         with _takeover_guard(path) as got:
             if not got:
-                return False, f"the merge lock is stale ({_who(cur)}) but its takeover guard stayed busy; retry"
+                return False, f"the merge lock is stale ({_who(cur)}) but its takeover guard stayed busy. Retry"
             again, state = _read_lock(path)
             if state == "free":
                 return True, "no merge lock is held"
@@ -2681,14 +2681,14 @@ def lock_release(mhome, holder, pid, pid_known):
             if not _remove_lock(path):
                 return False, f"the merge lock {posix(path)} could not be removed"
             return True, f"removed a stale merge lock held by {_who(cur)} (that process is gone)"
-    return False, "the merge lock kept changing while it was being released; retry"
+    return False, "the merge lock kept changing while it was being released. Retry"
 
 
 def cmd_lock(root, home, action, wait, pid_arg):
     set_home = os.environ.get("GITOS_SPRINT_HOME", "")
     if set_home and not _is_gitos_home(set_home):
-        print(f"worktree: lock {action}: GITOS_SPRINT_HOME is {set_home}, which is not a gitos home (a directory with INDEX.md beside "
-              f"work-orders/ or sprint/); nothing was done -> point it at the main checkout's home, or unset it", file=sys.stderr)
+        print(f"worktree: lock {action}: GITOS_SPRINT_HOME is {set_home}, which is not a gitos home. A gitos home is a directory with INDEX.md beside "
+              f"work-orders/ or sprint/. Nothing was done -> point it at the main checkout's home, or unset it", file=sys.stderr)
         return 1
     mhome = main_home(root, home)
     path = lock_path(mhome)
@@ -2910,7 +2910,7 @@ def _gate(root, home, main_root, mbranch, step=lambda name: None):
         found = _gating_findings(out) if rc == 1 else None
         changed = _paths_between(root, mbranch, "HEAD") if found else None
         if changed is None:
-            return (f"the canary is not clean (exit {rc}; "
+            return (f"the canary is not clean (exit {rc}, "
                     f"{'its JSON report could not be read' if found is None else 'git could not say what the branch changes'}):\n"
                     f"{_tail(out + err)}")
         home_rel, refusing = _under(home, root) or ".", []
@@ -2947,7 +2947,7 @@ def _main_blocker(main_root, mbranch, br):
     Git that cannot say which files differ refuses."""
     cur = (git_ok(main_root, "branch", "--show-current") or "").strip()
     if cur != mbranch:
-        return (f"the main checkout {posix(main_root)} is on {cur or '(detached)'}, not on {mbranch}; nothing landed -> "
+        return (f"the main checkout {posix(main_root)} is on {cur or '(detached)'}, not on {mbranch}. Nothing landed -> "
                 f"put it back on {mbranch}, then run land again")
     changes = _tracked_changes(main_root)
     if changes is not None and not changes:
@@ -2957,7 +2957,7 @@ def _main_blocker(main_root, mbranch, br):
         return ""
     clash = sorted(dirty & incoming) if dirty and incoming is not None else []
     return (f"the main checkout {posix(main_root)} has uncommitted changes to tracked files "
-            f"{'the landing would change' if clash else 'git could not tell apart from the landing'}; nothing landed (that window is "
+            f"{'the landing would change' if clash else 'git could not tell apart from the landing'}. Nothing landed (that window is "
             f"never merged over) -> commit or stash them, then run land again:\n{_tail(chr(10).join(clash or changes or ['(git gave no list)']))}")
 
 
@@ -3058,7 +3058,7 @@ def _renumbered_texts(root, rel, plan, ours_ref, main_ref=None):
 def _say_renumbered(plan, found, label, holder):
     for old, new in plan["mapping"].items():
         where = sorted(f for f, ids in found.items() if old in ids)
-        print(f"worktree: {label}: renumbered loose end {old} -> {new} ({holder} holds {old}); references rewritten in "
+        print(f"worktree: {label}: renumbered loose end {old} -> {new} ({holder} holds {old}). References rewritten in "
               + (", ".join(where) if where else "no other file"))
 
 
@@ -3082,7 +3082,7 @@ def _renumber_loose_ends(root, home, rel, mbranch, br):
     if git(root, "add", "--", *todo)[0] != 0 or git(root, "commit", "-m", f"land: renumber loose end(s) {', '.join(plan['mapping'])} before {br} lands",
                                                     timeout=MERGE_TIMEOUT)[0] != 0:
         git(root, "reset", "--hard", "HEAD")
-        return None, "could not commit the renumbered loose ends; nothing was landed"
+        return None, "could not commit the renumbered loose ends. Nothing was landed"
     _say_renumbered(plan, found, "land 1/4", "the main branch")
     return {"path": lp, "text": plan["merged"]}, ""
 
@@ -3224,7 +3224,7 @@ def _land_locked(root, home, sid, main_root, mbranch, mhome):
         bad = _set_aside_generated(root, unmerged, listed)     # a generated file: keep the sprint's, step 2 regenerates it
         if bad:
             _abort_merge(root)
-            err(f"could not set aside the generated conflict in {bad}; the merge was aborted")
+            err(f"could not set aside the generated conflict in {bad}. The merge was aborted")
             return 1
     merging = _merging(root)
     if plan:                                  # the merged list, row by row (the text merge of it conflicts, or doubles an id)
@@ -3232,7 +3232,7 @@ def _land_locked(root, home, sid, main_root, mbranch, mhome):
         if git(root, "add", "--", listed)[0] != 0 or (not merging and git(root, "diff", "--cached", "--quiet")[0] == 1 and
                                                       git(root, "commit", "-m", f"land: the merged loose-ends list before {br} lands")[0] != 0):
             _abort_merge(root)
-            err("could not stage the merged loose-ends list; nothing was landed")
+            err("could not stage the merged loose-ends list. Nothing was landed")
             return 1
     print(f"worktree: land 1/4: merged {mbranch} into {br}" + (" (a conflict in a generated file is regenerated next)" if merging else ""))
     # 2. regenerate the indexes
@@ -3240,7 +3240,7 @@ def _land_locked(root, home, sid, main_root, mbranch, mhome):
     paths, bad = _regenerate_indexes(root, home, rel, mbranch)
     if bad:
         _abort_merge(root)
-        err(f"{bad[0]}; nothing was landed" + (f":\n{bad[1]}" if bad[1] else ""))
+        err(f"{bad[0]}. Nothing was landed" + (f":\n{bad[1]}" if bad[1] else ""))
         return 1
     rc, out, e = _commit_staged(root, merging, f"land: regenerate the indexes before {br} lands")
     if rc != 0:
@@ -3255,19 +3255,19 @@ def _land_locked(root, home, sid, main_root, mbranch, mhome):
     step("upkeep")
     rc, out = _keeper_check(root, home, mbranch)
     if rc == 1:
-        err(f"the memory keeper refused; nothing landed on {mbranch}: " + _tail(out))
+        err(f"the memory keeper refused. Nothing landed on {mbranch}: " + _tail(out))
         return 1
     print("worktree: land: memory keeper: " + _keeper_line(rc, out))
     # 3. the gate
     why = _gate(root, home, main_root, mbranch, step)
     if why:
-        err(f"the gate refused; nothing landed on {mbranch}: {why}")
+        err(f"the gate refused. Nothing landed on {mbranch}: {why}")
         return 1
     print("worktree: land 3/4: the canary and the gate command passed")
     # 3b. a lesson whose tests or files this landing touches is flagged for an independent review: advisory here, red in the canary after
     why = _record_flags(root, home, rel, mbranch, lambda ln: print(f"worktree: land: {ln}"))
     if why:
-        err(f"{why}; nothing was landed")
+        err(f"{why}. Nothing was landed")
         return 1
     # 4. the fast-forward, in the main checkout (checked again: it can change while the gate runs)
     step("fast-forward")
@@ -3278,8 +3278,8 @@ def _land_locked(root, home, sid, main_root, mbranch, mhome):
     before = (git_ok(main_root, "rev-parse", "--short", "HEAD") or "").strip()
     rc, out, e = git(main_root, "merge", "--ff-only", br, timeout=MERGE_TIMEOUT)
     if rc != 0:
-        err(f"the fast-forward of {mbranch} to {br} was refused ({(e or out).strip().splitlines()[0] if (e or out).strip() else 'no reason'}); "
-            f"{mbranch} may have moved since step 1 -> run land again")
+        err(f"the fast-forward of {mbranch} to {br} was refused ({(e or out).strip().splitlines()[0] if (e or out).strip() else 'no reason'}). "
+            f"The branch {mbranch} may have moved since step 1 -> run land again")
         return 1
     after = (git_ok(main_root, "rev-parse", "--short", "HEAD") or "").strip()
     print(f"worktree: land 4/4: {mbranch} fast-forwarded {before} -> {after} ({br})")
@@ -3368,7 +3368,7 @@ def settle_before(root, home, base):
         err(f"the commit failed: {(e or out).strip()[:300]}")
         return 2
     print(f"worktree: settle before: wrote {', '.join(wrote) if wrote else 'nothing'}"
-          + (f"; committed {_commit_sha(root, 'HEAD')[:12]}" if _commit_sha(root, "HEAD") != before else "; nothing to commit"))
+          + (f". Committed {_commit_sha(root, 'HEAD')[:12]}" if _commit_sha(root, "HEAD") != before else ". Nothing to commit"))
     rc, out = _keeper_check(root, home, sha, _commit_sha(root, "HEAD"))
     if rc == 1:
         clash = [ln.strip() for ln in out.splitlines() if "KEY CLASH" in ln] or [(out.strip().splitlines() or ["no detail"])[-1].strip()]
@@ -3407,12 +3407,12 @@ def settle_after(root, home, mhome, base, head, commit=True):
 def cmd_land(root, home, wait, pid_arg):
     sid = sprint_of(root)
     if not sid:
-        print("worktree: land runs in a named sprint's worktree (a linked worktree on branch sprint-<id>); in the main "
-              "checkout take the merge lock with `worktree.py lock acquire`, merge and run the gate yourself, then "
+        print("worktree: land runs in a named sprint's worktree (a linked worktree on branch sprint-<id>). In the main "
+              "checkout, take the merge lock with `worktree.py lock acquire`. Merge and run the gate yourself, then "
               "`lock release`", file=sys.stderr)
         return 1
     if env_sprint_id() and env_sprint_id() != sid:
-        print(f'worktree: land: this session is sprint "{env_sprint_id()}" but this worktree is sprint "{sid}"; it is not '
+        print(f'worktree: land: this session is sprint "{env_sprint_id()}" but this worktree is sprint "{sid}". It is not '
               f"landed from here", file=sys.stderr)
         return 1
     entries = _entries(root)
@@ -3424,8 +3424,8 @@ def cmd_land(root, home, wait, pid_arg):
         return 1
     env_home = os.environ.get("GITOS_SPRINT_HOME", "")
     if env_home and not _is_gitos_home(env_home):
-        print(f"worktree: land: GITOS_SPRINT_HOME is {env_home}, which is not a gitos home (a directory with INDEX.md beside "
-              f"work-orders/ or sprint/); nothing was run -> point it at the main checkout's home, or unset it", file=sys.stderr)
+        print(f"worktree: land: GITOS_SPRINT_HOME is {env_home}, which is not a gitos home. A gitos home is a directory with INDEX.md beside "
+              f"work-orders/ or sprint/. Nothing was run -> point it at the main checkout's home, or unset it", file=sys.stderr)
         return 1
     why = _main_blocker(main_root, mbranch, f"sprint-{sid}")
     if why:
@@ -3445,10 +3445,10 @@ def cmd_land(root, home, wait, pid_arg):
 
 # --------------------------------------------------------------------------------------- cli
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="One worktree per work-order; nothing left behind.")
+    ap = argparse.ArgumentParser(description="One worktree per work-order. Nothing left behind.")
     ap.add_argument("cmd", choices=("new", "reap", "status", "sprints", "lock", "land", "settle"))
-    ap.add_argument("args", nargs="*", help="new: NNN [ROOT]; reap: NNN [ROOT]; status: [ROOT]; "
-                                            "lock: acquire|release|status [ROOT]; land: [ROOT]; settle: before|after [ROOT]; "
+    ap.add_argument("args", nargs="*", help="new: NNN [ROOT], reap: NNN [ROOT], status: [ROOT], "
+                                            "lock: acquire|release|status [ROOT], land: [ROOT], settle: before|after [ROOT], "
                                             "sprints: [ID...] | remove ID@CODE...")
     ap.add_argument("--home", default=None, help="the home directory (default: auto-detected under ROOT)")
     ap.add_argument("--slice", default=None, metavar="SN",
@@ -3459,7 +3459,7 @@ def main(argv=None):
                     help="lock acquire, land: wait up to S seconds for a lock another process holds")
     ap.add_argument("--pid", type=int, default=None, metavar="N",
                     help="lock: the process whose life keeps the lock (default: the sprint driver, else the Claude Code session "
-                         "this command runs under; none found refuses); land holds the lock under its own pid and ignores it")
+                         "this command runs under). If none is found, it refuses. `land` holds the lock under its own pid and ignores this option")
     ap.add_argument("--base", default=None, metavar="SHA", help="settle: the main branch's commit the candidate merged (or is merging)")
     ap.add_argument("--head", default=None, metavar="SHA", help="settle after: the candidate's commit that landed (default: HEAD)")
     ap.add_argument("--no-commit", action="store_true", help="settle after: write the lesson flags and leave them uncommitted")

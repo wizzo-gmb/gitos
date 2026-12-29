@@ -127,7 +127,7 @@ def src_intake(home: Path) -> dict:
     if not d.is_dir():
         return _source("intake", status="absent")
     n = len(list(d.glob("*.md")))
-    items = [{"ref": "intake", "text": f"{n} proposal(s) filed by other repos; `federation.py intake` lists them "
+    items = [{"ref": "intake", "text": f"{n} proposal(s) filed by other repos. `federation.py intake` lists them "
                                        f"(metadata only)"}] if n else []
     return _source("intake", items)
 
@@ -223,7 +223,7 @@ def src_board(home: Path) -> dict:
     c = json.loads(cp.stdout)
     items, scope = [], f" --tab {route['tab']}" if route else ""
     for card in c["needs"]:
-        changed = " (the card changed after the answer; asked again)" if card.get("voided") else ""
+        changed = " (the card changed after the answer, so it is asked again)" if card.get("voided") else ""
         items.append({"ref": _clean(card["id"]), "text": _clean(str(card["title"]) + changed)})
     for card in c["acted"]:
         items.append({"ref": _clean(card["id"]), "text": _clean("answered, not acted on: " + str(card["title"]))})

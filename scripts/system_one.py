@@ -36,7 +36,7 @@ from datetime import datetime, timezone
 from importlib import util as importlib_util
 from pathlib import Path
 
-RETIRED_SENTENCE = ("the local model was retired in v75; the drain runs on a helper: "
+RETIRED_SENTENCE = ("the local model was retired in v75. The drain runs on a helper: "
                     "system_one.py drain <home> --export FILE, then --answers FILE")
 RETIRED_COMMANDS = ("status", "repo", "setup", "uses-check", "ask", "log", "migrate")
 HELPER_MODEL = "helper"           # the `model:` line of a proposal answered by a dispatched helper
@@ -74,8 +74,8 @@ def registry_problems() -> list:
 def require_reversible(result: dict) -> None:
     """For callers that write: a `confirm` outcome is only ever reported, never applied."""
     if result.get("confirm"):
-        raise ConfirmRequired(f"outcome {result.get('outcome')!r} needs confirmation; report it, "
-                              f"do not apply it")
+        raise ConfirmRequired(f"outcome {result.get('outcome')!r} needs confirmation. Report it. "
+                              f"Do not apply it")
 
 
 
@@ -764,7 +764,7 @@ def drain_accept(home, pid: str, work_order: "str | None" = None, trigger: "str 
     home = Path(home)
     m = _pending(home, pid)
     if parked:
-        raise ValueError("--parked P<n> is retired: a parked item is a parked work-order; accept with --work-order NNN")
+        raise ValueError("--parked P<n> is retired: a parked item is a parked work-order. Accept with --work-order NNN")
     kind = m["kind"]
     if kind == "park" and work_order:
         kind = "new-order"                         # a parked work-order (WO-116) takes the items
@@ -800,15 +800,15 @@ def drain_accept(home, pid: str, work_order: "str | None" = None, trigger: "str 
         text = _order_text(home, nnn)
         missing = [i for i, _a, _s, _t in rows if not re.search(rf"\b{re.escape(i)}\b", text)]
         if missing:
-            raise ValueError(f"WO-{nnn} does not name {', '.join(missing)}: accept with --slice NAME (a proposed slice "
-                             f"with origin:), or author the order naming the items (`origin: {', '.join(missing)}`); "
-                             "nothing was changed")
+            raise ValueError(f"WO-{nnn} does not name {', '.join(missing)}. Accept with --slice NAME (a proposed slice "
+                             f"with origin:), or author the order naming the items (`origin: {', '.join(missing)}`). "
+                             "Nothing was changed")
         return _drain_dispose(home, m, route=f"WO-{nnn}")
     le = _loose_ends()
     if kind == "park":
-        raise ValueError("a park proposal is accepted with --work-order NNN: `parked:` is retired, a parked item is "
+        raise ValueError("a park proposal is accepted with --work-order NNN. `parked:` is retired: a parked item is "
                          "a parked work-order (front matter `status: parked`, `trigger: <restart trigger>`, `origin:` "
-                         "naming the items); author it first, nothing was changed")
+                         "naming the items). Author it first. Nothing was changed")
     if kind == "ask":
         st = le._state_text(f"waiting: {question or _ask_question(m)}")
         return _drain_dispose(home, m, state=st)
@@ -880,9 +880,9 @@ def _drain_cli(args) -> int:
             c = d["counts"]
             print(json.dumps(d) if args.json else
                   f"drain: {c['pending']} pending ({c['join']} join, {c['new-order']} new-order, {c['ask']} ask, "
-                  f"{c['park']} park, {c['close']} close, {c['read']} read); {len(d['written'])} written, "
-                  f"{len(d['proposed'])} rows marked proposed; {d['defaulted']} answers counted as unsure (missing or invalid)"
-                  + (f"; {len(d['unknown'])} unknown refs ignored" if d["unknown"] else ""))
+                  f"{c['park']} park, {c['close']} close, {c['read']} read). {len(d['written'])} written, "
+                  f"{len(d['proposed'])} rows marked proposed. {d['defaulted']} answers counted as unsure (missing or invalid)"
+                  + (f". {len(d['unknown'])} unknown refs ignored" if d["unknown"] else ""))
             return 0
         if act is None:
             if len(rest) == 1:
@@ -1031,8 +1031,8 @@ def match_lenses(home, wo=None, text_file=None, global_dir=None) -> dict:
 def format_lenses(d: dict) -> str:
     if d.get("off"):
         return "\n".join(["lenses are off for this repo"] + [f"problem: {p}" for p in d["problems"]])
-    out = [f"== system-one lenses (registry v{d['registry']}): {len(d['lenses'])} active lenses; "
-           f"you decide which apply to {d['work']} =="]
+    out = [f"== system-one lenses (registry v{d['registry']}): {len(d['lenses'])} active lenses. "
+           f"You decide which apply to {d['work']} =="]
     for r in d["lenses"]:
         out.append(f"{r['name']}  [{r['layer']}]  domain: {_cap(r['domain'], 120)}  "
                    f"when: {_cap(r['when'], 300)}")
@@ -1040,7 +1040,7 @@ def format_lenses(d: dict) -> str:
         out.append("no active lenses")
     for p in d["problems"]:
         out.append(f"problem: {p}")
-    out.append("note: no model is asked; read each lens's when-to-apply against the work and apply "
+    out.append("note: no model is asked. Read each lens's when-to-apply against the work and apply "
                "the ones that match.")
     return "\n".join(out)
 
@@ -1151,8 +1151,8 @@ def scope_check(home, wo: str, rng: "str | None" = None, slice_id: "str | None" 
     root = Path((_git(home, "rev-parse", "--show-toplevel") or str(home.parent)).strip())
     ranges = [rng] if rng else _default_range(root, nnn, slice_id)
     if not ranges:
-        raise ValueError(f"no range for WO-{nnn}: no branch wo-{nnn} or wo-{nnn}-sN and no main/master; "
-                         "pass --range A..B")
+        raise ValueError(f"no range for WO-{nnn}: no branch wo-{nnn} or wo-{nnn}-sN and no main/master. "
+                         "Pass --range A..B")
     files = []
     for one in ranges:
         names = _git(root, "diff", "--no-renames", "--name-only", one)
@@ -1267,7 +1267,7 @@ def _helper_cli(args) -> int:
     harness = args.harness or detect_harness()
     found = helper_model(home, harness)
     if found is None:
-        print(f"helper: no model for harness '{harness or 'unknown'}'; ask the operator which of their available "
+        print(f"helper: no model for harness '{harness or 'unknown'}'. Ask the operator which of their available "
               f"models is the cheapest, and dispatch the helper on it", file=sys.stderr)
         return 3
     print(f"helper: {found[0]} ({harness}; {found[1]})")
@@ -1389,7 +1389,7 @@ def format_drain_eval(d: dict) -> str:
 def _eval_drain_cli(args) -> int:
     try:
         if args.export and args.answers:
-            print("eval-drain: --export and --answers are two steps; give one", file=sys.stderr)
+            print("eval-drain: --export and --answers are two steps. Give one", file=sys.stderr)
             return 2
         if args.export:
             e = eval_export(args.file, _resolve_home(args.home), args.export)
@@ -1426,8 +1426,8 @@ def main(argv: "list | None" = None) -> int:
     hp = sub.add_parser("helper", help="the drain helper's model for this repo and where it came from (no model call)")
     hp.add_argument("root", nargs="?", default=".", metavar="ROOT")
     hp.add_argument("--harness", help="claude or codex (default: detected from the environment)")
-    dr = sub.add_parser("drain", help="<home> --export FILE | <home> --answers FILE: the drain by a helper (the "
-                                      "answers step is the one command that writes in the home); also: accept ID | "
+    dr = sub.add_parser("drain", help="<home> --export FILE | <home> --answers FILE: the drain by a helper. The "
+                                      "answers step is the one command that writes in the home. Also: accept ID | "
                                       "decline ID | withdraw ID | defer ID | status")
     dr.add_argument("rest", nargs=argparse.REMAINDER,
                     help="<home> --export FILE; <home> --answers FILE; accept ID --work-order NNN [--slice NAME] | "
@@ -1456,7 +1456,7 @@ def main(argv: "list | None" = None) -> int:
     sc.add_argument("--slice", help="SN: only that slice's branch wo-NNN-sN (default: the order and all its slices)")
     sc.add_argument("--json", action="store_true")
     if given and not given[0].startswith("-") and given[0] not in sub.choices:
-        print(f"system_one.py: unknown command {given[0]!r}; run system_one.py --help", file=sys.stderr)
+        print(f"system_one.py: unknown command {given[0]!r}. Run system_one.py --help", file=sys.stderr)
         return 2
     args = ap.parse_args(argv)
     if args.cmd == "helper":

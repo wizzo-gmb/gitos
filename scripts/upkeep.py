@@ -478,8 +478,8 @@ def _group_findings(live: list, c: Ctx) -> list:
                                                                  for e in ranked[1:]))
         out.append(F("conflict", "card" if winner is None else "mechanical", winner or group[0],
                      detail=f"[{key}] says different things ({', '.join(where)}) -> "
-                            + (f"{winner.where()} holds ({res['by']}" + (", while it lasts: the broader entry is kept and applies again after"
-                               if res["overlay"] else "; the others are marked superseded") + ")"
+                            + (f"{winner.where()} holds ({res['by']}" + (", while it lasts: the broader entry is kept and applies again after)"
+                               if res["overlay"] else "), and the others are marked superseded") + ""
                                if winner else "the owner decides (a protected entry is involved, or the ranks are equal)"),
                      resolution=res, copies=where))
     return out
@@ -558,7 +558,7 @@ def check_stores(stores: list, ctx: Ctx, refs: tuple, role_totals: dict, history
         elif (x := expiry(e, ctx)):
             reason = x[0]
         if reason:
-            findings.append(F("external", "card", e, detail=f"[{e.key}] {reason} -> report only; the file is not edited", reason=reason))
+            findings.append(F("external", "card", e, detail=f"[{e.key}] {reason} -> report only. The file is not edited", reason=reason))
     for role, total in sorted(role_totals.items()):
         if total > cfg["role_chars"]:
             findings.append(F("over-budget", "advisory", store=f"role:{role}", chars=total, budget=cfg["role_chars"],
@@ -742,7 +742,7 @@ def cmd_add(a: argparse.Namespace, home: Path) -> int:
     existing = all_entries(home, claude_dir, refs_dir)
     keys = {e.key: e for e in existing}
     if a.key in keys:
-        print(f"REFUSED (nothing written): [{a.key}] already exists at {keys[a.key].where()} -> one home per key; revise that entry")
+        print(f"REFUSED (nothing written): [{a.key}] already exists at {keys[a.key].where()} -> one home per key. Revise that entry")
         return 2
     near = near_keys(a.key, keys)
     for k in near:
@@ -756,8 +756,8 @@ def cmd_add(a: argparse.Namespace, home: Path) -> int:
         path = home / "RESUME.md" if a.tier == "directive" else (canary().rules_pages(home)[0] or home / "none")
     root = canary().repo_root(home.resolve())
     if root not in path.resolve().parents or not path.is_file():
-        print(f"REFUSED (nothing written): the store {path} is not an existing file of this repo (pass --store; a harness memory file "
-              f"and the global CLAUDE.md are read-only)")
+        print(f"REFUSED (nothing written): the store {path} is not an existing file of this repo. Pass --store. A harness memory file "
+              f"and the global CLAUDE.md are read-only")
         return 2
     if "settings" in path.name.lower():
         print("REFUSED (nothing written): a settings file is never opened")
@@ -768,7 +768,7 @@ def cmd_add(a: argparse.Namespace, home: Path) -> int:
     _atomic(path, insert_entry(raw, render(a.key, a.text, fields), canary()))
     if a.tier != "directive" and temporary_words(a.text) and not a.by:
         print(f"advisory: the text reads temporary ({', '.join(temporary_words(a.text))}) -> a directive with an end (working memory) "
-              f"may be the right tier; a {a.tier} entry needs evidence of lasting (the owner's word, the protected class, reaffirmation)")
+              f"may be the right tier. A {a.tier} entry needs evidence of lasting (the owner's word, the protected class, reaffirmation)")
     write_register(home, all_entries(home, claude_dir, refs_dir), today)
     print(f"OK wrote [{a.key}] to {path.relative_to(root).as_posix()}")
     return 0
@@ -1145,7 +1145,7 @@ def cmd_apply(a, home: Path, today: date) -> int:
     except Refused as e:
         print(f"REFUSED (nothing written): {e}")
         return 2
-    print(f"OK applied {len(plan['rows'])} rows in one commit {sha}; the card rows and the external stores are untouched")
+    print(f"OK applied {len(plan['rows'])} rows in one commit {sha}. The card rows and the external stores are untouched")
     return 0
 
 
@@ -1232,17 +1232,17 @@ def row_identity(r: dict) -> str:
     return f"{r['kind']}|{r['store']}|{r['line']}|{r['ref']}"
 
 
-ROW_PLAIN = {"expired": ("a note is past its date", "One note in the agents' memory is past its end or review date; you decide whether it stays."),
-             "duplicate": ("the same note is held twice", "The same note is written in more than one place in the agents' memory; you decide what happens to this copy."),
-             "conflict": ("two notes disagree", "Two notes in the agents' memory say different things; you decide which one stands."),
-             "unkeyed": ("a line reads as a rule with no name", "One line in the agents' memory reads like a rule but has no name, so it cannot be tracked; you decide whether to keep it as a named rule or remove it."),
-             "temporary": ("a standing note reads as temporary", "A standing note in the agents' memory reads as if it were temporary; you decide whether it stays."),
-             "misplaced": ("a note is in the wrong place", "A note sits in a place that should not hold it; you decide what happens to it."),
-             "external": ("a note outside this repo needs a look", "A note in the agents' own settings needs a look; nothing here edits it, so you only acknowledge it."),
-             "malformed": ("a note is written wrongly", "A note in the agents' memory is written in a way that cannot be tracked; you decide whether it stays."),
-             "migration": ("rules were given names", "Rules that had no name were given one; you only confirm you have seen them."),
-             REJECTIONS: ("suggestions were turned down", "The assistant that reviews the memory keeper turned down some of its suggestions; "
-                          "you can accept that, or ask for any of them to be raised again.")}
+ROW_PLAIN = {"expired": ("a note is past its date", "One note in the agents' memory is past its end or review date. You decide whether it stays."),
+             "duplicate": ("the same note is held twice", "The same note is written in more than one place in the agents' memory. You decide what happens to this copy."),
+             "conflict": ("two notes disagree", "Two notes in the agents' memory say different things. You decide which one stands."),
+             "unkeyed": ("a line reads as a rule with no name", "One line in the agents' memory reads like a rule but has no name, so it cannot be tracked. You decide whether to keep it as a named rule or remove it."),
+             "temporary": ("a standing note reads as temporary", "A standing note in the agents' memory reads as if it were temporary. You decide whether it stays."),
+             "misplaced": ("a note is in the wrong place", "A note sits in a place that should not hold it. You decide what happens to it."),
+             "external": ("a note outside this repo needs a look", "A note in the agents' own settings needs a look. Nothing here edits it, so you only acknowledge it."),
+             "malformed": ("a note is written wrongly", "A note in the agents' memory is written in a way that cannot be tracked. You decide whether it stays."),
+             "migration": ("rules were given names", "Rules that had no name were given one. You only confirm you have seen them."),
+             REJECTIONS: ("suggestions were turned down", "The assistant that reviews the memory keeper turned down some of its suggestions. "
+                          "You can accept that, or ask for any of them to be raised again.")}
 
 
 def row_card(r: dict, cfg: dict, note: "str | None" = None) -> tuple:
@@ -1255,14 +1255,14 @@ def row_card(r: dict, cfg: dict, note: "str | None" = None) -> tuple:
     again = f"{VETOED} the assistant that reviews your answers held the first one back: {note}. " if note else ""
     if r["kind"] == REJECTIONS:
         title = cell(f"Memory keeper: {short} ({len(r['rejected'])})")[:120]
-        body = cell(f"{again}{plain} Nothing changes if you accept; raising one again only lets the keeper suggest it afresh. Details: "
+        body = cell(f"{again}{plain} Nothing changes if you accept. Raising one again only lets the keeper suggest it afresh. Details: "
                     + "; ".join(f"{x['id']}: {x['line']} (turned down because: {x['reason']})" for x in r["rejected"]) + ".")
         labels = {f"again-{x['id']}": f"Raise it again: {x['id']} {x['line'][:60]}" for x in r["rejected"]}
         options = [f"{a}={LABELS.get(a) or labels[a]}" for a in r["answers"]]
     else:
         title = cell(f"Memory keeper: {short} ({what})")[:120]
         body = cell(f"{again}{plain} "
-                    + ("Nothing was dropped or reworded and one git revert undoes it; `seen` only acknowledges it, and each rule comes back on its own "
+                    + ("Nothing was dropped or reworded and one git revert undoes it. `seen` only acknowledges it, and each rule comes back on its own "
                        f"card at its review date ({cfg['review_days']} days)." if r["kind"] == "migration" else
                        f"Nothing changes until you pick an answer, and then only this entry ({cfg['review_days']} days is the next review if you keep it).")
                     + f" Details: {r['detail']} Where: {r['store']} line {r['line']}.")
@@ -1322,17 +1322,17 @@ def cmd_reject(a, home: Path, today: date) -> int:
         return 2
     row = next((r for r in plan["rows"] + plan["card"] if r["id"] == a.row_id), None)
     if row is None:
-        print(f"REFUSED (nothing written): no suggestion has the row id {a.row_id!r} (run `plan`; an id changes when its line does)")
+        print(f"REFUSED (nothing written): no suggestion has the row id {a.row_id!r} (run `plan`): an id changes when its line does")
         return 2
     saved = read_rejected(home)
     if any(x["id"] == row["id"] for x in saved):
-        print(f"reject: {row['id']} is already rejected; nothing written")
+        print(f"reject: {row['id']} is already rejected. Nothing written")
         return 0
     saved.append({"id": row["id"], "kind": row["kind_id"], "store": row["store"], "fp": row["fp"], "line": row["text"] or row["detail"][:160],
                   "reason": reason, "date": today.isoformat(), "seen": False})
     write_rejected(home, saved)
-    print(f"OK rejected {row['id']} ({row['kind_id']} {row['store']}:{row['line']}): it is not raised again while its line is unchanged; "
-          f"the owner sees it on the next summary card (`pass`)")
+    print(f"OK rejected {row['id']} ({row['kind_id']} {row['store']}:{row['line']}): it is not raised again while its line is unchanged. "
+          f"The owner sees it on the next summary card (`pass`)")
     return 0
 
 
@@ -1473,8 +1473,8 @@ def _post_cards(home: Path, plan: dict, today: date) -> int:
         if posted:
             _atomic(home / "upkeep" / "card.json", json.dumps({"date": today.isoformat(), "tab": tab[1] if tab else None, "cards": posted},
                                                               indent=1, sort_keys=True) + "\n", UPKEEP_IGNORE)
-    print(f"OK {len(posted)} decision cards posted (one per row), overdue reviews waiting: {len(wait)}; the owner answers each on the board, "
-          "then you read them with `upkeep.py decide` and confirm")
+    print(f"OK {len(posted)} decision cards posted (one per row), overdue reviews waiting: {len(wait)}. The owner answers each on the board. "
+          "Then read them with `upkeep.py decide` and confirm")
     return 0
 
 
@@ -1608,12 +1608,12 @@ def cmd_decide(a, home: Path, today: date) -> int:
     confirm, veto = list(getattr(a, "confirm", None) or []), getattr(a, "veto", None)
     reason = " ".join((getattr(a, "reason", None) or "").split())
     if (confirm and veto) or (veto and not reason) or (reason and not veto):
-        print("REFUSED (nothing done): --confirm and --veto are separate calls; a veto needs --reason, and --reason belongs to --veto")
+        print("REFUSED (nothing done): --confirm and --veto are separate calls. A veto needs --reason, and --reason belongs to --veto")
         return 2
     claude_dir, refs_dir = Path(a.claude_dir), Path(getattr(a, "engine_refs", None) or HERE.parent / "references")
     rec = read_record(home)
     if not rec:
-        print("decide: no card is open (upkeep/card.json is missing); run `plan --card` first")
+        print("decide: no card is open (upkeep/card.json is missing). Run `plan --card` first")
         return 2
     try:
         script, tab = board_cli(home)
@@ -1654,17 +1654,17 @@ def cmd_decide(a, home: Path, today: date) -> int:
             cards = dict(rec["cards"])
             cards[new] = cards.pop(veto, row_identity(row))
             write_record(home, cards, today, tab)
-            print(f"OK vetoed {veto}: nothing applied; the row is asked again on card {new} with the reason"
+            print(f"OK vetoed {veto}: nothing applied. The row is asked again on card {new} with the reason"
                   + ("" if not closed.returncode else f" (the old card was not closed: {(closed.stderr or closed.stdout).strip()})"))
             return 0
         if not confirm:
-            print(f"decide: {len(want)} answered cards wait for your confirmation; NOTHING is applied")
+            print(f"decide: {len(want)} answered cards wait for your confirmation. NOTHING is applied")
             for cid, row, opt in want:
                 lk = looks[cid]
                 print(f"  card {cid}  {row['kind']} [{row['ref']}]  answered {opt}  {row['store']}:{row['line']}  \"{lk['text']}\""
                       + (f"  FLAGGED: {', '.join(lk['flags'])}" if lk["flags"] else "") + (f"  PROBLEM: {lk['problem']}" if lk["problem"] else ""))
-            print("decide: read each line, then `decide --confirm <card-id>...` (`all` skips a flagged answer, which must be named one by one), "
-                  "or `decide --veto <card-id> --reason \"<why>\"` to ask the owner again")
+            print("decide: read each line, then `decide --confirm <card-id>...` (`all` skips a flagged answer, which must be named one by one). "
+                  "Or `decide --veto <card-id> --reason \"<why>\"` to ask the owner again")
             return 0
         named = [x for x in confirm if x != "all"]
         unknown = [x for x in named if x not in looks]
@@ -1675,7 +1675,7 @@ def cmd_decide(a, home: Path, today: date) -> int:
         skipped = [cid for cid, _, _ in want if "all" in confirm and cid not in chosen]
         want = [w for w in want if w[0] in chosen]
         if not want:
-            print("decide: nothing to confirm" + (f"; flagged answers are skipped by `all` ({', '.join(skipped)}): name them one by one after reading them" if skipped else ""))
+            print("decide: nothing to confirm" + (f". Flagged answers are skipped by `all` ({', '.join(skipped)}): name them one by one after reading them" if skipped else ""))
             return 1
         taken = {e.key for e in all_entries(home, claude_dir, refs_dir)} if any(opt == "key" for _, _, opt in want) else set()
         review = date.fromordinal(today.toordinal() + cfg["review_days"]).isoformat()
@@ -1686,7 +1686,7 @@ def cmd_decide(a, home: Path, today: date) -> int:
             if opt == "key" and lk["i"] is not None:            # an answer that cannot be applied is not taken: the card stays for a veto
                 item = key_item(files[lk["s"].path][0], lk["i"], lk["s"].label, today, review, taken)[0]
                 if item is None or not reads_back(item) or not RULE_BULLET_RE.match(files[lk["s"].path][0][lk["i"]]):
-                    print(f"card {cid}: `key` cannot be applied to {row['store']}:{row['line']} (not a plain rule bullet that reads back): not taken; veto it or ask again")
+                    print(f"card {cid}: `key` cannot be applied to {row['store']}:{row['line']} (not a plain rule bullet that reads back), so it is not taken. Veto it or ask again")
                     want.remove((cid, row, opt))
         saved = None
         def kept_unkeyed(row, opt):                              # `keep` on a line with no entry changes nothing: it is remembered, not edited
@@ -1730,7 +1730,7 @@ def cmd_decide(a, home: Path, today: date) -> int:
                 fp = line_fp(lines[i])
                 kept.append({"id": row_id(row["kind"], row["store"], fp), "kind": row["kind"], "store": row["store"], "fp": fp,
                              "line": " ".join(lines[i].split())[:160], "reason": f"owner kept it (card {cid})", "date": today.isoformat(), "seen": True})
-                report.append(f"{row['kind']} [{row['ref']}]: keep (remembered; not raised again until the line changes)")
+                report.append(f"{row['kind']} [{row['ref']}]: keep (remembered, and not raised again until the line changes)")
                 continue
             keyed = None
             if opt == "key":                                     # the rule's own lines (wrapped ones joined) become the one keyed line
@@ -1774,7 +1774,7 @@ def cmd_decide(a, home: Path, today: date) -> int:
             report.append(f"rejection summary not refreshed: {e}")
     print("\n".join(report + ([f"skipped by `all` (flagged: read each, then name it): {', '.join(skipped)}"] if skipped else [])
                     + [f"OK {len(claimed)} answers taken" + (f", applied in one commit {sha}" if sha else ", no store changed")
-                       + f"; {len(left)} cards still open"]))
+                       + f". {len(left)} cards still open"]))
     return 0
 
 
@@ -1913,7 +1913,7 @@ def directives_block(home: Path, role: str, claude_dir: "Path | None" = None, to
         return ""
     if not dirs:
         return ""
-    return (f"## Live directives that apply to the {role} (`upkeep.py directives --role {role}`; each is held once, in the store named)" + NL * 2
+    return (f"## Live directives that apply to the {role} (`upkeep.py directives --role {role}`: each is held once, in the store named)" + NL * 2
             + NL.join(f"- {directive_text(e)} ({e.where()})" for e in dirs) + NL)
 
 
@@ -1939,8 +1939,8 @@ def hand_on(home: Path, role: str, claude_dir: "Path | None" = None, refs_dir: "
     except Exception as e:
         return f"Memory keeper: not read ({type(e).__name__})."
     skill = HERE.parent.as_posix()
-    out = f"Memory keeper: {summary(res).removeprefix('upkeep: ')}; list them with python {skill}/scripts/upkeep.py check --role {role}."
-    out += (" Live directives that apply to you (each is held once, in its own store; python " + f"{skill}/scripts/upkeep.py directives --role {role}): "
+    out = f"Memory keeper: {summary(res).removeprefix('upkeep: ')}. List them with python {skill}/scripts/upkeep.py check --role {role}."
+    out += (" Run python " + f"{skill}/scripts/upkeep.py directives --role {role} to list the live directives that apply to you. Each is held once, in its own store. They are: "
             + "; ".join(directive_text(e) for e in dirs) + "." if dirs else " No live directive applies to you.")
     return one_line(out)
 
@@ -2029,9 +2029,9 @@ def at_rotation(home: Path, role: str, run: bool = True, claude_dir: "Path | Non
         waits = len(plan["rows"]) + len(plan["card"])
         if waits:
             skill = HERE.parent.as_posix()
-            text += (f" {waits} suggestions wait for your review ({len(plan['rows'])} edits, {len(plan['card'])} questions for the owner"
-                     + (f"; {why}" if why else "") + f"): nothing was applied or posted. List them with python {skill}/scripts/upkeep.py plan --role {role},"
-                     f" reject what is wrong with `reject <row-id> --reason <why>`, then, after your checkpoint commit, run python {skill}/scripts/upkeep.py pass --role {role}.")
+            text += (f" {waits} suggestions wait for your review ({len(plan['rows'])} edits, {len(plan['card'])} questions for the owner)"
+                     + (f" ({why})" if why else "") + f": nothing was applied or posted. List them with python {skill}/scripts/upkeep.py plan --role {role}."
+                     f" Reject what is wrong with `reject <row-id> --reason <why>`. Then, after your checkpoint commit, run python {skill}/scripts/upkeep.py pass --role {role}.")
             n = 0 if why else n
         _atomic(path, json.dumps({"since_pass": n, "at": today.isoformat()}) + "\n", "*" + NL)
         return one_line(text)
@@ -2169,7 +2169,7 @@ def migrate_plan(home: Path, claude_dir: Path, refs_dir: Path, today: date, clas
 
 
 def render_migration(mp: dict, today: date) -> str:
-    out = [f"upkeep migrate {today}: {len(mp['items'])} unkeyed rules -> keyed entries (standing, review {mp['review']}; nothing dropped or reworded)"]
+    out = [f"upkeep migrate {today}: {len(mp['items'])} unkeyed rules -> keyed entries (standing, review {mp['review']}). Nothing is dropped or reworded"]
     for it in mp["items"]:
         out.append(f"  {it['store']}:{it['line']}-{it['last']}  [{it['key']}]  {it['tier']}" + (f" (class {it['class']})" if it["class"] else "")
                    + f"  {re.sub(r'[*]+', '', it['text'])[:60]}")
@@ -2238,7 +2238,7 @@ def cmd_migrate(a, home: Path, today: date) -> int:
         return post_card(home, plan, today)
     if row:
         title, body, options, _ = row_card(row, load_config(home)[0])
-        print(f"review card (not posted; `migrate --card` posts it): {title} | {body} | options: {', '.join(options)}")
+        print(f"review card (not posted: `migrate --card` posts it): {title} | {body} | options: {', '.join(options)}")
     return 0
 
 

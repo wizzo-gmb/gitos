@@ -43,8 +43,8 @@ DEFAULT_MAX_ROTATIONS = 20
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 ULTRACODE_KEY = "ultracode"      # a row's switch beside the effort (the client setting `"ultracode": true`); as a word given for the effort it means xhigh with the switch on
 EFFORT_WORDS = (*EFFORTS, ULTRACODE_KEY)   # what a command line, the defaults file and the side settings accept for an effort; `split_ultracode` takes the word out before anything ranks it
-ULTRACODE_WORKER_RULE = ("Ultracode is on: pass both model and effort on every agent call, in a workflow or not, never inherit: a lower model at "
-                         "any effort up to high, or your model at a strictly lower effort, never above high; with the repo's model mapping on, "
+ULTRACODE_WORKER_RULE = ("Ultracode is on: pass both model and effort on every agent call, in a workflow or not, never inherit. Use a lower model at "
+                         "any effort up to high, or your model at a strictly lower effort, never above high. With the repo's model mapping on, use "
                          "only a pair that mapping uses.")
 MIN_WINDOW = 200_000
 PLAIN_WINDOW, LONG_WINDOW = 200_000, 1_000_000
@@ -103,7 +103,7 @@ def add_session_options(ap: argparse.ArgumentParser, *, who: str = "orchestrator
     ap.add_argument("--autocompact", type=parse_tokens, default=autocompact, metavar="TOKENS",
                     help=f"auto-compact window of the session: 200k to the model's context (default {tokens_text(autocompact)})")
     ap.add_argument("--effort", choices=EFFORT_WORDS, default=effort,
-                    help=f"{who} effort (default {effort}); ultracode is xhigh with ultracode on")
+                    help=f"{who} effort (default {effort}). The value ultracode is xhigh with ultracode on")
     ap.add_argument("--model", default=model, help=f"{who} model (default {model})")
     ap.add_argument("--add-dir", action="append", default=[], metavar="DIR", help="an extra directory (repeatable)")
     span = "within any 24 hours " if unit == "window" else ""        # a managed window's limit is per day, a sprint's is per run
@@ -388,12 +388,12 @@ def lead_without_worker(home: Path, model: str, effort: str) -> str:
             return ""
     except Exception:
         if model_family(model) == "haiku" and effort == EFFORTS[0]:
-            return (f"--model {model} --effort {effort}: haiku is the lowest model family and {effort} the lowest effort, so the "
-                    "lead has no worker pair (a worker on the lead's model must run at lower effort, a lower model does not exist) "
-                    "and every dispatch would be refused; raise --effort (medium or above), or use a higher model (sonnet, opus, fable)")
+            return (f"--model {model} --effort {effort}: haiku is the lowest model family and {effort} the lowest effort. So the "
+                    "lead has no worker pair. A worker on the lead's model must run at lower effort, and a lower model does not exist. "
+                    "Every dispatch would be refused. Raise --effort (medium or above), or use a higher model (sonnet, opus, fable)")
         return ""
     return (f"--model {model} --effort {effort} leaves the lead no worker pair for {', '.join(blocked)} in this repo's "  # the card
-            "model-optimization mapping, so those dispatches would be refused; raise --effort, or choose a stronger model")  # cuts at 300
+            "model-optimization mapping. Those dispatches would be refused. Raise --effort, or choose a stronger model")  # cuts at 300
 
 
 # ------------------------------------------------------------------------------------------------ preflight
@@ -429,7 +429,7 @@ def home_file(home: Path, rel: str) -> str:
 def platform_problems(platform: str = sys.platform, mode: str = "sprint mode") -> list:
     """The console-driven launch is Windows only."""
     if platform != "win32":
-        return [f"{mode} drives the session through the Windows console; other platforms are not supported yet"]
+        return [f"{mode} drives the session through the Windows console. Other platforms are not supported yet"]
     return []
 
 
@@ -437,8 +437,8 @@ def trust_problems(root: "Path | None", env, claude_json: "Path | None" = None) 
     """Claude must have been told to trust the repo root itself, else the session waits at the trust dialog."""
     ok, why = is_trusted(root, claude_json or claude_json_path(env))
     if not ok:
-        return [f"{why}: open Claude Code once in {root} itself (the repo root, not a parent folder) and accept the trust prompt "
-                "(a session would wait behind it unattended); this script never edits that file"]
+        return [f"{why}: open Claude Code once in {root} itself (the repo root, not a parent folder) and accept the trust prompt. "
+                "A session would wait behind that prompt unattended. This script never edits that file"]
     return []
 
 
@@ -600,8 +600,8 @@ def find_claude(env) -> "str | None":
 def claude_not_found(env) -> str:
     """The refusal when find_claude comes back empty: it names every place that was tried."""
     folders = ", ".join(str(f) for f in claude_known_folders(env))
-    return ("the claude executable (claude.exe) was not found on PATH, on the PATH rebuilt from the registry (Machine and User Path), "
-            f"or in the install folders {folders}")
+    return ("the claude executable (claude.exe) was not found. The search covered PATH, the PATH rebuilt from the registry (Machine and User Path) "
+            f"and the install folders {folders}")
 
 
 def claude_on_path(env, claude: "str | None") -> dict:
@@ -673,8 +673,8 @@ def hook_problem(args, env, root: "Path | None") -> str:
             folders = path_entries(path)
             where = f"looked in {len(folders)} folder{'' if len(folders) == 1 else 's'} on PATH"                 + (f", first {', '.join(folders[:2])}" if folders else "")
             return (f"the gitos hook command `{command}` in .claude/settings.json is not found on the PATH the session will get "
-                    f"({where}{'' if getattr(args, 'window', False) else '; --window adds the registry Path'}), so every hook would "
-                    "fail or go silent: re-run scaffold.py in the repo to rewrite it to the `py` launcher, or put its folder on PATH")
+                    f"({where}){'' if getattr(args, 'window', False) else '. With --window, the registry Path is added'}. So every hook would "
+                    "fail or go silent. Re-run scaffold.py in the repo to rewrite it to the `py` launcher, or put its folder on PATH")
     return ""
 
 
@@ -1248,7 +1248,7 @@ def launch_window(args, root: Path, env, *, script: Path, title: str, label: str
     try:
         pid = spawn_window(window_command(args, root, child, script, title, options, argv), root, child)
     except OSError as e:
-        print(f"{prog}: the PowerShell window could not be started ({e}); nothing was launched", file=sys.stderr)
+        print(f"{prog}: the PowerShell window could not be started ({e}). Nothing was launched", file=sys.stderr)
         return 2
     print(f"{prog}: launched PowerShell window pid {pid} for {label} in {root}", flush=True)
     return 0
@@ -1769,8 +1769,8 @@ class ManagedWindow:
         if ultracode and self.role == "orchestrator":
             scripts = HERE.as_posix()
             text += (" Ultracode is on: build each confirmed order through a workflow run from this session and start no sprint. Never edit "
-                     "code yourself: every agent that edits is a gitos-implementer (agentType) in its own worktree, which you make first with "
-                     f"python {scripts}/worktree.py new NNN and name in its brief, not with isolation worktree. If you have no Workflow tool, "
+                     "code yourself. Every agent that edits is a gitos-implementer (agentType) in its own worktree. Make that worktree first with "
+                     f"python {scripts}/worktree.py new NNN and name it in the brief of that agent. Do not use isolation worktree. If you have no Workflow tool, "
                      "dispatch those implementers with the Agent tool in the same kind of worktree and say so. In a fresh session check "
                      "RESUME.md and worktree.py status before starting a workflow, so no build runs twice.")
         if self.rotations:
@@ -1778,9 +1778,9 @@ class ManagedWindow:
                      + (", ultracode on." if ultracode else "."))
         records = compact_restore.unread_records(self.home, self.role)
         if records:          # no quote or command-shell operator character: this is a command-line argument
-            text += (" One thing comes before the resume file, whatever is said above: a window was closed without its own rotation, and the "
-                     f"record of it is {', '.join(self.rel(p) for p in records)}. Read each record before the resume file, carry what is "
-                     "missing into the resume file, read git status and the diff of each worktree it lists, then dispatch, and tell the "
+            text += (" One thing comes before the resume file, whatever is said above: a window was closed without its own rotation. The "
+                     f"record of it is {', '.join(self.rel(p) for p in records)}. Read each record before the resume file. Carry what is "
+                     "missing into the resume file, and read git status and the diff of each worktree the record lists. Then dispatch, and tell the "
                      "operator in one line.")
         proc = self.ops.launch(build_command(self.claude, self.args, sid, text, self.name, bool(self.remote_control)), self.session_env())
         self.live = proc
@@ -1830,7 +1830,7 @@ class ManagedWindow:
 
     def closed_log(self, why: str, info: dict) -> dict:
         left = info["survivors"]
-        self.log("error" if left else "note", f"closed ({why}) by {info['method']} in {info['seconds']} s; "
+        self.log("error" if left else "note", f"closed ({why}) by {info['method']} in {info['seconds']} s. "
                  + (f"{len(left)} process(es) survived: {', '.join(map(str, left))}" if left else "no process left"))
         return info
 
@@ -1929,7 +1929,7 @@ class ManagedWindow:
         if self.carded:
             return
         self.carded = True
-        self.log("note", f"not rotated: {reason}; one board card")
+        self.log("note", f"not rotated: {reason}. One board card")
         self.gate.card(f"{self.role} window not rotated",
                        f"A rotation of the {self.role} window is due and the driver does not close it: {plain_line(reason)[:400]}. The window "
                        "stays open. It closes at a later turn end once this is resolved, or exit the session and start the driver again.")
@@ -1953,7 +1953,7 @@ class ManagedWindow:
             return self.forced_close(proc, sid, reason, facts)
         except Exception as e:  # noqa: BLE001 -- the window stays
             why = f"the forced close failed ({type(e).__name__}: {e})"
-            self.note_once("error", f"{why}; the window stays open")
+            self.note_once("error", f"{why}. The window stays open")
             self.card_once(why)
             return None
 
@@ -1972,7 +1972,7 @@ class ManagedWindow:
         if not current:
             return "doubt", "no session is on record for this window (did the prompt hook run?)", None
         if compact_restore.managed_file(self.home, "UNSURE", self.role).exists():
-            return "doubt", "another session could not be told from a run inside the window, so the window's session is not known: /clear in the window settles it", None
+            return "doubt", "another session could not be told from a run inside the window, so the window's session is not known. /clear in the window settles it", None
         rec = read_record(self.pending_file)
         if rec is None:
             return "doubt", "the pending rotation cannot be read", None
@@ -2131,7 +2131,7 @@ class ManagedWindow:
     def forced_close(self, proc, sid: str, reason: str, facts: dict) -> "tuple | None":
         """6. The record is written and read back; then the close, as for a ROTATE."""
         record, read = self.write_record(facts, reason)
-        line = f"forced close: {reason}; resume file {read}; old transcript {facts['log']}; record {record}"
+        line = f"forced close: {reason}, resume file {read}, old transcript {facts['log']}, record {record}"
         if read_record(compact_restore.managed_file(self.home, "TURN", self.role)) != facts["stamp"]:
             self.log("note", f"a turn began while the record was written, nothing closed ({line})")
             return None
@@ -2158,7 +2158,7 @@ class ManagedWindow:
     def run(self) -> int:
         lock, why = take_lock(self.home, self.role, self.lock_info)
         if lock is None:
-            self.say(f"{why}; nothing was launched")
+            self.say(f"{why}. Nothing was launched")
             return 2
         try:
             with exit_signals(self.prog):
@@ -2210,7 +2210,7 @@ class ManagedWindow:
                 now = self.ops.now()
                 self.rotated_at = [t for t in self.rotated_at if now - t < 86400] + [now]
                 if len(self.rotated_at) > a.max_rotations:
-                    return self.end("stop", f"--max-rotations {a.max_rotations} within 24 hours reached; run it again to resume from the checkpoint", 1)
+                    return self.end("stop", f"--max-rotations {a.max_rotations} within 24 hours reached. Run it again to resume from the checkpoint", 1)
                 bad = self.rotation_problems() if self.rotation_problems else []
                 if bad:
                     return self.end("error", "refused at a rotation: " + "; ".join(plain_line(b) for b in bad), 1)
@@ -2218,7 +2218,7 @@ class ManagedWindow:
                 self.keeper_note = self.keeper_at_rotation()
                 proc, sid = self.launch()
                 self.log("note", f"relaunched after rotation {self.rotations}: session {sid} {effective_text(self.args, self.sources)}", sid)
-                self.say(f"rotation {self.rotations}: {plain_line(reason)[:100]}; fresh session {sid} resumes from the checkpoint")
+                self.say(f"rotation {self.rotations}: {plain_line(reason)[:100]}. Fresh session {sid} resumes from the checkpoint")
         except KeyboardInterrupt:
             if proc is not None:
                 self.close(proc, self.sessions[-1], "Ctrl-C")
@@ -2519,7 +2519,7 @@ def start_driver(home: Path, role: str, target: str = "console", pid: "int | Non
             return _result(False, role, target, f"nothing was started: {why}")
         note_target(home, role, "pid", pid)
     if not wait:
-        return _result(True, role, target, note="launched; not waited for")
+        return _result(True, role, target, note="launched. Not waited for")
     rec = wait_window(home, lock_role, True, wait, sleep, clock)
     if rec is None:
         return _result(False, role, target, f"the {role} window was started but its lock did not appear within {wait:g} s: look at "
@@ -2581,8 +2581,8 @@ def stop_driver(home: Path, role: str, target: "str | None" = None, pid: "int | 
             except OSError:
                 moving = False
             if moving:
-                return _result(False, role, chosen, f"the {role} session is mid-turn (its log is moving): `/exit` typed now may land in a dialog; "
-                               "stop it again in a moment, or force it")
+                return _result(False, role, chosen, f"the {role} session is mid-turn (its log is moving): `/exit` typed now may land in a dialog. "
+                               "Stop it again in a moment, or force it")
             why = console.send(shell, [["/exit", False], ["", True]])
             if why:
                 return _result(False, role, chosen, f"nothing was typed: {why}")
@@ -2685,6 +2685,6 @@ if __name__ == "__main__":
         sys.exit(managed_main(sys.argv[1:]))
     if sys.argv[1:2] == ["_console"]:
         sys.exit(console_helper_main(sys.argv[2:]))
-    print("gitos_supervisor.py is the core of the sprint and managed-window drivers; its commands are `defaults`, `start`, `stop`, `ping` and `targets`",
+    print("gitos_supervisor.py is the core of the sprint and managed-window drivers. Its commands are `defaults`, `start`, `stop`, `ping` and `targets`",
           file=sys.stderr)
     sys.exit(2)

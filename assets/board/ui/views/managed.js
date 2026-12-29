@@ -221,7 +221,7 @@ class ViewManaged extends HTMLElement {
     effort.value = dr.effort || "";
     const changed = () => Object.fromEntries(Object.keys(dr).filter((k) => dr[k] !== this.data.settings[k]).map((k) => [k, dr[k]]));
     return this.panel({ "data-card": "settings" }, "Settings", h("span", { class: "bp-n" }, "6 rows"),
-      row("Start the side assessor when a sprint launches", "Off: you start it here. On: a new sprint starts it if none is running.", h("span", { class: "mw-sw" }, word, h("label", { class: "st-sw" }, box, h("span")))),
+      row("Start the side assessor when a sprint starts", "Off: you start it here. On: a new sprint starts it if none is running.", h("span", { class: "mw-sw" }, word, h("label", { class: "st-sw" }, box, h("span")))),
       row("Re-send an unanswered ask after (minutes)", "The sprint keeps working meanwhile.", num("resend_min")),
       row("Turn an unanswered ask into a card for you after (minutes)", "It lands on Sprint decisions.", num("card_min")),
       row("When only orders waiting on asks remain, the sprint idles for (minutes)", "Then it stops and the open asks become cards.", num("idle_min")),
@@ -251,7 +251,7 @@ class ViewManaged extends HTMLElement {
   startCard(sprint) {
     const d = this.data;
     return this.panel({ "data-card": "start" }, "Start a window", null,
-      h("p", { class: "muted small" }, "Each window starts in a new console, or typed into a terminal you already have open (for example a VS Code terminal), named by its PID."),
+      h("p", { class: "muted small" }, "Each window starts in a new console, or typed into a terminal you already have open (for example a VS Code terminal). You name that open terminal by its PID."),
       this.startRow("side-assessor", "Side assessor", d.side.running || d.assessment_running, d.assessment_running ? "running an assessment" : "running"),     // an assessment holds the assessor's lock, as its row above shows
       this.startRow("orchestrator", "Orchestrator", d.windows.orchestrator.running),
       this.sprintStart(sprint),

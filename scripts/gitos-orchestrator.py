@@ -63,19 +63,19 @@ def start_prompt(skill_dir: Path = SKILL_DIR) -> str:
     """One line, no quote marks: the router, what this window is, the first action and the rotation rule."""
     s = Path(skill_dir).as_posix()
     return (f"/gitos resume, managed orchestrator window: started by gitos-orchestrator.py, the operator is here and types in this window. "
-            f"The gitos skill is at {s}; read {s}/SKILL.md and open as the orchestrator: read RESUME.md first and fold an unfolded "
-            f"sprint/STATE.md into it. This window rotates itself at 75 % of its compaction window after its second compaction: at the end of a turn the harness asks you for a "
-            f"one-line notice, a RESUME.md checkpoint and a rotate signal; do exactly that when asked, and never stop in the middle of a turn "
+            f"The gitos skill is at {s}. Read {s}/SKILL.md and open as the orchestrator. Read RESUME.md first and fold an unfolded "
+            f"sprint/STATE.md into it. This window rotates itself at 75 % of its compaction window after its second compaction. At the end of a turn the harness asks you for a "
+            f"one-line notice, a RESUME.md checkpoint and a rotate signal. Do exactly that when asked, and never stop in the middle of a turn "
             f"for it. Keep the role marker line as the first line of every reply.")
 
 
 def resume_prompt(rotation: int, skill_dir: Path = SKILL_DIR) -> str:
     """The prompt of a session that follows a rotation: resume from the checkpoint the session before it wrote."""
     s = Path(skill_dir).as_posix()
-    return (f"/gitos resume, managed orchestrator window, a fresh session after rotation {rotation}: the earlier session rotated at its "
-            f"context limit (75 % of the window) and checkpointed RESUME.md. The gitos skill is at {s}; read {s}/SKILL.md, then read RESUME.md first, fold an "
-            f"unfolded sprint/STATE.md into it, say in one line that this is a fresh window resumed from RESUME.md, and carry on from its "
-            f"next action. The same rotation rule holds: when the harness asks at a turn end for a notice, a checkpoint and a rotate "
+    return (f"/gitos resume, managed orchestrator window, a fresh session after rotation {rotation}. The earlier session rotated at its "
+            f"context limit (75 % of the window) and checkpointed RESUME.md. The gitos skill is at {s}. Read {s}/SKILL.md, then read RESUME.md first. Fold an "
+            f"unfolded sprint/STATE.md into it. Say in one line that this is a fresh window resumed from RESUME.md, and carry on from its "
+            f"next action. The same rotation rule holds. When the harness asks at a turn end for a notice, a checkpoint and a rotate "
             f"signal, do exactly that. Keep the role marker line as the first line of every reply.")
 
 

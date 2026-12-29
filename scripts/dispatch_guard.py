@@ -247,7 +247,7 @@ def receipt_status(value, now=None):
         return (f"its routing receipt expired {int(age - RECEIPT_TTL_SECONDS)}s ago "
                 f"(receipts last {RECEIPT_TTL_SECONDS}s)")
     if age < -RECEIPT_SKEW_SECONDS:
-        return "its routing receipt is dated in the future; the clock moved, so it is not evidence"
+        return "its routing receipt is dated in the future. The clock moved, so the receipt is not evidence"
     return None
 
 
@@ -502,15 +502,15 @@ def decide(payload, engine=None, now=None):
 
     value, reason = read_receipt(root)
     if value is None:
-        return deny(f"the tier binding is switched on here (`{BINDING_KEY}: true`) and {reason}, "
-                    f"so nothing establishes that "
-                    f"this pair is the tier this work needs - a typed pair proves a route was "
-                    f"written down, not that it was derived. Run `select`, record its "
-                    f"dispatch-ready decision with `dispatch_guard.py record`, then dispatch.")
+        return deny(f"the tier binding is switched on here (`{BINDING_KEY}: true`) and {reason}. "
+                    f"So nothing establishes that "
+                    f"this pair is the tier this work needs. A typed pair proves a route was "
+                    f"written down, not that it was derived. Run `select`. Record its "
+                    f"dispatch-ready decision with `dispatch_guard.py record`. Then dispatch.")
     stale = receipt_status(value, now)
     if stale is not None:
         return deny(f"this dispatch is not authorized: {stale}. Re-run `select` for THIS "
-                    f"dispatch and record the decision again; a receipt that outlived its "
+                    f"dispatch and record the decision again. A receipt that outlived its "
                     f"dispatch would authorize every later one, including a mis-tiered one.")
     pair = (tool_input.get("model").strip(),
             "default" if effortless else tool_input.get("effort").strip())
@@ -599,7 +599,7 @@ def ensure_hook(root, engine=None):
     try:
         widened = _restore()._widen_matcher(root, engine, EVENT, hook_entry(), (TOOL,), HOOK_MATCHERS[EVENT])
     except Exception as exc:
-        return status, f"{detail}; an older matcher was not widened ({type(exc).__name__})"
+        return status, f"{detail}. An older matcher was not widened ({type(exc).__name__})"
     return ("appended", f"matcher widened to {HOOK_MATCHERS[EVENT]}") if widened else (status, detail)
 
 
@@ -615,7 +615,7 @@ def receipt_from_select(decision, uses=1):
         raise ValueError("a select decision must be a JSON object")
     status = decision.get("status")
     if status != "dispatch-ready":
-        raise ValueError(f"select returned {status!r}; only a dispatch-ready decision "
+        raise ValueError(f"select returned {status!r}. Only a dispatch-ready decision "
                          f"authorizes a dispatch")
     requested = decision.get("requested")
     if not isinstance(requested, dict) or not isinstance(requested.get("model"), str) \
@@ -637,10 +637,10 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="Dispatch-boundary tier gate (Claude only).")
     parser.add_argument("command", choices=("hook", "record", "show", "install", "install-user"))
     parser.add_argument("root", nargs="?", default=".")
-    parser.add_argument("--select", help="a `select` decision JSON file, or - for stdin; "
-                                        "only a dispatch-ready decision authorizes a dispatch")
+    parser.add_argument("--select", help="a `select` decision JSON file, or - for stdin. "
+                                        "Only a dispatch-ready decision authorizes a dispatch")
     parser.add_argument("--uses", type=int, default=1,
-                        help="dispatches this receipt authorizes (default 1; receipts are "
+                        help="dispatches this receipt authorizes (default 1, because receipts are "
                              "single-use by design)")
     # Intermixed, so the repo may come before or after `--select`: plain parsing binds the
     # optional positional at the first gap and rejects a root that follows an option.

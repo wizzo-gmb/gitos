@@ -218,8 +218,8 @@ def convert(home: Path, path: Path, nnn: str, s1_name: "str | None" = None):
         if i in heads and cur and cur.startswith("## Slices"):
             in_slices.append(i)
     if len(in_slices) > 1:
-        raise SliceError(f"{path.name} has {len(in_slices)} slice sections; split it by hand into the folder form "
-                         f"(or run ledger_migrate.py); nothing was changed")
+        raise SliceError(f"{path.name} has {len(in_slices)} slice sections. Split it by hand into the folder form "
+                         f"(or run ledger_migrate.py). Nothing was changed")
     if in_slices:
         i = in_slices[0]
         end = _section(lines, i, "### ")
@@ -231,8 +231,8 @@ def convert(home: Path, path: Path, nnn: str, s1_name: "str | None" = None):
     else:
         i = next((k for k, ln in enumerate(lines) if ln.startswith(SCOPE_HEADINGS)), None)
         if i is None:
-            raise SliceError(f"{path.name} has no slice section and no '## Proposed fix scope' to become S1; "
-                             f"nothing was changed")
+            raise SliceError(f"{path.name} has no slice section and no '## Proposed fix scope' to become S1. "
+                             f"Nothing was changed")
         end = _section(lines, i, "## ")
         title = re.sub(r"^WO-?\d{3}\s*[—–-]+\s*", "", next((ln[2:].strip() for ln in lines if ln.startswith("# ")),
                                                            "scope"))
@@ -246,7 +246,7 @@ def convert(home: Path, path: Path, nnn: str, s1_name: "str | None" = None):
         name = _slug(title)
     folder = path.parent / f"WO-{nnn}"
     if folder.exists():
-        raise SliceError(f"{_rel(home, folder)} already exists beside the single-file order; nothing was changed")
+        raise SliceError(f"{_rel(home, folder)} already exists beside the single-file order. Nothing was changed")
     folder.mkdir(parents=True)
     dest = folder / "order.md"
     top = (_git(path.parent, "rev-parse", "--show-toplevel") or "").strip()
@@ -259,7 +259,7 @@ def convert(home: Path, path: Path, nnn: str, s1_name: "str | None" = None):
     sl = folder / "slices" / f"S1-{name}.md"
     _write(sl, _slice_text(1, title, "ready", body))
     note = ("converted " + path.name + " -> " + _rel(home, dest) + (" (git mv)" if moved else " (plain move: not tracked)")
-            + f"; S1-{name} is `ready`, named from {source} (set it by hand if the work has started)")
+            + f". S1-{name} is `ready`, named from {source} (set it by hand if the work has started)")
     return folder, sl, note
 
 
@@ -271,14 +271,14 @@ def slice_add(home: Path, wo: str, name: str, depends_on=(), origin: str = "", s
         raise SliceError(f"--s1-name '{s1_name}' must be lower-case letters, digits and hyphens")
     marker = _slice_marker(home)
     if marker:
-        raise SliceError(f"this is an implementer's worktree (slice {marker}): `slice add` is the orchestrator's; "
-                         f"nothing was changed")
+        raise SliceError(f"this is an implementer's worktree (slice {marker}): `slice add` is the orchestrator's. "
+                         f"Nothing was changed")
     found = find_order(home, nnn)
     if not found:
-        raise SliceError(f"no work-order {nnn} under {home / 'work-orders'}; nothing was changed")
+        raise SliceError(f"no work-order {nnn} under {home / 'work-orders'}. Nothing was changed")
     path, resolved, is_folder = found
     if resolved:
-        raise SliceError(f"WO-{nnn} is resolved: a slice is added to an open order; nothing was changed")
+        raise SliceError(f"WO-{nnn} is resolved: a slice is added to an open order. Nothing was changed")
     for d in depends_on:
         if not SLICE_ID_RE.match(d):
             raise SliceError(f"depends-on '{d}' is not a slice id (WO-NNN/SN)")
@@ -292,11 +292,11 @@ def slice_add(home: Path, wo: str, name: str, depends_on=(), origin: str = "", s
         limit = _load_index().ORDER_MAX_LINES
         if lines > limit:
             raise SliceError(f"WO-{nnn}'s order.md is {lines} lines, over the {limit}-line limit: trim it (move detail "
-                             f"into the slices) or author a new order; nothing was added")
+                             f"into the slices) or author a new order. Nothing was added")
     existing = list_slices(folder)
     num = max((slice_key(n)[0] for n, _p, _m in existing), default=0) + 1
     if any(re.sub(rf"^S{SLICE_NO}-", "", p.stem) == name for _n, p, _m in existing):
-        raise SliceError(f"WO-{nnn} already has a slice named '{name}'; nothing was added")
+        raise SliceError(f"WO-{nnn} already has a slice named '{name}'. Nothing was added")
     dest = folder / "slices" / f"S{num}-{name}.md"
     _write(dest, _slice_text(num, name.replace("-", " "), "proposed", "", tuple(depends_on), origin))
     top = (_git(folder, "rev-parse", "--show-toplevel") or "").strip()
@@ -409,7 +409,7 @@ def slice_brief(home: Path, sid: str):
            "Read this, then work. Open any other file only by the path given here, and only when you need it.",
            f"Edit only your slice file ({_rel(home, path)}): its notes, and its status from in-progress to "
            "implemented. Never edit order.md, another slice file or INDEX.md, and never set a status "
-           "to landed or dropped; the orchestrator does.",
+           "to landed or dropped. The orchestrator does that.",
            "", f"## order.md ({_rel(home, folder / 'order.md')})", "", _read(folder / "order.md").strip(), "",
            f"## Your slice ({_rel(home, path)})", "", _read(path).strip(), ""]
     deps = meta.get("depends_on") or []

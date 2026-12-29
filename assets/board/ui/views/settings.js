@@ -84,7 +84,7 @@ class Section {
 
 class Lenses extends Section {
   constructor() {
-    super("lenses", { title: "Lenses", hint: "A lens is extra guidance a role reads before it works. Only the lenses switched on here are read.", note: "A switch changes only this repo's lens list; your global library is never edited. Use in this repo copies a global lens into this repo." });
+    super("lenses", { title: "Lenses", hint: "A lens is extra guidance a role reads before it works. Only the lenses switched on here are read.", note: "A switch changes only this repo's lens list. Your global library is never edited. Use in this repo copies a global lens into this repo." });
   }
   fresh() {
     const d = this.data, on = {};
@@ -107,13 +107,13 @@ class Lenses extends Section {
     const repo = keys("repo"), glob = keys("global");
     const globalRow = (k) => {
       const name = k.slice(7);
-      if (mine.has(name)) return row(name, "global library; this repo has its own copy, which is the one used", h("span", { class: "st-tag" }, "in this repo"));
+      if (mine.has(name)) return row(name, "global library (this repo has its own copy, which is the one used)", h("span", { class: "st-tag" }, "in this repo"));
       const use = h("button", { class: "btn sm", type: "button", "aria-pressed": String(!!d.imports[name]), title: "Copy this lens into this repo's agents folder", onclick: () => { d.imports[name] = !d.imports[name]; this.draw(); } }, d.imports[name] ? "Will copy on save" : "Use in this repo");
       return row(name, "global library", h("span", { class: "st-model" }, use, sw(d.on[k], (v) => { d.on[k] = v; this.draw(); }, name + " (global)")));
     };
     const kids = [row("Lenses on", "Off means no role reads any lens in this repo.", sw(d.enabled, (v) => { d.enabled = v; this.draw(); }, "Lenses on"))];
     kids.push(h("h3", { class: "st-h" }, "This repo", h("span", { class: "st-src" }, repo.length + (repo.length === 1 ? " lens" : " lenses"))));
-    kids.push(repo.length ? repo.map((k) => row(k.slice(5), "this repo", sw(d.on[k], (v) => { d.on[k] = v; this.draw(); }, k.slice(5)))) : h("p", { class: "muted small" }, "None yet. Add a .md file to this repo's agents folder, or copy one from the global library with Use in this repo."));
+    kids.push(repo.length ? repo.map((k) => row(k.slice(5), "this repo", sw(d.on[k], (v) => { d.on[k] = v; this.draw(); }, k.slice(5)))) : h("p", { class: "muted small" }, "None yet. Add a .md file to this repo's agents folder, or copy a global one with Use in this repo."));
     kids.push(h("h3", { class: "st-h" }, "Global library", h("span", { class: "st-src" }, this.data.global_dir || "")), this.machineNote("global_dir"));
     kids.push(glob.length ? glob.map(globalRow) : h("p", { class: "muted small" }, this.data.global_found === false ? "No global lens library was found at that folder." : "The global library holds no lenses."));
     return h("div", null, kids);
@@ -212,7 +212,7 @@ class Models extends Section {
         let tag = null, note = null, cells;
         if (lead && info && seen) {
           tag = h("span", { class: "st-pill", title: "Reported by Claude Code at " + seen.at + ". The lead changes when you change the model or effort in Claude Code." }, "seen");
-          note = "reported by Claude Code, " + seenAt(seen.at) + (info.judged.reported ? "" : "; not a model the rule knows, so it goes by the recorded " + info.recorded.model + "/" + info.recorded.effort);
+          note = "reported by Claude Code, " + seenAt(seen.at) + (info.judged.reported ? "" : ". The rule does not know that model, so it goes by the recorded " + info.recorded.model + "/" + info.recorded.effort);
           cells = [h("span", { class: "st-fixed" }, seen.model), h("span", { class: "st-fixed" }, seen.effort || "not reported")];
         } else if (lead && info) {
           tag = h("span", { class: "st-pill off", title: "Written in this repo's file. Claude Code's own report replaces it after the next dispatch." }, "set by hand");
@@ -229,7 +229,7 @@ class Models extends Section {
         }
         const used = tiers(n).map((x) => TIER_USE[x] || x).join("; ") || (lead ? "the lead session itself" : "no tier uses it");
         return h("tr", { "data-choice": n }, h("td", null, n, tag), h("td", { class: "muted" }, used, note ? h("small", { class: "st-why", style: { display: "block" } }, note) : null,
-            tiers(n).map((x) => [x, this.localEndpoint(x)]).filter(([, e]) => e).map(([x, e]) => h("span", { class: "st-pill", "data-local-tier": x, title: "This repo's local mode is default-local: orders at the " + x + " tier run on the local model, on the first endpoint that takes the tier (a later one when that one is full or does not answer). Set on the Local model card." }, "→ local: " + e.model))),
+            tiers(n).map((x) => [x, this.localEndpoint(x)]).filter(([, e]) => e).map(([x, e]) => h("span", { class: "st-pill", "data-local-tier": x, title: "This repo's local mode is default-local: orders at the " + x + " tier run on the local model. They go to the first endpoint that takes the tier (a later one when that one is full or does not answer). Set on the Local model card." }, "→ local: " + e.model))),
           h("td", null, cells[0]), h("td", null, cells[1]));
       })));
     kids.push(h("div", { class: "st-scroll" }, table));
@@ -342,7 +342,7 @@ class Local extends Section {
     if (this.data.problem) kids.push(h("div", { class: "st-err" }, icon("alert"), h("span", null, this.data.problem)));
     kids.push(this.epBlock());                                 /* the endpoints first, right under the switch */
     if (d.enabled) kids.push(this.runBlock(),
-      row("This repo", "inherit uses the local model only when you ask; default-local sends orders at or below an endpoint's highest tier; off never does.", sel(LOCAL_MODES.map((x) => x[1]), LOCAL_MODES.find((x) => x[0] === d.mode)[1], (v) => this.edit(() => { d.mode = LOCAL_MODES.find((x) => x[1] === v)[0]; }), "This repo's mode")));
+      row("This repo", "inherit uses the local model only when you ask, default-local sends orders at or below an endpoint's highest tier, and off never does.", sel(LOCAL_MODES.map((x) => x[1]), LOCAL_MODES.find((x) => x[0] === d.mode)[1], (v) => this.edit(() => { d.mode = LOCAL_MODES.find((x) => x[1] === v)[0]; }), "This repo's mode")));
     this.drawRuns();
     kids.push(this.runsBox, this.logBox);
     return h("div", null, kids);
@@ -488,7 +488,7 @@ class Local extends Section {
   }
   async epRemove(name) {
     if (this.busy) return;
-    if (!confirm(`Remove endpoint ${name}? The machine file loses it and its key; every other endpoint stays.`)) return;   /* asked once, in the page */
+    if (!confirm(`Remove endpoint ${name}? The machine file loses it and its key. Every other endpoint stays.`)) return;   /* asked once, in the page */
     const r = await api("POST", "local", { expect: this.version, endpoint_remove: name }, this.scope);
     if (r.ok) {
       this.keepDraft(() => this.take(r.json));
@@ -582,7 +582,7 @@ class Local extends Section {
       f.isNew ? cell(f.first ? "Name (the first server is default)" : "Name", nameBox, " st-wide") : null,
       cell("Server URL", inp("base_url", "Server URL", { placeholder: "http://host:port" })),
       h("div", { class: "st-cell" }, h("span", null, "API key"), h("span", { class: "st-keyrow" }, keyBox, removeBtn)),
-      h("div", { class: "st-cell" }, h("span", null, "Model"), h("span", { class: "st-keyrow" }, inp("model", "Model", { placeholder: "model name; Test lists them" }), models)),
+      h("div", { class: "st-cell" }, h("span", null, "Model"), h("span", { class: "st-keyrow" }, inp("model", "Model", { placeholder: "model name (Test lists them)" }), models)),
       h("div", { class: "st-cell" }, h("span", null, "Thinking"), h("span", { class: "st-keyrow" }, pick("thinking", "Thinking", [...THINKING, CUSTOM]),
         f.fields.thinking === CUSTOM ? inp("tokens", "Thinking tokens", { inputmode: "numeric", placeholder: "tokens" }) : null)),
       cell("Highest tier", pick("max_tier", "Highest tier", ["light", "standard"])),
@@ -845,7 +845,7 @@ const when = (iso) => { const d = new Date(iso); return isNaN(d) ? "" : d.toLoca
 
 class Cleanup extends Section {
   constructor() {
-    super("cleanup", { title: "Context cleanup", hint: "Trim what loads into every window's system prompt. Nothing is ticked; unticked is kept. Changes take effect in the next window (a managed window picks them up at its next rotation).", note: "Preview shows a dry run first, then raises an approval card." });
+    super("cleanup", { title: "Context cleanup", hint: "Trim what loads into every window's system prompt. Nothing is ticked, and unticked is kept. Changes take effect in the next window (a managed window picks them up at its next rotation).", note: "Preview shows a dry run first, then raises an approval card." });
     this.dry = null; this.result = null;
     this.save.textContent = "Preview";
   }
@@ -926,7 +926,7 @@ class Cleanup extends Section {
           h("td", null, s.calls > 0 ? ev("in use", "In use: not proposed. Tick it only to force it off.") : ev("no calls", "No calls in the session logs")));
       }))))
       : h("p", { class: "muted" }, "No live MCP server was found."));
-    kids.push(h("h3", { class: "st-h" }, "claude.ai sync"), h("p", { class: "muted small" }, "Skills and plugins you synced from claude.ai load into every window. Turning sync off stops that in this repo only; it is kept in this repo's local settings. A last resort: hide single items above first."));
+    kids.push(h("h3", { class: "st-h" }, "claude.ai sync"), h("p", { class: "muted small" }, "Skills and plugins you synced from claude.ai load into every window. Turning sync off stops that in this repo only. The setting is kept in this repo's local settings. A last resort: hide single items above first."));
     for (const [k, label] of [["skills", "claude.ai skills"], ["plugins", "claude.ai plugins"]]) {
       const s = d.sync[k];
       kids.push(row(label, "now " + (s.on ? "loading" : "off") + (s.state ? " · " + s.state : ""),
@@ -971,7 +971,7 @@ class Readonly extends Section {
     const code = (x) => h("code", null, x);
     const kids = [row("Board address", "board/board.json · change by hand, then restart the board", b.error ? h("span", { class: "muted" }, b.error) : code(b.host + ":" + b.port))];
     kids.push(this.machineNote("board"));
-    if (b.docker) kids.push(h("div", { class: "st-err" }, icon("alert"), h("span", null, h("b", null, "Docker is present: "), "a container can reach a board on 127.0.0.1 through its host gateway. Set \"host\": \"127.0.0.2\" in board/board.json and restart the board.")));
+    if (b.docker) kids.push(h("div", { class: "st-err" }, icon("alert"), h("span", null, h("b", null, "Docker is present: "), "a container can reach a board on 127.0.0.1 through its host gateway. Set \"host\": \"127.0.0.2\" in board/board.json. Then restart the board.")));
     kids.push(row("Federation id", "minted when federation is turned on", fed.error ? h("span", { class: "muted" }, fed.error) : code(fed.id || "none (not federated)")));
     kids.push(row("Model catalog", "the evidence behind the model mapping", cat.error ? h("span", { class: "muted" }, cat.error) : h("span", { class: "st-ro-text", title: cat.source || "" }, (cat.source || "no evidence recorded").split(" — ")[0].slice(0, 160), cat.models?.length ? " · models: " + cat.models.join(", ") : "")));
     kids.push(row("Session record", "model-optimization-session.json · changes every session", s.error ? h("span", { class: "muted" }, s.error)

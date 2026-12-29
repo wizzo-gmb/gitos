@@ -147,7 +147,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import NamedTuple
 
-BOARD_VERSION = 66
+BOARD_VERSION = 68
 DEFAULT_HOST = "127.0.0.1"
 PORT_LO, PORT_HI = 8800, 8999
 BASE_TABS = ("decisions",)
@@ -216,16 +216,16 @@ def sprint_board_dir() -> "Path | None":
     home = os.environ.get("GITOS_SPRINT_HOME", "")
     if not SPRINT_ID_RE.fullmatch(sid) or sid in SPRINT_RESERVED_IDS or not home:
         return None
-    fix = "set GITOS_SPRINT_HOME to the main checkout's .gitos home that holds a board (or unset it outside a sprint)"
+    fix = "Set GITOS_SPRINT_HOME to the main checkout's .gitos home that holds a board (or unset it outside a sprint)"
     if not Path(home).is_dir():
-        raise BoardError(f"GITOS_SPRINT_HOME {home} is not a folder; {fix}")
+        raise BoardError(f"GITOS_SPRINT_HOME {home} is not a folder. {fix}")
     try:
         r = route(home)
     except BoardError as e:
-        raise BoardError(f"GITOS_SPRINT_HOME {home} has an unusable board route ({e}); {fix}")
+        raise BoardError(f"GITOS_SPRINT_HOME {home} has an unusable board route ({e}). {fix}")
     target = Path(r["board"]) if r else Path(home) / "board"
     if not (target / "board.json").is_file():
-        raise BoardError(f"GITOS_SPRINT_HOME {home} has no board (no {target / 'board.json'}); {fix}")
+        raise BoardError(f"GITOS_SPRINT_HOME {home} has no board (no {target / 'board.json'}). {fix}")
     return target
 
 
@@ -242,7 +242,7 @@ def _os_lock(fd: int, deadline: float) -> None:
             return
         except OSError:
             if time.time() > deadline:
-                raise BoardError("the board's files are busy (data/.lock held); try again")
+                raise BoardError("the board's files are busy (data/.lock held). Try again")
             time.sleep(0.02)
 
 
@@ -340,8 +340,8 @@ def docker_warning(cfg: dict) -> "str | None":
     """The `ensure` warning: board.json states no `host`, so this board listens on 127.0.0.1, and Docker is here, so a container
     can read the page (token included) and answer. None when `host` is stated (127.0.0.1 too) or there is no Docker."""
     if "host" not in cfg and docker_present():
-        return ("board: warning: Docker is present and this board listens on 127.0.0.1, which a container reaches through "
-                f'its host gateway; set "host": "127.0.0.2" in {CONFIG} and restart the board')
+        return ("board: warning: Docker is present and this board listens on 127.0.0.1. A container reaches that address "
+                f'through its host gateway. Set "host": "127.0.0.2" in {CONFIG}. Then restart the board')
     return None
 
 
@@ -385,7 +385,7 @@ def load_config() -> dict:
     try:
         cfg = json.loads(CONFIG.read_text(encoding="utf-8"))
     except (OSError, ValueError) as e:
-        raise BoardError(f"{CONFIG} is missing or unreadable ({type(e).__name__}); scaffold or upgrade builds it")
+        raise BoardError(f"{CONFIG} is missing or unreadable ({type(e).__name__}). The scaffold or an upgrade builds it")
     if not isinstance(cfg, dict) or not isinstance(cfg.get("port"), int) or not 1024 <= cfg["port"] <= 65535 \
             or not isinstance(cfg.get("board_id"), str) or not cfg["board_id"]:
         raise BoardError(f"{CONFIG} needs an integer `port` (1024-65535) and a `board_id`")
@@ -621,13 +621,13 @@ def load_cards(problems: list, tab_set: "tuple | None" = None) -> list:
             try:
                 c = json.loads(p.read_text(encoding="utf-8"))
             except (ValueError, OSError, UnicodeDecodeError):
-                problems.append(f"card file {p.name} is not readable JSON; ignored")
+                problems.append(f"card file {p.name} is not readable JSON (ignored)")
                 continue
             why = card_problem(c, p.name, tab_set)
             if why is None and c["id"] in seen:
                 why = "a duplicate id"
             if why:
-                problems.append(f"card file {p.name}: {why}; ignored")
+                problems.append(f"card file {p.name}: {why} (ignored)")
                 continue
             seen.add(c["id"])
             c["card_hash"] = content_hash(c)
@@ -882,7 +882,7 @@ def action_line(a: dict) -> str:
         return f"{a['id']}  " + (f"[{a['tab']}] " if a.get("tab") else "") + f"proposal {a['order']}  {what}  (saw state {a['version'] or '-'})  {a['at']}"
     what = {"severity": f"severity -> {v}", "park": f"park until: {v}", "note": f"note: {v}", "accept": "accept (the owner accepts the landed work)",
             "send-back": f"send back: {v}"}.get(a["kind"], a["kind"])
-    seen = f"saw state {a['hash'] or '-'} at {a['version'] or '-'}" + ("; the order had changed since" if a["stale"] else "")
+    seen = f"saw state {a['hash'] or '-'} at {a['version'] or '-'}" + (", and the order had changed since" if a["stale"] else "")
     return f"{a['id']}  " + (f"[{a['tab']}] " if a.get("tab") else "") + f"WO-{a['order']}  {what}  ({seen})  {a['at']}"
 
 
@@ -890,7 +890,7 @@ def need_tab(tab: "str | None", cmd: str) -> None:
     """On a hub every action belongs to one repo's tab (the hub's own home is `--tab decisions`): without one the command would
     close or mark another repo's action."""
     if tab is None and routes():
-        raise BoardError(f"{cmd} on a hub needs --tab T (the repo's tab; the hub's own home is --tab {BASE_TABS[0]})")
+        raise BoardError(f"{cmd} on a hub needs --tab T (the repo's tab, and --tab {BASE_TABS[0]} is the hub's own home)")
 
 
 def cmd_actions(rest: list, tab: "str | None" = None) -> int:
@@ -949,8 +949,8 @@ def opening_warning(title: str, body: str) -> str:
     """One line when the first OPENING_CHARS of the title and body hold more than OPENING_MAX_IDS identifiers (work-order and
     ruling ids, hex runs, file names, paths), else "". The card is still written: this only tells the writer."""
     n = len(OPENING_ID_RE.findall(f"{title} {body}"[:OPENING_CHARS]))
-    return (f"warning: this card opens with {n} identifiers (ids, hashes, file names): open the title and body with one plain "
-            "sentence of what changes for the owner, and keep ids and file names in --where / --tech "
+    return (f"warning: this card opens with {n} identifiers (ids, hashes, file names). Open the title and body with one plain "
+            "sentence of what changes for the owner. Keep ids and file names in --where / --tech "
             "(owner-board.md, The agent's side)") if n > OPENING_MAX_IDS else ""
 
 
@@ -1007,7 +1007,7 @@ def store_bytes(sub: str, src: str) -> tuple:
     try:
         data.decode("utf-8")
     except UnicodeDecodeError:
-        raise BoardError(f"{src} is not UTF-8 text; the card could not show exactly the bytes it binds")
+        raise BoardError(f"{src} is not UTF-8 text. The card could not show exactly the bytes it binds")
     sha = hashlib.sha256(data).hexdigest()
     ext = Path(src).suffix.lstrip(".")
     ext = ext if re.fullmatch(r"[A-Za-z0-9]{1,10}", ext) else "bin"
@@ -1617,7 +1617,7 @@ def run_providers(home: "Path | None" = None, halt: "threading.Event | None" = N
             continue
         if n in prev:
             ext[n] = prev[n]
-        errors.append({"section": "provider", "ref": n, "error": clean(f"{why}" + ("; showing its last good output" if n in prev else ""))[:300]})
+        errors.append({"section": "provider", "ref": n, "error": clean(f"{why}" + (" (showing its last good output)" if n in prev else ""))[:300]})
     PROVIDERS.update(ext=ext, errors=errors, n=PROVIDERS["n"] + 1)
 
 
@@ -2710,7 +2710,7 @@ def settings_save_lenses(body: dict, client: dict, rp: "Repo") -> dict:
     home = str(rp.home)               # L35 (WO-195): the same home the lenses read is given
     cur, version = settings_raw("lenses", rp)
     if body.get("expect") != version:
-        raise SettingsRefused(409, "lenses changed since you opened them; nothing was saved", current=settings_read("lenses", rp))
+        raise SettingsRefused(409, "lenses changed since you opened them. Nothing was saved", current=settings_read("lenses", rp))
     enabled, lenses, imports = body.get("enabled"), body.get("lenses", {}), body.get("import", [])
     if (enabled is not None and not isinstance(enabled, bool)) or not isinstance(lenses, dict):
         raise SettingsRefused(400, "enabled must be true or false and lenses an object of lens: on/off")
@@ -2755,7 +2755,7 @@ def settings_save_models(body: dict, client: dict, rp: "Repo") -> dict:
     root = str(rp.root)
     cur, version = settings_raw("models", rp)
     if body.get("expect") != version:
-        raise SettingsRefused(409, "model optimization changed since you opened it; nothing was saved", current=settings_read("models", rp))
+        raise SettingsRefused(409, "model optimization changed since you opened it. Nothing was saved", current=settings_read("models", rp))
     enabled, harness, choices = body.get("enabled"), body.get("harness"), body.get("choices", {})
     if enabled is not None and not isinstance(enabled, bool):
         raise SettingsRefused(400, "enabled must be true or false")
@@ -2877,7 +2877,7 @@ def settings_save_local(body: dict, client: dict, rp: "Repo") -> dict:
         raise SettingsRefused(400, "action is test or stop, or none for a save")
     cur, version = settings_raw("local", rp)
     if body.get("expect") != version:
-        raise SettingsRefused(409, "the local model settings changed since you opened them; nothing was saved", current=settings_read("local", rp))
+        raise SettingsRefused(409, "the local model settings changed since you opened them. Nothing was saved", current=settings_read("local", rp))
     if "endpoint" in body or "endpoint_remove" in body:
         return settings_save_endpoint(body, client, rp, cur)   # WO-255: one endpoint of the pool, added, edited or removed
     extra = set(body) - set(LOCAL_MACHINE) - {"expect", "mode", "clear_key"}
@@ -2885,7 +2885,7 @@ def settings_save_local(body: dict, client: dict, rp: "Repo") -> dict:
         raise SettingsRefused(400, "not a local model setting: " + ", ".join(sorted(clean(k)[:40] for k in extra)))
     key = body.get("api_key")
     if key is not None and (not isinstance(key, str) or not key.strip()):
-        raise SettingsRefused(400, "api_key is a non-empty token; to remove the key use clear_key")
+        raise SettingsRefused(400, "api_key is a non-empty token. To remove the key, use clear_key")
     key = key.strip() if key else None
     clear = body.get("clear_key")
     if clear is not None and clear is not True:
@@ -2971,7 +2971,7 @@ def settings_save_endpoint(body: dict, client: dict, rp: "Repo", cur: dict) -> d
         raise SettingsRefused(400, "set carries endpoint keys, the key itself excepted: " + ", ".join(k for k in LOCAL_ENDPOINT_KEYS if k != "api_key"))
     key = spec.get("api_key")
     if key is not None and (not isinstance(key, str) or not key.strip()):
-        raise SettingsRefused(400, "api_key is a non-empty token; to run keyless use clear_key")
+        raise SettingsRefused(400, "api_key is a non-empty token. To run keyless, use clear_key")
     key = key.strip() if key else None
     clear = spec.get("clear_key")
     if clear is not None and clear is not True:
@@ -3148,7 +3148,7 @@ def settings_save_sessions(body: dict, client: dict, rp: "Repo") -> dict:
     own preflight on every row and writes only when nothing is refused; a refusal comes back with the driver's sentences."""
     cur, version = settings_raw("sessions", rp)
     if body.get("expect") != version:
-        raise SettingsRefused(409, "the managed-session defaults changed since you opened them; nothing was saved", current=settings_read("sessions", rp))
+        raise SettingsRefused(409, "the managed-session defaults changed since you opened them. Nothing was saved", current=settings_read("sessions", rp))
     rows = body.get("rows")
     if not isinstance(rows, dict) or not rows:
         raise SettingsRefused(400, "rows must name the roles that changed")
@@ -3203,7 +3203,7 @@ def settings_save_windows(body: dict, client: dict, rp: "Repo") -> dict:
     script refuses a window that is not running and the refusal is shown; a done action leaves one audit line."""
     cur, version = settings_raw("windows", rp)
     if body.get("expect") != version:
-        raise SettingsRefused(409, "the managed windows changed since you opened them; nothing was done", current=settings_read("windows", rp))
+        raise SettingsRefused(409, "the managed windows changed since you opened them. Nothing was done", current=settings_read("windows", rp))
     role, action = body.get("role"), body.get("action")
     if role not in WINDOW_ROLES or action not in WINDOW_ACTIONS:
         raise SettingsRefused(400, "role is orchestrator or assessor, action is rotate, quiet or wake")
@@ -3326,7 +3326,7 @@ def settings_save_managed(body: dict, client: dict, rp: "Repo") -> dict:
     version first; the work is the owning script's. A done click leaves one audit line."""
     cur, version = settings_raw("managed", rp)
     if body.get("expect") != version:
-        raise SettingsRefused(409, "the managed page changed since you opened it; nothing was done", current=settings_read("managed", rp))
+        raise SettingsRefused(409, "the managed page changed since you opened it. Nothing was done", current=settings_read("managed", rp))
     action, role = body.get("action"), body.get("role")
     if action not in MANAGED_ACTIONS:
         raise SettingsRefused(400, "action is start, stop, ping, reframe, assess or settings")
@@ -3337,9 +3337,9 @@ def settings_save_managed(body: dict, client: dict, rp: "Repo") -> dict:
     if action == "start":
         target, pid = body.get("target", "console"), body.get("pid")
         if role not in MANAGED_ROLES or target not in MANAGED_TARGETS:
-            raise SettingsRefused(400, "role is side-assessor, orchestrator or sprint; target is console or pid")
+            raise SettingsRefused(400, "role is side-assessor, orchestrator or sprint, and target is console or pid")
         if running[role] and role != "sprint":
-            raise SettingsRefused(409, "that window is running; stop it on its row first")
+            raise SettingsRefused(409, "that window is running. Stop it on its row first")
         args = ["start", role, "--target", target, "--wait", "0" if role == "sprint" else SUPERVISOR_WAIT]   # a sprint writes no lock to wait for
         if target == "pid":
             if not isinstance(pid, int) or isinstance(pid, bool) or not PID_MIN <= pid <= PID_MAX:
@@ -3371,7 +3371,7 @@ def settings_save_managed(body: dict, client: dict, rp: "Repo") -> dict:
         if cur["sprints_live"]:
             raise SettingsRefused(409, "a sprint is running: an assessment reads a moving repo, so run it after the sprint stops")
         if cur["assessment_running"] or cur["side"]["running"]:
-            raise SettingsRefused(409, "an assessor window is already running; stop it first")
+            raise SettingsRefused(409, "an assessor window is already running. Stop it first")
         res = _supervisor(["start", "assessor", "--target", "console", "--wait", SUPERVISOR_WAIT], rp)    # the assessor driver: its model, effort, window, name and lock
         note = clean(str(res.get("note") or res.get("how") or "started"))[:200]
         audit = ("managed.assessor.start", "stopped", "console")
@@ -3436,7 +3436,7 @@ def settings_consent(section: str, version: str, change: dict, lines: list, gran
                      and c.get("source") != "inbox"), None)
         if card is not None and card["answer"] and card["answer"]["option"] != "apply":
             consume(card["id"], f"owner chose {card['answer']['option']}: settings change not applied ({section})")
-            raise SettingsRefused(403, f"You answered {card['answer']['option']!r} on the card; nothing was applied. Save again to ask afresh.")
+            raise SettingsRefused(403, f"You answered {card['answer']['option']!r} on the card. Nothing was applied. Save again to ask afresh.")
         if card is None:
             card = new_card(BASE_TABS[0], "plan", f"Settings: change {section}" + (f" in {rp.root.name}" if rp.tab else ""),
                             "Nothing changes until you pick Apply it, and then only exactly this change.",
@@ -3446,7 +3446,7 @@ def settings_consent(section: str, version: str, change: dict, lines: list, gran
             for c in state()["cards"]:                     # an older, unanswered request for this section is replaced by the new one
                 if c["id"] != card["id"] and c["kind"] == "plan" and str(c.get("item", "")).startswith(f"settings:{key}:") and c["status"] != "closed":
                     consume(c["id"], f"replaced by {card['id']}")
-        raise SettingsRefused(202, "This change needs your approval. Answer the card on the Decisions tab, then save again.",
+        raise SettingsRefused(202, "This change needs your approval. Answer the card on the Decisions tab. Then save again.",
                               pending=True, card=card["id"], grants=grants, lines=lines)
 
 
@@ -3458,7 +3458,7 @@ def settings_save_federation(body: dict, client: dict, rp: "Repo") -> dict:
     root = str(rp.root)
     cur, version = settings_raw("federation", rp)
     if body.get("expect") != version:
-        raise SettingsRefused(409, "federation changed since you opened it; nothing was saved", current=settings_read("federation", rp))
+        raise SettingsRefused(409, "federation changed since you opened it. Nothing was saved", current=settings_read("federation", rp))
     ch = body.get("change")
     if not isinstance(ch, dict) or not ch or set(ch) - {"federated", "groups", "consultable", "accept_proposals"}:
         raise SettingsRefused(400, "a change names federated, groups, consultable or accept_proposals (the id is read-only)")
@@ -3480,15 +3480,15 @@ def settings_save_federation(body: dict, client: dict, rp: "Repo") -> dict:
         step = "disable"
         audit.append(("federation.enabled", True, False))
         lines.append("Turn federation off for this repo")
-        grants.append("Removes this repo from the machine registry; other repos can no longer see, consult or file into it. Turning it on again mints a NEW id.")
+        grants.append("Removes this repo from the machine registry. Other repos can no longer see, consult or file into this repo. Turning federation on again mints a NEW id.")
     else:
         if not was and not want:
-            raise SettingsRefused(400, "this repo is not federated; turn federation on first")
+            raise SettingsRefused(400, "this repo is not federated. Turn federation on first")
         step = "set" if was else "enable"
         if not was:
             audit.append(("federation.enabled", False, True))
             lines.append("Turn federation on for this repo")
-            grants.append("Opts this repo in: a new id is minted and the repo becomes visible to other repos in its groups once its next heartbeat registers it.")
+            grants.append("Opts this repo in: a new id is minted. The repo becomes visible to other repos in its groups once its next heartbeat registers it.")
         for k, v in flags.items():
             o = old.get(k)
             if was and o == v:
@@ -3521,7 +3521,7 @@ def settings_save_federation(body: dict, client: dict, rp: "Repo") -> dict:
 def settings_save_flow(body: dict, client: dict, rp: "Repo") -> dict:
     cur, version = settings_raw("flow", rp)
     if body.get("expect") != version:
-        raise SettingsRefused(409, "the CI Flow settings changed since you opened them; nothing was saved", current=settings_read("flow", rp))
+        raise SettingsRefused(409, "the CI Flow settings changed since you opened them. Nothing was saved", current=settings_read("flow", rp))
     ch = {k: v for k, v in body.items() if k != "expect"}
     if set(ch) - set(FLOW_SETTINGS):
         raise SettingsRefused(400, "a change names done_days or workers")
@@ -3540,12 +3540,12 @@ def settings_save_flow(body: dict, client: dict, rp: "Repo") -> dict:
 def settings_save_harness(body: dict, client: dict, rp: "Repo") -> dict:
     cur, version = settings_raw("harness", rp)
     if body.get("expect") != version:
-        raise SettingsRefused(409, "the harness settings changed since you opened them; nothing was saved", current=settings_read("harness", rp))
+        raise SettingsRefused(409, "the harness settings changed since you opened them. Nothing was saved", current=settings_read("harness", rp))
     ch = body.get("change")
     if not isinstance(ch, dict) or not ch or set(ch) - {"approve", "decline"}:
         raise SettingsRefused(400, "a change names approve or decline")
     if cur["declaration"] == "none":
-        raise SettingsRefused(409, "this repo has no harness.json; there is nothing to change")
+        raise SettingsRefused(409, "this repo has no harness.json. There is nothing to change")
     pins = {p["name"] for p in cur["pins"]}
     for k in ("approve", "decline"):
         if k in ch and (not isinstance(ch[k], list) or not ch[k] or not all(isinstance(n, str) and n in pins for n in ch[k])):
@@ -3612,7 +3612,7 @@ def cleanup_mcp_run(rp: "Repo", mcp: list, force: list, apply: bool) -> dict:
 
 def cleanup_mcp_lines(out: dict) -> list:
     plan = out.get("plan") or {}
-    return [clean(f"~/.claude.json disabledMcpServers (this project): {plan.get('before')} -> {plan.get('after')}")[:300]] +            [clean(f"disable MCP server {n}" + (f" (USED {plan['used'][n]}x in this repo's logs; you ticked it)" if n in (plan.get("forced") or []) else ""))[:240] for n in plan.get("disable") or []]
+    return [clean(f"~/.claude.json disabledMcpServers (this project): {plan.get('before')} -> {plan.get('after')}")[:300]] +            [clean(f"disable MCP server {n}" + (f" (USED {plan['used'][n]}x in this repo's logs, and you ticked it)" if n in (plan.get("forced") or []) else ""))[:240] for n in plan.get("disable") or []]
 
 
 def cleanup_plan_lines(plan: dict) -> list:
@@ -3640,7 +3640,7 @@ def cleanup_measure(client: dict, rp: "Repo") -> dict:
     try:
         r = subprocess.run(argv, **no_window({"capture_output": True, "timeout": MEASURE_LIMIT, "stdin": subprocess.DEVNULL, "cwd": str(rp.root)}))
     except subprocess.TimeoutExpired:
-        raise SettingsRefused(504, f"/context did not answer within {MEASURE_LIMIT} seconds; the estimate is shown")
+        raise SettingsRefused(504, f"/context did not answer within {MEASURE_LIMIT} seconds. The estimate is shown")
     except OSError as e:
         raise SettingsRefused(503, clean(f"/context did not run: {type(e).__name__}: {e}")[:300])
     out = r.stdout[:SETTINGS_MAX_OUT].decode("utf-8", "replace")
@@ -3670,7 +3670,7 @@ def settings_save_cleanup(body: dict, client: dict, rp: "Repo") -> dict:
         return cleanup_measure(client, rp)
     cur, version = settings_raw("cleanup", rp)
     if body.get("expect") != version:
-        raise SettingsRefused(409, "the context listing changed since you opened it; nothing was applied", current=settings_read("cleanup", rp))
+        raise SettingsRefused(409, "the context listing changed since you opened it. Nothing was applied", current=settings_read("cleanup", rp))
     action, ticks, sync = body.get("action"), body.get("ticks", []), body.get("sync", {})
     mcp, force = body.get("mcp", []), body.get("mcp_force", [])
     if action not in ("preview", "apply"):
@@ -3715,10 +3715,10 @@ def settings_save_cleanup(body: dict, client: dict, rp: "Repo") -> dict:
         return {"preview": {"verdict": verdict, "reclaimed": reclaimed, "lines": lines, "used_chars": cur["measure"]["used_chars"],
                             "after_chars": max(0, int(cur["measure"]["used_chars"] or 0) - reclaimed), "backup": "a timestamped backup of the touched settings is made first",
                             "mcp": sorted(mcp), "mcp_forced": sorted(force)}}
-    grants = [f"Turns off {by[n]['kind']} {n} in THIS repo only ({by[n]['chars']} listing chars; a plugin goes whole, with its {by[n]['skills']} skills)." for n in sorted(ticks)]
+    grants = [f"Turns off {by[n]['kind']} {n} in THIS repo only ({by[n]['chars']} listing chars). A plugin goes whole, with its {by[n]['skills']} skills." for n in sorted(ticks)]
     grants += [f"Turns claude.ai {k} sync {'off' if v == 'off' else 'back on'} for this repo's settings.local.json." for k, v in sorted(sync.items()) if v != "keep"]
-    grants += [f"Disables MCP server {n} in THIS repo only (~/.claude.json, this project's disabledMcpServers; a backup is made first; a deferred server saves little)."
-               + (f" It IS USED: {live[n]['calls']} call(s) in this repo's session logs, and you ticked it anyway." if n in force else "") for n in sorted(mcp)]
+    grants += [f"Disables MCP server {n} in THIS repo only (~/.claude.json, this project's disabledMcpServers). A backup is made first. A deferred server saves little."
+               + (f" Server {n} IS USED: {live[n]['calls']} call(s) in this repo's session logs, and you ticked it anyway." if n in force else "") for n in sorted(mcp)]
     grants.append("Takes effect in the next window: the system prompt is built when a session starts (a managed window picks it up at its next rotation).")
     settings_consent("cleanup", version, {"ticks": sorted(ticks), "sync": {k: v for k, v in sorted(sync.items()) if v != "keep"}, "mcp": sorted(mcp), "mcp_force": sorted(force)},
                      lines + ([verdict] if verdict else []), grants, rp)
@@ -4364,7 +4364,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._err(403, "answers are accepted only from the board page in a browser")
         if not hmac.compare_digest(self.headers.get("X-Board-Token", "").encode("utf-8", "surrogateescape"),
                                    self.token.encode("utf-8")):
-            return self._err(403, "missing or stale page token; reload the board")
+            return self._err(403, "missing or stale page token. Reload the board")
         if n <= 0 or n > MAX_BODY or len(raw) != n:
             return self._err(413, "body size")
         try:
@@ -4457,13 +4457,13 @@ class Handler(BaseHTTPRequestHandler):
         if kind in ("accept", "send-back") and order not in {x["id"] for x in awaiting_orders(st)}:
             return self._err(409, "the order is not awaiting accept")
         if kind == "accept" and o.get("pending"):
-            return self._err(409, "the order is owed something first (its pending: or proof: line); it cannot be accepted yet")
+            return self._err(409, "the order is owed something first (its pending: or proof: line). The order cannot be accepted yet")
         version, seen = body.get("version"), body.get("order_hash")
         if not isinstance(version, str) or not VERSION_RE.fullmatch(version) or not isinstance(seen, str) or not HASH16_RE.fullmatch(seen):
             return self._err(400, "the action must name the state the owner saw")
         with file_lock():
             if sum(1 for a in acts_of(read_actions([]), tab) if not a["closed"]) >= MAX_OPEN_ACTIONS:
-                return self._err(429, "too many open actions; the orchestrator has to close some")
+                return self._err(429, "too many open actions. The orchestrator has to close some")
             if kind in ("accept", "send-back") and any(a["order"] == order and not a["closed"] and a["kind"] in ("accept", "send-back")
                                                        for a in acts_of(read_actions([]), tab)):
                 return self._err(409, "an accept or a send-back on this order is already waiting for the orchestrator")
@@ -4499,7 +4499,7 @@ class Handler(BaseHTTPRequestHandler):
         with file_lock():
             acts = acts_of(read_actions([]), tab)
             if sum(1 for a in acts if not a["closed"]) >= MAX_OPEN_ACTIONS:
-                return self._err(429, "too many open actions; the orchestrator has to close some")
+                return self._err(429, "too many open actions. The orchestrator has to close some")
             if any(a["order"] == pid and not a["closed"] and a["kind"] in INTAKE_KINDS for a in acts):
                 return self._err(409, "an accept or a decline on this proposal is already waiting for the orchestrator")
             dt = now_dt()
@@ -4532,7 +4532,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._err(400, "not one of the card's options")
         h = body.get("card_hash")
         if not isinstance(h, str) or not SHA_RE.fullmatch(h) or not hmac.compare_digest(h, c["card_hash"]):
-            return self._err(409, "the card changed; reload and answer again")
+            return self._err(409, "the card changed. Reload and answer again")
         append_jsonl("answers.jsonl", dict({"card": cid, "option": option, "note": (note or "")[:MAX_NOTE],
                                             "card_hash": c["card_hash"], "at": iso(now_dt()), "via": "board"},
                                            **client))
@@ -4657,7 +4657,7 @@ def cmd_ensure(tab: "str | None" = None) -> int:
     if ident is None:
         started = True
         if not port_free(port, host):
-            print(f"board: port {cfg['port']} is held by another program; the board was not started "
+            print(f"board: port {cfg['port']} is held by another program. The board was not started "
                   f"(free the port, or give this home a new port in {CONFIG})")
             return 1
         start_detached()
@@ -4666,11 +4666,11 @@ def cmd_ensure(tab: "str | None" = None) -> int:
             time.sleep(0.2)
             ident = identity(host, port)
         if not is_mine(ident, cfg):
-            print(f"board: did not start on port {cfg['port']}; see {DATA / 'serve.log'}")
+            print(f"board: did not start on port {cfg['port']}. See {DATA / 'serve.log'}")
             return 1
     elif not is_mine(ident, cfg):
-        print(f"board: port {cfg['port']} answers for another board (not this home's board_id); "
-              f"this board was not started")
+        print(f"board: port {cfg['port']} answers for another board (not this home's board_id). "
+              f"This board was not started")
         return 1
     print(ensure_line(cfg, tab) + ("" if started else stale_note(ident)))
     warning = docker_warning(cfg)
@@ -4720,8 +4720,8 @@ def print_card_line(c: dict) -> None:
         tail = f"-> {a['option'] if a['option'] is not None else '(note only)'}" \
                + (f" | note: {clean(a['note'])[:80]}" if a.get("note") else "")
     elif v:
-        tail = f"(the card changed after the answer {clean(v['option']) if v['option'] is not None else '(note only)'}; " \
-               f"asked again)"
+        tail = f"(the card changed after the answer {clean(v['option']) if v['option'] is not None else '(note only)'}, " \
+               f"so the card is asked again)"
     print(f"{c['id']}  {c['tab']:<9} {c['status']:<8} {clean(c['title'])[:50]:<50} {tail}".rstrip())
 
 
@@ -4764,7 +4764,7 @@ def main(argv: "list | None" = None) -> int:
             if old:
                 prev = card_by_id(old)
                 if prev is None or prev["status"] == "closed" or prev["tab"] != tab:
-                    raise BoardError(f"--replaces: {old} is not an open card of tab {tab}; nothing was written")
+                    raise BoardError(f"--replaces: {old} is not an open card of tab {tab}. Nothing was written")
             card = new_card(tab, "decision", rest[0], rest[1], parse_options(rest[2:]),
                             text_of(details) if details else "", extra=extra, tech=text_of(tech) if tech else "")
             if old:

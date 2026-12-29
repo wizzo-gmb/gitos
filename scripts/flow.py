@@ -389,17 +389,17 @@ def read_settings(home: Path) -> "tuple[dict, str]":
         if not isinstance(doc, dict):
             raise ValueError
     except (ValueError, RecursionError):
-        return out, f"{SETTINGS_FILE} is not a JSON object; the defaults are used"
+        return out, f"{SETTINGS_FILE} is not a JSON object. The defaults are used"
     why = []
     for key, (low, high) in LIMITS.items():
         if key not in doc:
             continue
         if type(doc[key]) is not int:
-            why.append(f"{key} is not a whole number; the default is used")
+            why.append(f"{key} is not a whole number. The default is used")
             continue
         out[key] = min(high, max(low, doc[key]))
         if out[key] != doc[key]:
-            why.append(f"{key} is outside {low} to {high}; {out[key]} is used")
+            why.append(f"{key} is outside {low} to {high}. {out[key]} is used")
     return out, f"{SETTINGS_FILE}: {'; '.join(why)}" if why else ""
 
 
@@ -786,7 +786,7 @@ class Picture:
         else:
             entry["kind"] = "other"
             entry["owed"] = order["pending"] or (clean(f"slices not landed: {', '.join(unbuilt)}") if unbuilt else
-                                                 "a worker's notes on the main branch; no merge on record")
+                                                 "a worker's notes on the main branch, with no merge on record")
         newest = max(lands, key=lambda r: seconds(r.get("at")) or 0, default=None)
         if newest and newest.get("no_code"):
             entry["detail"] = "no code"
@@ -1078,7 +1078,7 @@ def status_text(picture: Picture) -> str:
     data = picture.status()
     c = data["counts"]
     live = sum(1 for o in data["orders"] if o["state"] != "done")
-    lines = [f"flow: {live} order{'' if live == 1 else 's'} in the pipeline; not started {c['not_started']}, "
+    lines = [f"flow: {live} order{'' if live == 1 else 's'} in the pipeline. Not started {c['not_started']}, "
              f"parked {c['parked']}, held {c['held']}",
              "states: " + ", ".join(f"{s['id']} {s['orders'] if s['reported'] else 'not reported'}" for s in data["states"])]
     for s in data["states"]:
@@ -1163,7 +1163,7 @@ def record_verdict(home_arg, ref: str, verdict: str, head: str, branch: str = ""
     os.replace(temp, target)
     said = [f"recorded: WO-{nnn}{'/' + sid if sid else ''} {verdict} at {full[:9]} on {branch}"]
     if full != b.head:
-        said.append(f"note: {branch} is at {b.head[:9]}, past the head read; this verdict does not cover it")
+        said.append(f"note: {branch} is at {b.head[:9]}, past the head read. This verdict does not cover it")
     if b.path and (wt.git_ok(b.path, "status", "--porcelain") or "").strip():
         said.append(f"note: the worktree of {branch} has uncommitted changes, which no verdict covers")
     return said

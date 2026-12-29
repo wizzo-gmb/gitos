@@ -93,8 +93,8 @@ def register(name: str, questions: list, table, outcomes: dict, reads=None) -> N
             raise RegistryError(f"use {name!r}: duplicate question id {q['id']!r}")
         seen.add(q["id"])
         if q["type"] not in ("noul", "choice"):
-            raise RegistryError(f"use {name!r}: question {q['id']!r} has type {q['type']!r}; "
-                                f"tables take noul or choice")
+            raise RegistryError(f"use {name!r}: question {q['id']!r} has type {q['type']!r}. "
+                                f"Tables take noul or choice")
         if not q["instructions"] or not isinstance(q["instructions"], str):
             raise RegistryError(f"use {name!r}: question {q['id']!r} has no instructions")
         if q["type"] == "choice" and not (isinstance(q["criteria"], dict) and q["criteria"]):

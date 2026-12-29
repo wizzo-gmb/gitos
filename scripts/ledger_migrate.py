@@ -275,7 +275,7 @@ def plan_order(sl, cn, home: Path, nnn: str, path: Path, hist_path: "Path | None
 
 
 def _slice_file(x: dict, nnn: str) -> str:
-    body = "\n".join(x["body"]).strip("\n") or "(the scope text was trimmed into the history; see Implementer notes)"
+    body = "\n".join(x["body"]).strip("\n") or "(the scope text was trimmed into the history: see Implementer notes)"
     notes = x["hist"] if x.get("hist") else "\n\n".join(f"### {lab}\n" for lab in _load("slice").NOTE_LABELS)
     dep = "[" + ", ".join(x["deps"]) + "]"
     return (f"---\nstatus: {x['status']}\ndepends_on: {dep}\ncommit:{' ' + x['commit'] if x['commit'] else ''}\norigin:\n---\n"
@@ -359,13 +359,13 @@ def migrate_not_now(home: Path, write: bool, out=print, report: "dict | None" = 
                 say(f"{lid} (pile {f.name}) -> back on the list as `{want}`")
                 back.append((lid, lines[lid][1], lines[lid][2], lines[lid][3], want))
             elif lid not in rows:
-                out(f"not-now: LEFT {lid}: pile {f.name} names it but carries no item line; settle it by hand")
+                out(f"not-now: LEFT {lid}: pile {f.name} names it but carries no item line. Settle it by hand")
             elif state[lid] == "new":
                 say(f"{lid} `new` (pile {f.name}) -> `{want}`")
                 marks[lid] = want
             elif state[lid] != "proposed":
-                out(f"not-now: LEFT {lid}: pile {f.name} holds it while its row is `{rows[lid]['state']}`; "
-                    "withdraw or decline the proposal by hand")
+                out(f"not-now: LEFT {lid}: pile {f.name} holds it while its row is `{rows[lid]['state']}`. "
+                    "Withdraw or decline the proposal by hand")
     # 2. the INDEX Parked rows
     idx = home / "INDEX.md"
     idx_text = _read(idx) if idx.is_file() else ""
@@ -403,7 +403,7 @@ def migrate_not_now(home: Path, write: bool, out=print, report: "dict | None" = 
         if not pid or cn.PLACEHOLDER_TRIGGER_RE.fullmatch(cn.clean_cell(trig)) or not item:
             parked_left.append(pid)
             n_done += 1
-            out(f"not-now: LEFT Parked {pid or '(no id)'}: no id, no item or no restart trigger; name one, then run again")
+            out(f"not-now: LEFT Parked {pid or '(no id)'}: no id, no item or no restart trigger. Name one, then run again")
             continue
         when = re.search(r"\d{4}-\d\d-\d\d", cn.clean_cell(row[4]) if len(row) > 4 else "")
         when = when.group(0) if when else ""
@@ -412,7 +412,7 @@ def migrate_not_now(home: Path, write: bool, out=print, report: "dict | None" = 
         n_done += 1
     if n_done < n_read:                             # safety net: a row nobody accounted for keeps the section
         parked_left.append("?")
-        out(f"not-now: LEFT Parked: {n_read - n_done} row(s) of the table were not accounted for; the section stays")
+        out(f"not-now: LEFT Parked: {n_read - n_done} row(s) of the table were not accounted for. The section stays")
     nums = [int(n) for d in (home / "work-orders", home / "work-orders" / "resolved") for n in cn._wo_files(d)[0]]
     made = []
     for k, (origin, item, trig, evidence) in enumerate(parked_new):
@@ -448,19 +448,19 @@ def migrate_not_now(home: Path, write: bool, out=print, report: "dict | None" = 
             ids = sorted({x for f in files for x in (s1._read_proposal(f) or {}).get("item_list", [])},
                          key=lambda x: int(x[1:]) if x[1:].isdigit() else 0)
             on = [x for x in ids if x in rows]
-            say(f"drain/{sub}/ ({len(files)} files) retired; their items: "
+            say(f"drain/{sub}/ ({len(files)} files) retired. Their items: "
                 + (", ".join(f"{x} {'is a row' if x in rows else 'off the list'}" for x in ids) or "none")
                 + (" (the row is the authority)" if on else ""))
             retired += files
     if routed_file.is_file():
         both = sorted(routed & set(rows))
-        say(f"drain/routed.txt retired ({len(routed)} id(s); not on the list means routed)")
+        say(f"drain/routed.txt retired ({len(routed)} id(s): not on the list means routed)")
         for lid in both:
-            out(f"not-now: LEFT {lid}: drain/routed.txt says routed while it is still a row; drop it or keep it by hand")
+            out(f"not-now: LEFT {lid}: drain/routed.txt says routed while it is still a row. Drop it or keep it by hand")
         retired.append(routed_file)
     sysone = home / "system-one.json"
     if sysone.is_file():
-        say("system-one.json retired (the local model was retired in v75; the drain runs on a helper)")
+        say("system-one.json retired (the local model was retired in v75, and the drain runs on a helper)")
         retired.append(sysone)
     # 5. the version key of resolved orders
     keyed = []
@@ -656,9 +656,9 @@ def migrate_board(home: Path, write: bool, out=print, report: "dict | None" = No
             if extra:
                 moved.append((head, extra))
         n_drop = n_res
-        say(f"INDEX.md ({len(raw.encode('utf-8')):,} bytes) -> the generated board: {n_drop} Resolved row(s) go "
-            f"(their order files are the record), {len(stamps)} order file(s) stamped `released:` from the row "
-            f"(only a version from v{cn.LOOSE_ENDS_FROM_VERSION} on is read, by the adjudication check)")
+        say(f"INDEX.md ({len(raw.encode('utf-8')):,} bytes) -> the generated board. {n_drop} Resolved row(s) go "
+            f"(their order files are the record). {len(stamps)} order file(s) are stamped `released:` from the row. "
+            f"The adjudication check reads only a version from v{cn.LOOSE_ENDS_FROM_VERSION} on")
         for f, v in stamps:
             say(f"{f.relative_to(home).as_posix()}: `released: v{v}` stamped from its Resolved row")
         if moved:
@@ -711,7 +711,7 @@ def run(home: Path, write: bool, out=print) -> int:
     hdir = wod / "history"
     out(f"ledger_migrate: {home} ({'--write' if write else 'dry run; nothing is written, pass --write to apply'})")
     if not wod.is_dir():
-        out("ledger_migrate: no work-orders/ folder; nothing to migrate")
+        out("ledger_migrate: no work-orders/ folder. Nothing to migrate")
         return 0
     state: dict = {}
     if not migrate_not_now(home, write, out, state):
@@ -757,7 +757,7 @@ def run(home: Path, write: bool, out=print) -> int:
     if hdir.is_dir():
         left = sorted(p.name for p in hdir.iterdir() if p.name != ".gitkeep" and p.name not in consumed)
         for name in left:
-            out(f"history/{name} stays: its order is single-slice, resolved or skipped; read it by hand")
+            out(f"history/{name} stays: its order is single-slice, resolved or skipped. Read it by hand")
         if not left:
             out(f"work-orders/history/ {'removed' if write else 'would be removed'} (retired)")
             if write:

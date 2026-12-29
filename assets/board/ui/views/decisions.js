@@ -235,7 +235,7 @@ class ViewDecisions extends HTMLElement {
     this.rempty = h("gb-empty", { icon: "search", title: "No records match", desc: "Try a word from the title or the description." });
     this.rnone = h("gb-empty", { icon: "inbox", title: "No decision records", desc: "A record appears here when the brain keeps one under wiki/decisions." });
     return h("section", { class: "dc-records", "aria-label": "Decision records" },
-      h("p", { class: "sec-lede" }, "Each record says why a choice was made. The pages stay in the brain; only the title, description, date and status show here."),
+      h("p", { class: "sec-lede" }, "Each record says why a choice was made. The pages stay in the brain. Only the title, description, date and status show here."),
       h("div", { class: "toolbar" }, h("label", { class: "search grow" }, h("span", { class: "sr-only" }, "Search decision records"), icon("search"), search),
         h("div", { class: "chips", role: "group", "aria-label": "Record status" }, ...this.rchips)),
       this.rcount, this.table, this.rempty, this.rnone);

@@ -101,9 +101,9 @@ def check_model_optimization(root, home, **_) -> list:
     return [_entry(
         "model-optimization",
         _q("Model optimization for this repo? Enabled routes implementers to models by task and can keep "
-           "repo-local model-selection lessons; Disabled does neither. No answer is recorded as skipped (off).",
-           "Model opt", [("Disabled (default)", "Records the choice; no routing, no lessons."),
-                         ("Enabled", "Routes implementers by task; then configure a harness mapping "
+           "repo-local model-selection lessons. Disabled does neither. No answer is recorded as skipped (off).",
+           "Model opt", [("Disabled (default)", "Records the choice. No routing, no lessons."),
+                         ("Enabled", "Routes implementers by task. Then configure a harness mapping "
                                      "(references/model-optimization.md).")]),
         {"Disabled (default)": [_cmd("model_optimization.py", "disable", root)],
          "Enabled": [_cmd("model_optimization.py", "enable", root)]},
@@ -120,7 +120,7 @@ def check_lenses(root, home, **_) -> list:
     glob = ln.lens_names(ln.global_dir())
     if not repo and not glob:
         return []
-    opts = [("Leave lenses off (default)", "Records off; nothing is applied.")]
+    opts = [("Leave lenses off (default)", "Records off, and nothing is applied.")]
     apply = {"Leave lenses off (default)": [_cmd("lenses.py", "disable", "--root", root)]}
     if repo:
         label = "Turn lenses on"
@@ -157,9 +157,9 @@ def check_federation(root, home, registry=None, **_) -> list:
     if doc.get("kind") == "enable":
         return [_entry(
             "federation",
-            _q(f"{doc.get('siblings', 0)} other gitos repo(s) on this machine are federated; this one is not. "
+            _q(f"{doc.get('siblings', 0)} other gitos repo(s) on this machine are federated, and this one is not. "
                "Federate so work that belongs to a sibling can go there? Declining stores nothing.", "Federation",
-               [("Leave federation off", "Nothing is written; the offer is computed again next time."),
+               [("Leave federation off", "Nothing is written, and the offer is computed again next time."),
                 ("Join the default group", "consultable off (siblings cannot read this brain), accept-proposals on "
                                            "(a sibling can queue a proposal you adjudicate)."),
                 ("Pick a group", "Lists the groups on this machine, then asks the two exposure flags.")]),
@@ -171,8 +171,8 @@ def check_federation(root, home, registry=None, **_) -> list:
         "federation",
         _q(f"{len(doc.get('groups') or [])} federation group(s) on this machine that this repo is not in. Join one? "
            "Declining stores nothing.", "Federation",
-           [("Leave as is", "Nothing is written; the offer is computed again next time."),
-            ("Show the groups", "Lists them; then one question: which to join.")]),
+           [("Leave as is", "Nothing is written, and the offer is computed again next time."),
+            ("Show the groups", "Lists them. Then one question: which to join.")]),
         {"Leave as is": [], "Show the groups": []},
         follow_up=f"After 'Show the groups': run `{fed}` and follow references/federation.md -> Already federated, "
                   f"and a new group exists (`federation set --groups` REPLACES the set).")]
@@ -215,7 +215,7 @@ def check_harness(root, home, claude_home=None, claude_json=None, harness_popup=
     return [{"id": "harness-popup", "questions": qs, "apply": {},
              "if_unanswered": [], "follow_up":
              "Only ticked removal candidates go to `harness.py sync --confirm NAME` (the batch's label_to_name maps a "
-             "label back to its name); only a sync answer of Turn off or Turn back on goes to `sync` as the flag "
+             "label back to its name). Only a sync answer of Turn off or Turn back on goes to `sync`, as the flag "
              "sync_flags maps it to. Show the dry run, then `--apply` on the operator's word. Nothing is pre-selected "
              "and silence applies nothing.",
              "label_to_name": harness_popup.get("label_to_name", {}), "sync_flags": harness_popup.get("sync_flags", {})}]
@@ -243,8 +243,8 @@ def check_ccusage(root, home, claude_home=None, which=shutil.which, **_) -> list
            "machine. If you decline, gitos uses its own cost report, which also splits the orchestrator from its "
            "workers.", "ccusage",
            [("Install it now", "Runs npm i -g ccusage after your answer. Asked once per machine."),
-            ("No, use gitos's own", "Records the answer; ccusage is not offered again on this machine."),
-            ("Ask me later", "Records nothing; the question comes back in the next round.")]),
+            ("No, use gitos's own", "Records the answer, and ccusage is not offered again on this machine."),
+            ("Ask me later", "Records nothing. The question comes back in the next round.")]),
         {"Install it now": ["npm i -g ccusage", record("installed")],
          "No, use gitos's own": [record("declined")], "Ask me later": []},
         follow_up="Run the install command only after the answer is Install it now. If it fails, say so and do not "
@@ -308,7 +308,7 @@ def main(argv=None) -> int:
         print(f"offer: {e}", file=sys.stderr)
         return 2
     for line in batch["not_read"]:
-        print(f"offer: {line} (not read; its question is not asked)", file=sys.stderr)
+        print(f"offer: {line} (not read, so its question is not asked)", file=sys.stderr)
     if not batch["questions"]:
         return 0
     print(render_text(batch) if a.text else json.dumps(batch, indent=2, ensure_ascii=False))

@@ -89,15 +89,15 @@ ROLE_SUMMARIES = {
     "inception": (
         "One-time bootstrapper. Runs a short interview, scaffolds the pipeline + the "
         "brain, seeds the brain at the chosen depth, fills HANDOFF.md, ensures version "
-        "control (auto-inits git if absent), then hands control to the orchestrator. Sets "
+        "control (auto-inits git if absent). Then hands control to the orchestrator. Sets "
         "up the working SYSTEM, not application source."
     ),
     "orchestrator": (
-        "Front-line builder + coordinator. Each session reads INDEX.md + RESUME.md + "
+        "Persistent coordinator. Each session reads INDEX.md + RESUME.md + "
         "the brain, and HANDOFF.md until the first order is resolved and before "
-        "acceptance criteria or hold-out work. Builds with the operator; authors and prioritizes "
-        "work-orders; invokes the diagnostic finder for evidence; dispatches and "
-        "verifies implementer agents; stewards the brain (inline upsert -> checkpoint "
+        "acceptance criteria or hold-out work. Drives the project with the operator. Authors and prioritizes "
+        "work-orders. Invokes the diagnostic finder for evidence. Dispatches and "
+        "verifies implementer agents. Stewards the brain (inline upsert -> checkpoint "
         "reconcile -> brain_lint), recording a decision page for a non-trivial "
         "choice that passes the write test. May authorize edits."
     ),
@@ -110,9 +110,9 @@ ROLE_SUMMARIES = {
     "assessor": (
         "Read-only judge of direction, started only by the operator ('assess this "
         "project'). Asks whether the work serves the goal and what the project is "
-        "fooling itself about; verifies claims against code and tests; asks the live "
-        "orchestrator by direct message; writes one durable report under "
-        "<home>/assessments/. Edits nothing else; refuses while a sprint runs."
+        "fooling itself about. Verifies claims against code and tests. Asks the live "
+        "orchestrator by direct message. Writes one durable report under "
+        "<home>/assessments/. Edits nothing else. Refuses while a sprint runs."
     ),
 }
 
@@ -414,7 +414,7 @@ def worktree_module():
 BOARD_SRC = ASSETS / "board" / "board.py"
 BOARD_UI_SRC = ASSETS / "board" / "ui"
 BOARD_VERSION_RE = re.compile(rb"(?m)^BOARD_VERSION = (\d+)\s*$")
-BOARD_IGNORE_COMMENT = "# The owner board's data (answers, notes, cards) stays on this machine; board.py and board.json are tracked."
+BOARD_IGNORE_COMMENT = "# The owner board's data (answers, notes, cards) stays on this machine. board.py and board.json are tracked."
 ARCHIVE_IGNORE_COMMENT = "# A worktree's kept files (worktree-archive/) stay on this machine: copies of work that never reached the repo."
 CONTEXT_IGNORE_COMMENT = "# The /context measurement (context-measure.json) is this machine's: the client, model and window it recorded."
 FLOW_IGNORE_COMMENT = "# The orchestrator's read verdicts (flow-state/) are this machine's: each holds for one branch head."
@@ -450,7 +450,7 @@ def ensure_board_ui(root: Path, board: Path, refreshed: bool) -> None:
     norm = lambda b: b.replace(b"\r\n", b"\n")
     rel = lambda f: str(f.relative_to(root)).replace("\\", "/")
     if not src:
-        print(f"NOTE the engine ships no board page files at {BOARD_UI_SRC}; {rel(dest)} left as it is")
+        print(f"NOTE the engine ships no board page files at {BOARD_UI_SRC}. Left as it is: {rel(dest)}")
         return
     whole = refreshed or not have
     differs = []
@@ -471,7 +471,7 @@ def ensure_board_ui(root: Path, board: Path, refreshed: bool) -> None:
             WRITTEN.append(rel(dest / name))
             print(f"OK   removed {rel(dest / name)} (the engine no longer ships it)")
     if differs:
-        print(f"NOTE {rel(dest)} differs from the engine copy in {', '.join(differs)}; left as it is")
+        print(f"NOTE {rel(dest)} differs from the engine copy in {', '.join(differs)}. Left as it is")
     elif all(norm(have.get(n, b"")) == norm(d) for n, d in src.items()):
         print(f"SKIP current {rel(dest)}")
 
@@ -500,9 +500,9 @@ def ensure_board(root: Path, home: Path) -> dict:
             dest.write_bytes(src)
             WRITTEN.append(rel)
             refreshed = True
-            print(f"OK   refreshed {rel} (BOARD_VERSION {theirs} -> {mine}; the prior bytes are in git)")
+            print(f"OK   refreshed {rel} (BOARD_VERSION {theirs} -> {mine}, and the prior bytes are in git)")
         else:
-            print(f"NOTE {rel} differs from the engine copy at BOARD_VERSION {theirs}; left as it is")
+            print(f"NOTE {rel} differs from the engine copy at BOARD_VERSION {theirs}. Left as it is")
     ensure_board_ui(root, board, refreshed)
     cfg_path = board / "board.json"
     existed = cfg_path.is_file()
@@ -680,7 +680,7 @@ def starter_gitignore(home_label: str, brain_on: bool) -> str:
     home (the audit trail). Profiles/projects extend it. Home-aware so it tracks the
     configured home (.gitos/.pipeline/...) rather than hard-coding `.gitos/`."""
     lines = [
-        "# gitos starter .gitignore — generic; extend per project/profile.",
+        "# gitos starter .gitignore — generic. Extend per project/profile.",
         f"# The home '{home_label}/' is the audit trail and is intentionally NOT ignored.",
         "",
         "# Python",
@@ -759,11 +759,11 @@ def main() -> int:
     ap.add_argument("--roles", default="all", choices=["all", "diagnostic"])
     ap.add_argument("--domain", default="")
     ap.add_argument("--bridge", default="",
-                    help="repo-relative path to a domain-profile BRIDGE.md; when set "
+                    help="repo-relative path to a domain-profile BRIDGE.md. When set "
                          "(or auto-detected) the brain meta is stamped Custom (WO-005)")
     ap.add_argument("--git", default="ensure", choices=["ensure", "offer", "skip"],
-                    help="ensure (default): report then `git init` if no repo is detected; "
-                         "skip: no git action; offer: legacy recommend-only (never runs git)")
+                    help="ensure (default): report then `git init` if no repo is detected. "
+                         "skip: no git action. offer: legacy recommend-only (never runs git)")
     args = ap.parse_args()
 
     root = Path(args.root).resolve()
@@ -939,7 +939,7 @@ def main() -> int:
     pointer_body = (
         f"---\nname: {project_name} gitos role brief\n"
         f"description: Reloadable pointer to the GitOS agent system for "
-        f"{project_name}; load when resuming work or restoring context after compaction\n"
+        f"{project_name}. Load when resuming work or restoring context after compaction\n"
         f"metadata:\n  type: reference\n---\n\n"
         f"This repo runs the **GitOS** agent system. Home: "
         f"`{posix_root}/{home_label}/`.\n\n"
@@ -950,7 +950,7 @@ def main() -> int:
         f"- `{home_label}/brain/wiki/index.md` (knowledge state)\n"
         f"- `{home_label}/HANDOFF.md` (birth record: only while `{home_label}/work-orders/resolved/` holds no order, "
         f"and before writing acceptance criteria or touching hold-out data)\n\n"
-        f"The skill (`~/.claude/skills/gitos/`) defines the roles; the files above "
+        f"The skill (`~/.claude/skills/gitos/`) defines the roles. The files above "
         f"hold this project's state.\n\nEstablished {today}.\n"
     )
     report(write_if_missing(pointer, pointer_body), pointer, memory_dir)
@@ -979,7 +979,7 @@ def main() -> int:
     memory_index = memory_dir / "MEMORY.md"
     pointer_line = (
         f"- [{project_name} gitos role brief](gitos_role_brief.md) "
-        f"— reloadable agent-system pointer; load on fresh session or post-compaction"
+        f"— reloadable agent-system pointer. Load on fresh session or post-compaction"
     )
     if not memory_index.exists():
         memory_index.write_text(f"# Memory index — {project_name}\n\n{pointer_line}\n",
@@ -1090,7 +1090,7 @@ def main() -> int:
             }[status] + (f" — {detail}" if status == "skipped" else ""))
             if status in ("created", "appended"):
                 print("     A dispatch that names no task tier is now REFUSED, with a reason.")
-                print("     Claude Code only; see references/model-optimization.md for the")
+                print("     Claude Code only, see references/model-optimization.md for the")
                 print("     machine-wide install and the three limits this does not cover.")
         # The post-compaction restore hook, registered beside the gate on a different event
         # (`SessionStart`, matcher `compact`): compaction loses the live resume, the standing
@@ -1146,7 +1146,7 @@ def main() -> int:
             print("\nGIT  no git repository detected. The pipeline + brain are an audit trail")
             print("     and are only durable under version control. Recommended (ask the operator first):")
             print(f"       cd {posix_root} && git init")
-            print(f"     Track the home; a .gitignore should NOT ignore '{home_label}/'.")
+            print(f"     Track the home. A .gitignore should NOT ignore '{home_label}/'.")
     else:  # ensure (default)
         if has_git(root):
             print("\nGIT  already under version control (.git present, or inside a parent "
@@ -1164,7 +1164,7 @@ def main() -> int:
                        gi, root)
                 report(write_if_missing(ga, STARTER_GITATTRIBUTES), ga, root)
                 print("     Starter .gitignore/.gitattributes laid. The baseline COMMIT is the")
-                print("     inception agent's next step (scaffold lays files; it never commits).")
+                print("     inception agent's next step (scaffold lays files and never commits).")
 
     # ---- worktrees are never tracked (WO-077) -----------------------------
     # Each implementer works in `<parent>/<repo name>.worktrees/wo-NNN` (scripts/worktree.py); older

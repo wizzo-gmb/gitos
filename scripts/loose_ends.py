@@ -372,8 +372,8 @@ def merge_lists(base_text, ours_text, theirs_text) -> str:
 
 
 # ------------------------------------------------------------------ operations
-PARKED_RETIRED = ("`parked:` is retired: deferred work with a restart trigger is a parked work-order (an order file "
-                  "with front matter `status: parked` and `trigger: <restart trigger>`); author one, then "
+PARKED_RETIRED = ("`parked:` is retired. Deferred work with a restart trigger is a parked work-order. A parked work-order is an order "
+                  "file with front matter `status: parked` and `trigger: <restart trigger>`. Author one, then "
                   "`drop L<n> --to WO-NNN`")
 
 
@@ -382,9 +382,9 @@ def specified(item: str, fix: str, why_not_now: str) -> str:
     the fix or the reason is missing or a word or two: a row that cannot say both is not a loose end."""
     for flag, text in (("--fix", fix), ("--why-not-now", why_not_now)):
         if len(" ".join(str(text or "").split()).split()) < 3:
-            raise LooseEndsError(f"{flag} is required (a few words): a loose end is the last resort and names its "
+            raise LooseEndsError(f"{flag} is required (a few words). A loose end is the last resort. A loose end names its "
                                  "known small fix and why it is out of the order's scope or crosses into a new "
-                                 "scope; otherwise fix it in the order")
+                                 "scope. Otherwise fix it in the order")
     return f"{' '.join(str(item).split())} · fix: {' '.join(fix.split())} · not now: {' '.join(why_not_now.split())}"
 
 
@@ -1058,7 +1058,7 @@ def main(argv=None) -> int:
         sp = sub.add_parser(name, help=help_)
         sp.add_argument("--root", default=None, help="the repo root or the home directory (default: here)")
         return sp
-    s = cmd("add", "append a loose end (the last resort); prints its id")
+    s = cmd("add", "append a loose end (the last resort) and print its id")
     s.add_argument("--source", required=True)
     s.add_argument("--item", required=True)
     s.add_argument("--fix", default=None, help="the known small change (required)")
@@ -1138,7 +1138,7 @@ def main(argv=None) -> int:
                 print(f"{lid} <- {old}")
             print(f"imported {len(r['added'])}, already imported {len(r['skipped'])}")
             if r["probably_done"]:
-                print("probably done (imported; the drain decides): " + ", ".join(r["probably_done"]))
+                print("probably done (imported, and the drain decides): " + ", ".join(r["probably_done"]))
             if r["shortened"]:
                 print("shortened to 300 characters (the full text stays in the file): "
                       + ", ".join(r["shortened"]))

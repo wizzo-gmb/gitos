@@ -665,16 +665,16 @@ def side_lines(home):
     """What a side-assessor window is told at every start, compaction and clear: its resume file and the asks still waiting for a ruling
     (`sent` or `pushback` in the ask ledger, `side_ask.py`). -> a list of lines."""
     resume = Path(home) / MANAGED_RESUME["assessor"]
-    out = [f"Side assessor: read {resume} first ({'it exists' if resume.is_file() else 'not written yet: this is a first framing'}); rule only on asks "
-           "that reach this window, never volunteer a direction report."]
+    out = [f"Side assessor: read {resume} first ({'it exists' if resume.is_file() else 'not written yet: this is a first framing'}). Rule only on asks "
+           "that reach this window. Never volunteer a direction report."]
     ledger = _sibling("side_ask")
     if ledger is None:
-        out.append("Open asks: the ask ledger (side_ask.py) could not be loaded; ask the orchestrator what is open.")
+        out.append("Open asks: the ask ledger (side_ask.py) could not be loaded. Ask the orchestrator what is open.")
         return out
     try:
         asks = [r for r in ledger.read_ledger(home).values() if r.get("state") in ledger.OPEN_STATES]
     except Exception:
-        out.append("Open asks: the ask ledger could not be read; ask the orchestrator what is open.")
+        out.append("Open asks: the ask ledger could not be read. Ask the orchestrator what is open.")
         return out
     if not asks:
         out.append("Open asks: none in the ledger.")
@@ -1018,23 +1018,23 @@ def is_inbound_message(prompt):
 
 def quiet_text(role):
     """The directive a quiet window is given on every prompt that leaves the flag set (references/managed.md, Quiet mode)."""
-    return (f"gitos quiet mode ({role}): the operator is not reading this window now, so answer with your role marker line and nothing "
-            f"else, `[gitos \u00b7 {role} \u00b7 <focus> \u00b7 quiet]` (recompute <focus>, never drop the marker), then do the work with tools. "
-            "Anything the operator must see or decide goes to a card on the owner board (references/owner-board.md); a rotation notice goes "
+    return (f"gitos quiet mode ({role}): the operator is not reading this window now. So answer with your role marker line and nothing "
+            f"else, `[gitos \u00b7 {role} \u00b7 <focus> \u00b7 quiet]` (recompute <focus>, never drop the marker). Then do the work with tools. "
+            "Anything the operator must see or decide goes to a card on the owner board (references/owner-board.md). A rotation notice goes "
             f"to the board and to {Path(MANAGED_DIR) / f'log-{role}.jsonl'}, not into chat. When the operator types here the flag clears and you "
-            "answer in full again; to go quiet again they say `quiet`." + (QUIET_ASSESSOR_TAIL if role == "assessor" else ""))
+            "answer in full again. To go quiet again they say `quiet`." + (QUIET_ASSESSOR_TAIL if role == "assessor" else ""))
 
 
 def inventory_ask(live=None):
     """The checkpoint's inventory rule, as a clause of the ask: the section, its columns and, when the signal names live items, their rows."""
     rot = rotation()
     if rot is None:
-        return "the checkpoint carries a `Background inventory` section with one row per background item"
-    base = (f"the checkpoint carries a `{rot.INVENTORY_HEADING}` section: a table of {' | '.join(rot.COLUMNS)} with one row per background "
-            "item (subagent, workflow, watcher, run; a workflow row only for one still running), and the rotation is refused without a complete row for "
+        return "The checkpoint carries a `Background inventory` section with one row per background item"
+    base = (f"The checkpoint carries a `{rot.INVENTORY_HEADING}` section: a table of {' | '.join(rot.COLUMNS)} with one row per background "
+            "item (subagent, workflow, watcher, run). A workflow gets a row only while it is still running. The rotation is refused without a complete row for "
             "each item still running")
     if live:
-        base += "; these are running now, fill their rows: " + "; ".join(f"{t['kind']} {t['description'] or t['id']}" for t in live[:6])
+        base += ". These are running now, fill their rows: " + "; ".join(f"{t['kind']} {t['description'] or t['id']}" for t in live[:6])
     return base
 
 
@@ -1065,7 +1065,7 @@ def owed_problems(home, state):
         items = canary.resume_owed_items(Path(state).read_text(encoding="utf-8-sig", errors="replace"), label)
         return [i["finding"] for i in items if not i.get("advisory")], ""
     except Exception as e:  # noqa: BLE001 -- a read-back must never be lost to a check
-        return [], f"the owed-list check could not run ({e.__class__.__name__}); the read-back is recorded without it"
+        return [], f"the owed-list check could not run ({e.__class__.__name__}). The read-back is recorded without it"
 
 
 def notes_compared(home, state):
@@ -1107,8 +1107,8 @@ def read_back_ask(home, state, who):
                 does = "prints no copy of it, lists what the ledger contradicts and each note gone since the last read-back,"
     listed = "" if not found else (" The ledger already contradicts it: " + "; ".join(found[:6])
                                    + (f" (+{len(found) - 6} more)" if len(found) > 6 else "") + ".")
-    return (f"read {state} back whole, from the first line to the last: judge each record and line true, changed, done or expired against "
-            f"the ledger and git, not your memory, and correct or delete it; then run `python \"{Path(__file__).resolve()}\" read-back {who} "
+    return (f"read {state} back whole, from the first line to the last. Judge each record and line true, changed, done or expired against "
+            f"the ledger and git, not your memory. Correct or delete each one that needs it. Then run `python \"{Path(__file__).resolve()}\" read-back {who} "
             f"--home \"{home}\"`, which {does} and records that read-back (run it again after any later edit).{listed}")
 
 
@@ -1121,15 +1121,15 @@ def managed_rotation_text(home, role, why="", live=None, card=True, asked=1, clo
     now, ctx, held = why == ROTATE_WHY_NOW, why == ROTATE_WHY_CONTEXT, why == ROTATE_WHY_ASKED
     reason = "operator asked to rotate now" if now else why if ctx or held else "third compaction"
     if is_quiet(home, role):
-        notice = (f"(1) the window is quiet, so no chat line: put the notice on the owner board as one card (`python <home>/board/board.py "
-                  f"add-decision \"{role} window rotating\" \"{reason.capitalize()}: the window restarts and resumes from {resume.name}.\" seen=Seen`) "
-                  f"and append the same sentence to {Path(home) / MANAGED_DIR / f'log-{role}.jsonl'}, then reply with your marker line only; ") if card else (
-                  "(1) the window is quiet and its board card was already asked for, so no chat line and no further card: reply with your marker line only; ")
+        notice = (f"(1) the window is quiet, so no chat line. Put the notice on the owner board as one card (`python <home>/board/board.py "
+                  f"add-decision \"{role} window rotating\" \"{reason.capitalize()}: the window restarts and resumes from {resume.name}.\" seen=Seen`). "
+                  f"Append the same sentence to {Path(home) / MANAGED_DIR / f'log-{role}.jsonl'}, then reply with your marker line only. ") if card else (
+                  "(1) the window is quiet and its board card was already asked for, so no chat line and no further card: reply with your marker line only. ")
     else:
         notice = (f"(1) say one line to the operator, `[gitos \u00b7 {role} \u00b7 rotating] "
-                  f"{'This window restarts now, as you asked,' if now or held else 'This window is full: it restarts now'} and the fresh one resumes from {resume.name}.`; ")
+                  f"{'This window restarts now, as you asked,' if now or held else 'This window is full: it restarts now'} and the fresh one resumes from {resume.name}.`. ")
     cut = "; ".join(t.get("command") or t.get("id") or "a workflow" for t in live or [] if t["kind"] == "workflow")
-    cut = f"; this cuts {cut}; " + ("record it as cut" if now else "keep its workflow row") if cut else ""      # typed, or its row is written
+    cut = f". This rotation cuts {cut}. " + ("Record it as cut" if now else "Keep its workflow row") if cut else ""      # typed, or its row is written
     lead = ("was asked to rotate now, so it rotates" if now else
             "was asked to rotate now and then held, so it rotates now" if held else
             "has grown past its context budget, so it rotates now" if ctx else "has reached its third compaction, so it rotates now")
@@ -1137,10 +1137,10 @@ def managed_rotation_text(home, role, why="", live=None, card=True, asked=1, clo
     return (f"gitos compact_restore: this {role} window {lead}, at the end of this turn and not in the middle of "
             f"one ({count}). To carry on in this window instead, the operator must type `{HOLD_WORD}` exactly. "
             + (f"In the operator's words: {close}. " if close else "") +
-            f"Do exactly this, in order, and nothing else: {notice}(2) checkpoint {resume} (edit its records and sections in place; {inventory_ask(live)}{cut}); "
+            f"Do exactly this, in order, and nothing else: {notice}(2) checkpoint {resume} (edit its records and sections in place). {inventory_ask(live)}{cut}. "
             f"(3) {read_back_ask(home, resume, role)} {'This rotation is not refused without it.' if now else 'The rotation is refused without it.'} "
-            f"(4) write {managed_file(home, 'ROTATE', role)} with one line, the reason: {reason}; (5) end your turn. "
-            "The managed driver closes this window once it is idle and starts the next one; do not start any other work.")
+            f"(4) write {managed_file(home, 'ROTATE', role)} with one line, the reason: {reason}. (5) end your turn. "
+            "The managed driver closes this window once it is idle and starts the next one. Do not start any other work.")
 
 
 def managed_rotation_output(payload, now=None):
@@ -1348,10 +1348,10 @@ def status_line(payload, now=None):
             how = (f", held until {clock_text(until)} (you typed `{HOLD_WORD}`). Typing `{ROTATE_WORD}` ends the hold." if until else
                    f". Checkpoint, then open a fresh window, or type `{HOLD_WORD}` to put it off for 2 hours.")
             refused = f" {REFUSED_LINE}" if rotation_refusal(payload, now) else ""
-            return f"gitos: a rotation is due ({count} compactions; {size_text(tokens, window, source)}){how}{refused}"
+            return f"gitos: a rotation is due ({count} compactions, {size_text(tokens, window, source)}){how}{refused}"
         if count >= ROTATE_AT and (not window or tokens is None):
-            return (f"gitos: {count} compactions; {size_text(tokens, window, source)}, so it cannot be judged by size; "
-                    f"a rotation is due at compaction {ROTATE_DUE_AT}.")
+            return (f"gitos: {count} compactions, {size_text(tokens, window, source)}, so it cannot be judged by size. "
+                    f"A rotation is due at compaction {ROTATE_DUE_AT}.")
         return None
     except Exception:
         return None
@@ -1587,9 +1587,9 @@ class RotationGate:
         except OSError:
             return
         names = ", ".join(t["command"] for t in flows)
-        self.log("note", f"rotation held past {cap:g} s by {names}; one board card, still held")
+        self.log("note", f"rotation held past {cap:g} s by {names}. One board card, still held")
         way = "Stop the sprint" if self.pending is None else "type `rotate now` in the window to cut it"
-        self.card(f"rotation held: {names}", f"A rotation has been held for {cap:g} s by {names}; it rotates when the workflow returns, or {way}.")
+        self.card(f"rotation held: {names}", f"A rotation has been held for {cap:g} s by {names}. It rotates when the workflow returns, or {way}.")
 
     def card(self, title, body):
         """One decision card on the home's board; a board that does not answer changes nothing."""
@@ -1617,13 +1617,13 @@ class RotationGate:
             self.defer.write_text(json.dumps({**rec, "told": sorted(told | ids)}) + "\n", encoding="utf-8")
         except OSError:
             return ""
-        return (f"gitos compact_restore: a rotation of this window is due and waits for {', '.join(t['command'] for t in flows)}. Choose one, "
-                f"and start no other workflow or agent: a new one is refused (to carry on here instead, the operator types `{HOLD_WORD}`). (a) It is close to finishing: leave it running; when it returns, record its result in "
-                f"{self.state} and end your turn. The rotation waits for it, with no cap. (b) It is not: in {self.state}, write one "
-                "`Background inventory` row per running workflow (kind `workflow`; `order/slice`: the workflow's name; `worktree` and `branch` "
-                "of each agent that edits files; `still valid if`: what has finished and what remains; `command`: the script path, the run id, "
-                "where its journal is, and the instruction that restarts the remaining work), then end your turn: the rotation goes ahead "
-                "and cuts it. A workflow cannot be resumed by its run id from another session, so the row must say how to run what is left.")
+        return (f"gitos compact_restore: a rotation of this window is due. It waits for {', '.join(t['command'] for t in flows)}. Choose one. "
+                f"Start no other workflow or agent, because a new one is refused. To carry on here instead, the operator types `{HOLD_WORD}`. (a) It is close to finishing: leave it running. When it returns, record its result in "
+                f"{self.state} and end your turn. The rotation waits for it, with no cap. (b) It is not. In {self.state}, write one "
+                "`Background inventory` row per running workflow, with these fields. Kind: `workflow`. `order/slice`: the workflow's name. `worktree` and `branch`: those "
+                "of each agent that edits files. `still valid if`: what has finished and what remains. `command`: the script path, the run id "
+                "and where its journal is. `command` also holds the instruction that restarts the remaining work. Then end your turn. The rotation goes ahead "
+                "and cuts the workflow. A workflow cannot be resumed by its run id from another session. So the row must say how to run what is left.")
 
     def state_digest(self):
         """The sha256 of the resume or state file's text, or None when there is no file or nothing in it (nothing to read back)."""
@@ -1862,14 +1862,14 @@ def refusal_text(gate, why, text, sprint=False):
         fix = f"Carry on with your work: the rotation is asked for again after that. Only the operator typing `{ROTATE_WORD}` ends the hold sooner"
     elif why == "dirty" and text.startswith(rot.UNREAD):
         fix = (f"correct what keeps it from being read ({Path(gate.home) / 'worktrees.json'} when the reason names that file, else what git "
-               f"reports), then write {gate.signal} again; the operator's `{ROTATE_WORD}` overrides")
+               f"reports), then write {gate.signal} again. The operator's `{ROTATE_WORD}` overrides")
     else:
-        fix = (f"wait for them: their hand-back wakes you; then checkpoint {gate.state} and write {gate.signal} again" if why == "defer" else
-               f"let the builder commit and hand back (never close over its worktree), then write {gate.signal} again; the operator's `rotate now` overrides" if why == "dirty" else
+        fix = (f"wait for them. Their hand-back wakes you. Then checkpoint {gate.state} and write {gate.signal} again" if why == "defer" else
+               f"let the builder commit and hand back (never close over its worktree), then write {gate.signal} again. The operator's `rotate now` overrides" if why == "dirty" else
                f"add the rows to the `{rot.INVENTORY_HEADING}` section of {gate.state} (one row per background item: kind, order, worktree, branch, last commit, "
                f"model, effort, still valid if, and for a watcher or a run its command), then write {gate.signal} again")
     kept = ("Do not tell the operator anything. A subagent or a running workflow is never cut off by a rotation" if sprint else
-            f"A rotation never cuts a reply; a running workflow is cut only by the operator's typed `{ROTATE_WORD}` or over its restart rows, "
+            f"A rotation never cuts a reply. A running workflow is cut only by the operator's typed `{ROTATE_WORD}` or over its restart rows, "
             f"and a subagent only past its hold or after `{ROTATE_WORD}`")
     return (f"gitos compact_restore: the rotation was refused and {gate.signal.name} removed: {text}. {fix}. "
             f"{kept} (references/orchestrator/checkpoint.md).")
@@ -1924,9 +1924,9 @@ def sprint_rotation_text(lead, home, sid, reason):
     inventory = rotation().INVENTORY_HEADING if rotation() else "Background inventory"
     state = sprint_dir(sprint_home(home), sid) / STATE_REL.name
     return (f"{lead}: first, a subagent or workflow of yours that is still running holds the rotation (it is never cut "
-            f"off): wait for its hand-back, start no other workflow, then continue. Then checkpoint {state} (never RESUME.md; with a "
+            f"off). Wait for its hand-back and start no other workflow. Then continue. Then checkpoint {state} (never RESUME.md). Give the checkpoint a "
             f"`{inventory}` section, one row per subagent, workflow, watcher or run "
-            f"still going, which the rotation is refused without). Then, before the signal, {read_back_ask(home, state, f'sprint {sid}'.rstrip())} "
+            f"still going. The rotation is refused without that section. Then, before the signal, {read_back_ask(home, state, f'sprint {sid}'.rstrip())} "
             f"The rotation is refused without it. Then write {sprint_dir(sprint_home(home), sid) / 'ROTATE'} (one line, the "
             f"reason: {reason}) and end the session. Do not tell the operator a "
             "fresh window is ready: the sprint driver starts the next one "
@@ -2041,7 +2041,7 @@ def note_drift(gate, payload, rec):
     if drift == (rec.get("drift") or ""):
         return
     if drift:
-        gate.log("note", f"the session runs {drift}; it was started with {model}/{effort}: a rotation comes back with the saved settings")
+        gate.log("note", f"the session runs {drift}. The session was started with {model}/{effort}: a rotation comes back with the saved settings")
     rec["drift"] = drift
     try:
         gate.ctx.write_text(json.dumps(rec) + "\n", encoding="utf-8")
@@ -2114,7 +2114,7 @@ def context_backstop(payload):
             window, size, mark = session_window(gate, payload, session, path, launch, tokens)
             held = int(old.get("window") or launch)
             if abs(window - held) > COMPACT_MARGIN:          # said once per conclusion, not for every compaction's few tokens
-                gate.log("note", f"this session runs a larger window than it was started with ({launch}): {window} tokens; a rotation comes "
+                gate.log("note", f"this session runs a larger window than it was started with ({launch}): {window} tokens. A rotation comes "
                                  "back with the saved size, so save it on the board to keep it" if window > launch else
                                  f"this session is back to the window it was started with ({launch} tokens)")
         rec = note_context(gate, session, tokens, window, mark=mark)
@@ -2195,21 +2195,21 @@ def request_rotation(home, role, source, session="", cut=False, now=None):
         return False, f"could not mark the rotation ({e.__class__.__name__})"
     over = " (a running workflow is cut)" if flows and cut else ""
     if held:
-        note = "it waits for the typed hold"
-        said = f"`{HOLD_WORD}` holds the {role} window until {clock_text(held)}, so it rotates after that; type {ROTATE_WORD} in the window to rotate sooner"
+        note = "It waits for the typed hold"
+        said = f"`{HOLD_WORD}` holds the {role} window until {clock_text(held)}, so it rotates after that. Type {ROTATE_WORD} in the window to rotate sooner"
     elif flows and not cut:
-        note = "it waits for the running workflow"
-        said = f"the {role} window rotates when the running workflow returns; type {ROTATE_WORD} in the window to cut it"
+        note = "It waits for the running workflow"
+        said = f"the {role} window rotates when the running workflow returns. Type {ROTATE_WORD} in the window to cut it"
     elif deferred:
-        note = f"it overrides the deferral and happens at the next turn end{over}"
+        note = f"It overrides the deferral and happens at the next turn end{over}"
         said = f"the {role} window rotates at its next turn end, subagents in flight or not{over}"
     elif uncommitted:
-        note = f"it ends the hold on uncommitted work and happens at the next turn end{over}"
-        said = f"the {role} window rotates at its next turn end; the uncommitted files stay as they are{over}"
+        note = f"It ends the hold on uncommitted work and happens at the next turn end{over}"
+        said = f"the {role} window rotates at its next turn end. The uncommitted files stay as they are{over}"
     else:
-        note = f"it happens at the next turn end{over}"
+        note = f"It happens at the next turn end{over}"
         said = f"the {role} window rotates at its next turn end{over}"
-    managed_note(home, role, "rotate-requested", f"rotate now asked by {source}; {note}")
+    managed_note(home, role, "rotate-requested", f"rotate now asked by {source}. {note}")
     return True, said
 
 
@@ -2230,7 +2230,7 @@ def _command_home(argv, root_at):
     rest, home = _take_home(argv)
     if home is None:
         home = find_home(str(Path(rest[root_at] if len(rest) > root_at else ".").resolve()))
-    return (home, "") if home is not None and home.is_dir() else (None, "gitos compact_restore: no gitos home found from here; nothing was changed")
+    return (home, "") if home is not None and home.is_dir() else (None, "gitos compact_restore: no gitos home found from here. Nothing was changed")
 
 
 def inventory_plan(home, state_path, root, card=False):
@@ -2263,7 +2263,7 @@ def inventory_plan(home, state_path, root, card=False):
     for v in verdicts if card else ():
         if v["verdict"] in ("stale", "cut") and board.is_file():
             r = v["row"]
-            was = (f"a workflow for {r.get('order')} ({r.get('command')}) that was running and was cut; check its worktrees." if v["verdict"] == "cut" else
+            was = (f"a workflow for {r.get('order')} ({r.get('command')}) that was running and was cut. Check its worktrees." if v["verdict"] == "cut" else
                    f"a {r.get('kind')} for {r.get('order')} (worktree {r.get('worktree')}, branch {r.get('branch')}) that is no longer valid: {v['why']}. "
                    "It was not re-dispatched.")
             try:
@@ -2285,7 +2285,7 @@ def resume_inventory_text(home, state_path, root, card=True):
     if not text:
         return ""
     flat = "; ".join(" ".join(x.split()) for x in text.splitlines()).replace('"', " ").replace("'", " ")
-    return (f" The checkpoint carries a background inventory and the earlier session was rotated with this work running; read it before anything "
+    return (f" The checkpoint carries a background inventory, and the earlier session was rotated with this work running. Read the inventory before anything "
             f"else and act on it: {flat}. A stale or cut row is already on the board as a card.")
 
 
@@ -2362,7 +2362,7 @@ def read_back_command(argv):
     if not live:
         print("\n".join(f"{n:4} | {line}" for n, line in enumerate(lines, 1)))
     found = ledger_findings(home, gate.state)
-    print("The ledger checks:" + ("" if found else " nothing they can see; they cannot tell whether a line is true."))
+    print("The ledger checks:" + ("" if found else " nothing they can see. They cannot tell whether a line is true."))
     for finding in found:
         print(f"- {finding}")
     if live and not saved:
@@ -2400,7 +2400,7 @@ def read_back_command(argv):
         print(f"gitos compact_restore: the read-back could not be recorded in {gate.readback}", file=sys.stderr)
         return 1
     print(f"Recorded as read back, {'the file as it stands' if live else 'exactly as printed above'}. Judge each line against the ledger and "
-          "git; if you change anything, run this again.")
+          "git. If you change anything, run this again.")
     if not sprint and (marked := mark_records_read(home, rest[0])):
         print(f"{marked} record(s) of a forced close marked read.")
     return 0
@@ -2757,7 +2757,7 @@ def clip_section(name, body, budget, path):
     if len(body) > budget:
         cut = len(body) - budget
         body = (body[:budget].rstrip() + f"\n[{name.removesuffix('.md')} truncated: {cut} of {len(body)} "
-                f"characters cut; full file at {path}]")
+                f"characters cut. Full file at {path}]")
     return f"--- {name} ---\n{body}\n--- end {name} ---"
 
 
@@ -3056,8 +3056,8 @@ def build_output(payload):
     why = ("this fresh window starts with neither the router nor the brief" if cleared else
            "a compaction keeps only a summary of files read and the start of an invoked skill")
     marker = (f"The conversation was just {'cleared' if cleared else 'compacted'}. Before anything "
-              f"else, re-read in full, with the Read tool, the gitos router {skill / 'SKILL.md'} "
-              "and then the brief for the role you are working in, with <role> one of orchestrator, "
+              f"else, re-read in full, with the Read tool, the gitos router {skill / 'SKILL.md'}. "
+              "Then re-read the brief for the role you are working in, with <role> one of orchestrator, "
               "implementer, diagnostic, assessor or inception (the router tells you which): "
               f"{skill / 'references' / 'roles'}{os.sep}<role>.md. The directives must be re-read: "
               f"{why}. Keep your first-line role marker (`[gitos · <role> · <focus>]`) in every "
@@ -3082,10 +3082,10 @@ def build_output(payload):
         except OSError:
             state_text = None
         tail.append(f"Sprint state: this sprint keeps its checkpoints in {state} "
-                    f"({'printed above' if state_text is not None else 'not written yet'}) and never writes RESUME.md, "
+                    f"({'printed above' if state_text is not None else 'not written yet'}). The sprint never writes RESUME.md, "
                     "which is the interactive orchestrator's and is printed here to read only.")
     elif foreign:
-        tail.append(f"Your resume file is {resume} ({'printed above' if resume_text is not None else 'not written yet'}); the "
+        tail.append(f"Your resume file is {resume} ({'printed above' if resume_text is not None else 'not written yet'}). The "
                     "orchestrator's RESUME.md is not yours and is read only.")
     elif resume_text is not None:
         tail.extend(freshness_lines(root, resume, resume_text, cleared))
@@ -3109,18 +3109,18 @@ def build_output(payload):
         count = bump_count(count_root(payload, root), session if isinstance(session, str) else "")
         tail.append(f"Compaction count for this session: {count}.")
     if count >= ROTATE_DUE_AT and not sprint:
-        tail.append(f"This is the third compaction or later in this window: a rotation is due now, whatever the context size; the Stop hook says so "
+        tail.append(f"This is the third compaction or later in this window: a rotation is due now, whatever the context size. The Stop hook says so "
                     "(references/orchestrator/checkpoint.md, Rotation triggers).")
     elif count >= ROTATE_AT:
         tail.append(f"This is the second compaction or later in this window: it is survived, not a rotation trigger. The window rotates once its context "
-                    f"reaches {ROTATE_PERCENT}% of the compaction window; the Stop hook measures that and tells you, so do not estimate your own size "
+                    f"reaches {ROTATE_PERCENT}% of the compaction window. The Stop hook measures that and tells you, so do not estimate your own size "
                     "(references/orchestrator/checkpoint.md, Rotation triggers).")
 
     if is_quiet(home, role):
         tail.append(quiet_text(role))
     rows = background_rows(resume_text) if resume_text is not None and not sprint and not foreign else 0
     if rows:
-        tail.append(f"Background: {rows} row(s) in RESUME → Serving / running; check each is still "
+        tail.append(f"Background: {rows} row(s) in RESUME → Serving / running. Check each is still "
                     "wanted, stop it or re-record it.")
     parts = [marker]
     fixed = len(marker) + sum(len(t) for t in tail) + 200
@@ -3242,12 +3242,12 @@ def stop_state(home, canary, sprint=False, sid="", orders=frozenset(), part="all
     stale_open = stale is not None and has_open_slice(home, stale["newer"])
     if stale is not None:
         if stale_open:
-            tail = ("RESUME.md is out of date: refresh it (edit its records in place); the order has an open slice, "
+            tail = ("RESUME.md is out of date: refresh it (edit its records in place). The order has an open slice, "
                     "so do not resolve it yet")
         elif landed:
             tail = None             # the resolution instruction already updates RESUME.md
         else:
-            tail = "refresh RESUME.md (edit its records in place); no order has landed, so there is nothing to resolve"
+            tail = "refresh RESUME.md (edit its records in place). No order has landed, so there is nothing to resolve"
         items.append((False, f"stale:{stale['newer']}@{stale.get('newer_mtime', 0)}", f"RESUME.md is older than {stale['newer']}", tail))
     skew = None if sprint else canary.resume_stamp_skew_item(home)
     if skew is not None:
@@ -3280,8 +3280,8 @@ def stop_state(home, canary, sprint=False, sid="", orders=frozenset(), part="all
     keeper = upkeep_stop_item(home, sprint)
     if keeper is not None:
         items.append((False, keeper[0], keeper[1],
-                      "list the memory keeper's findings with `python <skill>/scripts/upkeep.py check` (read only), review its suggestions with "
-                      "`upkeep.py plan`, turn down what is wrong with `upkeep.py reject <row-id> --reason <why>`, then run `upkeep.py pass` once "
+                      "list the memory keeper's findings with `python <skill>/scripts/upkeep.py check` (read only). Review its suggestions with "
+                      "`upkeep.py plan`. Turn down what is wrong with `upkeep.py reject <row-id> --reason <why>`. Then run `upkeep.py pass` once "
                       "your checkpoint is committed (it applies and posts only what you did not reject)"))
     wait = board_wait(home)         # WO-241: an answered card or an owner action the owner left, not yet acted on and closed
     if wait is not None:
@@ -3324,14 +3324,14 @@ def plain_notice(payload, home, root, message, clean):
         lead = (f"context {tokens} of {window} tokens ({source}) after {count} compactions, past {ROTATE_PERCENT}% of the window" if over else
                 f"{count} compactions, and from compaction {ROTATE_DUE_AT} a rotation is due whatever the size ({size_text(tokens, window, source)})")
         return f"ctx:{tokens * 10 // window if over else 'due'}:{count}", (
-            f"gitos compact_restore: {lead}: if you are the orchestrator, checkpoint RESUME.md now (with its `Background inventory` section), then "
-            f"{read_back_ask(home, Path(home) / RESUME_FILENAME, 'orchestrator')} Then offer the operator a fresh window in one line, and say "
+            f"gitos compact_restore: {lead}: if you are the orchestrator, checkpoint RESUME.md now (with its `Background inventory` section). Then "
+            f"{read_back_ask(home, Path(home) / RESUME_FILENAME, 'orchestrator')} Then offer the operator a fresh window in one line. Say "
             f"that typing `{HOLD_WORD}` exactly puts this off for 2 hours. Any other role ignores this.")
     m = SEAM_RE.search(re.sub(r"^\s*\[gitos[^\]]*\]", "", message)) if clean and not payload.get("background_tasks") else None
     if m:
         wo = (m.group(1) or m.group(2)).upper()
-        return f"seam:{wo}", (f"gitos compact_restore: {wo} is resolved and nothing is in flight, a good seam: if you are the orchestrator, "
-                              f"checkpoint RESUME.md, then {read_back_ask(home, Path(home) / RESUME_FILENAME, 'orchestrator')} "
+        return f"seam:{wo}", (f"gitos compact_restore: {wo} is resolved and nothing is in flight, a good seam. If you are the orchestrator, "
+                              f"checkpoint RESUME.md. Then {read_back_ask(home, Path(home) / RESUME_FILENAME, 'orchestrator')} "
                               "Then offer the operator a fresh window in one line. Any other role ignores this.")
     return None
 
@@ -3345,9 +3345,9 @@ def delegate_notice(payload):
     tasks = gate.tasks_of(payload) if gate is not None else None
     if not any(t["kind"] == "subagent" and t["agent_type"] == "gitos-implementer" for t in tasks or []):
         return None
-    return "delegate:builder", ("gitos compact_restore: a builder is running in this window; this repo delegates build work to a sprint "
-                                "(`python <skill>/scripts/gitos-sprint.py --window --id NAME --orders WO-NNN`): launch one for the confirmed order "
-                                "and keep this window for the goal. Any other role ignores this.")
+    return "delegate:builder", ("gitos compact_restore: a builder is running in this window. This repo delegates build work to a sprint "
+                                "(`python <skill>/scripts/gitos-sprint.py --window --id NAME --orders WO-NNN`). Start one for the confirmed order. "
+                                "Keep this window for the goal. Any other role ignores this.")
 
 
 def capacity_notice(payload, home):
@@ -3371,7 +3371,7 @@ def capacity_notice(payload, home):
     if not ready:
         return None
     return "capacity:" + ",".join(sorted(ready)), (
-        f"gitos compact_restore: this repo allows {limit} builders and {running} run; ready slices wait: {', '.join(ready[:3])}"
+        f"gitos compact_restore: this repo allows {limit} builders and {running} run. Ready slices wait: {', '.join(ready[:3])}"
         f"{' and more' if len(ready) > 3 else ''}. Check their files are disjoint before dispatching, then dispatch them. Any other role ignores this.")
 
 
@@ -3627,7 +3627,7 @@ def managed_prompt_output(payload):
         ok, text = request_rotation(home, role, "the operator's typed command", payload.get("session_id") if isinstance(payload.get("session_id"), str) else "",
                                     cut=True)
         return json.dumps({"hookSpecificOutput": {"hookEventName": PROMPT_EVENT, "additionalContext": (
-            f"gitos compact_restore: {text}. Reply with one short line saying so; the rotation itself is asked for at the end of this turn." if ok else
+            f"gitos compact_restore: {text}. Reply with one short line saying so. The rotation itself is asked for at the end of this turn." if ok else
             f"gitos compact_restore: {text}. Reply with one short line saying so.")}}, ensure_ascii=False)
     else:
         typed = not (wake or prompt.lstrip().startswith(NOT_TYPED))     # a report or a scheduled wake is not the operator typing

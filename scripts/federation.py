@@ -396,7 +396,7 @@ class Foreign(Emission):
             raise EmissionError(
                 f"Foreign.path takes a PATH OBJECT THIS ENGINE COMPOSED, got "
                 f"{type(value).__name__} -> the uncapped carve-out exists because a truncated path "
-                f"stops resolving, and that reasoning does not reach a string read out of "
+                f"stops resolving. That reasoning does not reach a string read out of "
                 f"somebody else's file. Mark it Foreign(...) like any other foreign string")
         return cls(raw(), verbatim=True)
 
@@ -623,7 +623,7 @@ def _render_node(node: object, machine: bool) -> object:
         # layer replaced are four proofs that "we would have noticed" is not a mechanism.
         raise EmissionError(
             f"a BARE str reached the serializer ({len(node)} chars) -> every string on a surface "
-            f"must say whether it is Engine(...) (ours) or Foreign(...) (somebody else's). "
+            f"must carry a mark. The mark is Engine(...) (ours) or Foreign(...) (somebody else's). "
             f"Unmarked cannot be emitted")
     raise EmissionError(
         f"{type(node).__name__} is not emittable -> a surface payload carries marked strings, "
@@ -804,7 +804,7 @@ RECORD_ELEMENT_KINDS = {"groups": ("a string",), "flags": ("a boolean",)}
 # operator to their own file.** The record belongs to another repo, only that repo rewrites it,
 # and the registry is a cache that is re-created on that repo's next bootstrap.
 RECORD_FAULT_FIX = ("only that repo's own heartbeat rewrites its record, so ask its operator to "
-                    "run `federation heartbeat` there - or delete that one file from the "
+                    "run `federation heartbeat` there. Or delete that one file from the "
                     "registry, which is a cache and is re-created on its next bootstrap. Nothing "
                     "in THIS repo needs repairing")
 
@@ -1020,7 +1020,7 @@ def tenant_path(tenant_id: str, registry: "str | os.PathLike | None" = None) -> 
     if not valid_id(tenant_id):
         raise FederationError(
             f"tenant id {tenant_id!r} is not a plain filename token -> the id names this "
-            f"repo's file under the tenants directory; re-run `federation enable` on a repo "
+            f"repo's file under the tenants directory. Re-run `federation enable` on a repo "
             f"whose federation.json carries a well-formed id")
     return registry_dir(registry) / f"{tenant_id}.json"
 
@@ -1140,7 +1140,7 @@ def _atomic_write_text(path: Path, text: str) -> None:
                 time.sleep(REPLACE_BACKOFF_S * (attempt + 1) + random.random() * 0.01)
         raise FederationError(
             f"could not replace {path} after {REPLACE_ATTEMPTS} attempts ({last}) -> another "
-            f"session is holding the record open; re-run the heartbeat")
+            f"session is holding the record open. Re-run the heartbeat")
     finally:
         if tmp.exists():
             try:
@@ -1178,7 +1178,7 @@ def _unlink_retry(path: Path) -> bool:
             time.sleep(REPLACE_BACKOFF_S * (attempt + 1) + random.random() * 0.01)
     raise FederationError(
         f"cannot remove {path} after {REPLACE_ATTEMPTS} attempts ({type(last).__name__}: {last}) "
-        f"-> another session is holding it open; re-run, or remove it by hand")
+        f"-> another session is holding it open. Re-run, or remove it by hand")
 
 
 def _too_deep(node: object, limit: int = MAX_DOC_DEPTH) -> bool:
@@ -1259,7 +1259,7 @@ def _read_json(path: Path) -> "dict | None":
             raise FederationError(
                 f"{path} is not valid UTF-8 (byte {last.start}) -> repair the file (or "
                 f"`federation disable` then `federation enable` to start clean). The BYTE "
-                f"POSITION is reported and the bytes are not: a file this process cannot decode "
+                f"POSITION is reported and the bytes are not. A file this process cannot decode "
                 f"is exactly the file whose contents it must not quote")
         raise FederationError(
             f"cannot read {path} ({type(last).__name__}: {last}) -> fix permissions "
@@ -1277,8 +1277,8 @@ def _read_json(path: Path) -> "dict | None":
         raise FederationError(
             f"{path} is nested deeper than {MAX_DOC_DEPTH} levels -> repair the file (or "
             f"`federation disable` then `federation enable` to start clean). This engine walks a "
-            f"document recursively, so one deeper than it has frames for cannot be read at all; "
-            f"the deepest structure it projects is three levels")
+            f"document recursively, so one deeper than it has frames for cannot be read at all. "
+            f"The deepest structure it projects is three levels")
     if not isinstance(obj, dict):
         raise FederationError(f"{path} is not a JSON object -> repair the file")
     return obj
@@ -1298,7 +1298,7 @@ def read_federation(home: Path) -> "dict | None":
     if not valid_id(tenant_id):
         raise FederationError(
             f"{federation_path(home)} carries no usable `id` ({tenant_id!r}) -> the id is "
-            f"minted once at opt-in; run `federation disable` then `federation enable` to "
+            f"minted once at opt-in. Run `federation disable` then `federation enable` to "
             f"re-opt-in (a new id is minted)")
     # **`schema` WAS THE ONE FIELD THIS READER NEITHER VALIDATED NOR MARKED (R41)**, which is
     # worth naming precisely because `schema` is the field this whole stage started with: it was
@@ -1314,7 +1314,7 @@ def read_federation(home: Path) -> "dict | None":
         raise FederationError(
             f"{federation_path(home)}: `schema` is {json_kind(schema)}, not a number -> any "
             f"`federation set` (e.g. `federation set --name <name>`) rewrites this file with the "
-            f"schema this engine writes; or set it by hand to {SCHEMA}. The TYPE is reported and "
+            f"schema this engine writes. Or set it by hand to {SCHEMA}. The TYPE is reported and "
             f"the value is not: this message is printed, and a truth file can say anything")
     out = {
         "schema": schema,
@@ -1832,7 +1832,7 @@ def _gate_consultable(caller: dict, target: dict) -> "dict | None":
             "flag that governs reading its content", them=Foreign(target["name"])),
         "only the TARGET's operator can change it: `federation set --consultable on` in that "
         "repo. It defaults off, so this is the ordinary answer for a repo that has never "
-        "opted its brain in - nothing on this side overrides it")
+        "opted its brain in. Nothing on this side overrides it")
 
 
 def _gate_accept_proposals(caller: dict, target: dict) -> "dict | None":
@@ -1852,8 +1852,8 @@ def _gate_accept_proposals(caller: dict, target: dict) -> "dict | None":
             "{them} is reachable but its live federation.json says `accept_proposals: off` - "
             "that repo has closed its intake", them=Foreign(target["name"])),
         "only the TARGET's operator can re-open it: `federation set --accept-proposals on` in "
-        "that repo. Nothing on this side overrides it, and nothing on this side should try - "
-        "the finding still needs to reach them, so hand it over the way you would have before "
+        "that repo. Nothing on this side overrides it, and nothing on this side should try. "
+        "The finding still needs to reach them, so hand it over the way you would have before "
         "federation existed")
 
 
@@ -1886,7 +1886,7 @@ def _allow_consult(target_cfg: dict, cand: dict, target_home: Path, shared: "lis
             "`consultable: on`",
             them=Foreign(target_cfg["name"]), shared=Foreign(", ".join(shared))),
         "dispatch a READ-ONLY agent scoped to that brain, then record the ANSWER (not a "
-        "transcript) in THIS repo's brain - see references/federation.md",
+        "transcript) in THIS repo's brain. See references/federation.md",
         target={**view, Engine("shared_groups"): [Foreign(g) for g in shared],
                 Engine("brain_path"): Foreign.path(consult_brain_path(target_home))},
         query=Foreign(query), action=Engine("consult"))
@@ -1985,7 +1985,7 @@ def authorize_action(home: Path, target: str, action: str,
                 "this repo is not federated ({file} is absent), so it belongs to no group and "
                 "can reach nobody", file=Engine(str(federation_path(home)))),
             "`federation enable [--groups a,b]` in THIS repo, then re-run. Reachability is a "
-            "group intersection and an unfederated repo has no groups to intersect - this is "
+            "group intersection and an unfederated repo has no groups to intersect. This is "
             "not the target refusing you, it is this side having no standing to ask",
             target=None, query=asked, action=Engine(action))
 
@@ -1997,9 +1997,9 @@ def authorize_action(home: Path, target: str, action: str,
                 "no tenant on this machine is registered as {asked} (matched by id, then by "
                 "display name)", asked=asked),
             "`federation status --all` lists every registered tenant. The registry is a lazy "
-            "cache: a repo that has not run gitos since it opted in has not registered yet (its "
-            "next bootstrap heartbeat does that), and a record that cannot be PARSED is not "
-            "matchable either - the fleet view shows both cases",
+            "cache. A repo that has not run gitos since it opted in has not registered yet (its "
+            "next bootstrap heartbeat does that). A record that cannot be PARSED is not "
+            "matchable either. The fleet view shows both cases",
             target=None, query=asked, action=Engine(action))
     if len(candidates) > 1:
         # The candidates come from the REGISTRY, so each id and display name is a sibling's own
@@ -2015,7 +2015,7 @@ def authorize_action(home: Path, target: str, action: str,
             Message(Message.template("{asked} is the display name of ", asked=asked),
                     len(candidates), Engine(" tenants: "), *listed),
             "re-run naming the ID instead of the display name (an id is a filename, so it is "
-            "unique on this machine), or give one of them a distinct `federation set --name`. "
+            "unique on this machine). Or give one of them a distinct `federation set --name`. "
             f"This tool will not pick one for you - {spec['guess_fix']}",
             target=None, query=asked, action=Engine(action),
             candidates=[payload(id=c["id"], name=c["name"], home_path=c["home_path"])
@@ -2050,7 +2050,7 @@ def authorize_action(home: Path, target: str, action: str,
                 # `cd` to, so it is a foreign string like any other: capped and delimited.
                 where=cand["home_path"] if cand_home else Foreign("<no path>")),
             "the target moved, was removed, or sits on a volume that is not mounted. Mount it "
-            "and run `federation heartbeat` IN THAT REPO to re-point its row - the registry is "
+            "and run `federation heartbeat` IN THAT REPO to re-point its row. The registry is "
             "a cache and only that repo may rewrite its own row. Pruning a dead tenant is the "
             "operator's decision, never a side effect of asking",
             target=None, query=asked, home_path=cand["home_path"],
@@ -2068,8 +2068,8 @@ def authorize_action(home: Path, target: str, action: str,
                 "{file} exists but could not be read: {fault}",
                 file=Foreign.path(federation_path(target_home)), fault=e.marked()),
             "repair it in the TARGET repo (its own canary reports the same fault locally). An "
-            "unreadable truth file is a refusal, never an assumed posture - reading it as "
-            "'simply not federated' would switch federation off in silence, and assuming the "
+            "unreadable truth file is a refusal, never an assumed posture. Reading it as "
+            "'simply not federated' would switch federation off in silence. Assuming the "
             "cached posture would be authorizing from the cache",
             target=None, query=asked, home_path=Foreign.path(target_home),
             action=Engine(action))
@@ -2214,8 +2214,8 @@ def proposal_path(directory: Path, proposal_id: str) -> Path:
     if not valid_proposal_id(proposal_id):
         raise FederationError(
             f"proposal id {str(proposal_id)[:64]!r} is not a 32-character hex token -> the id "
-            f"names a file inside a repo's intake directory, so it is a fingerprint and nothing "
-            f"else; re-derive it with `fingerprint()`")
+            f"names a file inside a repo's intake directory. So it is a fingerprint and nothing "
+            f"else. Re-derive it with `fingerprint()`")
     return directory / f"{proposal_id}.md"
 
 
@@ -2528,9 +2528,9 @@ HEADER_FAULTS = {
     "not-json": "{file}: the proposal header is not valid JSON",
     "not-object": "{file}: the proposal header is {got}, not a JSON object",
     "schema": ("{file}: the proposal schema is {got}, this engine reads {want} -> a proposal "
-               "written by a newer engine is refused by name, never half-parsed; upgrade this "
+               "written by a newer engine is refused by name, never half-parsed. Upgrade this "
                "repo, or ask the sender to re-file"),
-    "proposal-id": ("{file}: the header carries no usable `proposal_id` (it is {got}; the id is "
+    "proposal-id": ("{file}: the header carries no usable `proposal_id` (it is {got}, and the id is "
                     "a 32-character hex token)"),
     "id-mismatch": ("{file}: the header's `proposal_id` does not match the filename -> the id "
                     "names the file, so a mismatch means the file was renamed or hand-edited"),
@@ -2540,7 +2540,7 @@ HEADER_FAULTS = {
     "groups": "{file}: the header's `sender_groups` is {got}, not a list of names",
     "disposition": "{file}: the header's `disposition` is {got}, not an object",
     "no-terminator": ("{file}: no `{close}` terminator in the first {lines} lines -> this is not "
-                      "a conforming proposal; it is reported, never interpreted"),
+                      "a conforming proposal. It is reported, never interpreted"),
     "no-opener": "{file}: does not begin with `{open}` -> not a conforming proposal",
     "unreadable": "{file}: cannot be read ({oserror})",
     "no-split": "{file}: no proposal terminator -> not a conforming proposal",
@@ -3478,8 +3478,8 @@ def _print_offer(r: dict) -> None:
     if not r["ask"]:
         return
     if r["kind"] == OFFER_ENABLE:
-        print(f"federation: {r['siblings']} other gitos repo(s) on this machine are federated; "
-              f"this one is not.")
+        print(f"federation: {r['siblings']} other gitos repo(s) on this machine are federated. "
+              f"This one is not.")
     else:
         print(f"federation: {len(r['groups'])} group(s) on this machine that this repo is not in.")
     for g in r["groups"]:
@@ -3489,7 +3489,7 @@ def _print_offer(r: dict) -> None:
         print("  join      `federation enable --groups <name>`  - or plain `federation enable` "
               "to start in the default group")
         print("  exposure  after enabling, consultable is OFF (siblings cannot read this repo's "
-              "brain) and accept-proposals is ON (a sibling can queue a proposal for you to "
+              "brain). The accept-proposals flag is ON (a sibling can queue a proposal for you to "
               "adjudicate). `federation set` changes either.")
     else:
         # **`--groups` REPLACES THE SET.** Saying so here is the difference between joining a
@@ -3499,10 +3499,10 @@ def _print_offer(r: dict) -> None:
               "`--groups` REPLACES the set, so name the ones you are already in too")
     if any(not g["joinable"] for g in r["groups"]):
         print("  NOT JOINABLE BY NAME means the label does not survive display intact (too long, "
-              "or carrying characters a line cannot show), so retyping it would make a new group "
+              "or carrying characters a line cannot show). So retyping it would make a new group "
               "of one rather than join that one. Ask that repo's operator for the exact label.")
     if r["unreadable"]:
-        print(f"  note      {r['unreadable']} registry record(s) could not be read; "
+        print(f"  note      {r['unreadable']} registry record(s) could not be read. "
               f"`federation status --all` names them. They are not counted above.")
     print("  nothing is written unless you run one of those commands.")
 
@@ -3620,7 +3620,7 @@ def _print_fleet(view: dict) -> None:
     """
     scope = view["scope"]
     where = "all groups on this machine" if scope == "all" else f"groups: {', '.join(scope)}"
-    print(f"\n  fleet ({where}; dormant after {view['dormant_days']}d) - freshness is DERIVED "
+    print(f"\n  fleet ({where}, dormant after {view['dormant_days']}d) - freshness is DERIVED "
           f"at read time, never stored")
     if not view["groups"] and not view["unreadable"]:
         print("    no tenant records match -> nobody else has registered yet, or the registry "
@@ -3637,7 +3637,7 @@ def _print_fleet(view: dict) -> None:
             # that IS silent — a typo'd group name makes a group of one and the repo is invisible
             # to its intended peers while believing it is federated.
             print("        - the only member of this group. Normal while a domain is being "
-                  "stood up; if the name is a typo, `federation set --groups ...` fixes it.")
+                  "stood up. If the name is a typo, `federation set --groups ...` fixes it.")
     for bad in view["unreadable"]:
         print(f"    ! {bad['file']} could not be read: {bad['error']}")
 
@@ -3792,7 +3792,7 @@ def cmd_enable(root: Path, home: Path, args: argparse.Namespace) -> "tuple[int, 
             print(f"  gitignore {r['gitignore']} '{r['gitignore_pattern']}' in "
                   f"{r['gitignore_path']} (opt-in is per checkout, so the file stays out of git)")
         elif ignore_status == "skipped":
-            print("  gitignore SKIPPED - the home is not inside the repo root; ignore "
+            print("  gitignore SKIPPED - the home is not inside the repo root. Ignore "
                   f"'{FEDERATION_FILENAME}' by hand so the opt-in stays per checkout")
         print("  the registry is refreshed by the next bootstrap heartbeat")
     return 0, report
@@ -3860,7 +3860,7 @@ def cmd_disable(root: Path, home: Path, args: argparse.Namespace) -> "tuple[int,
         print(f"  removed   {r['removed_path']}")
         if removed_late:
             print("  removed   tenant record (yes - a heartbeat re-registered while this repo "
-                  "was opting out; the second sweep collected it)")
+                  "was opting out. The second sweep collected it)")
         else:
             print(f"  removed   tenant record ({'yes' if removed_now else 'none was registered'})")
         print("  re-enabling opts in again and mints a NEW id (identity is per opt-in)")
@@ -3921,7 +3921,7 @@ def _print_consult(result: dict) -> None:
         print(f"  next      {result['fix']}")
         print("  scope     the agent is DIRECTED read-only and scoped to that brain - a "
               "prompt-level scope, not a sandbox (references/federation.md).")
-        print("  enforced  this tool authorized; it did not consult - it dispatched nothing "
+        print("  enforced  this tool authorized. It did not consult - it dispatched nothing "
               "and read no brain.")
         return
     _print_refusal("consult", result)
@@ -3943,7 +3943,7 @@ def _print_file(result: dict) -> None:
     tgt = result.get("target") or {}
     if result["verdict"] == "refuse":
         _print_refusal("file", result, fallback=(
-            "the earlier proposal is still pending in that repo, unmarked - tell its operator it "
+            "the earlier proposal is still pending in that repo, unmarked. Tell its operator it "
             "no longer stands (they can decline it), or re-run once the cause above is fixed. A "
             "refused mark must never leave a stale proposal nobody was told about."
             if result.get("mark") else None))
@@ -3964,10 +3964,10 @@ def _print_file(result: dict) -> None:
         print(f"  would write {result['proposal_path']}")
         print(f"  proposal  {result['proposal_id']}   ({result['disposition']})")
         print(f"  title     {result['title']}")
-        print(f"  pointer   {result['source_ref']}   (summary {result['summary_chars']} chars; "
+        print(f"  pointer   {result['source_ref']}   (summary {result['summary_chars']} chars, "
               f"evidence stays here)")
         print("  gate      OUTBOUND CONFIRM - a cross-file is an outward-facing, hard-to-reverse "
-              "action into somebody else's repo, and this is the orchestrator's standing "
+              "action into somebody else's repo. This is the orchestrator's standing "
               "'irreversible / outward-facing actions' boundary "
               "(references/roles/orchestrator.md -> Role boundary) applied at THIS step.")
         _print_mark_lines(result)
@@ -3978,7 +3978,7 @@ def _print_file(result: dict) -> None:
     print(f"  wrote     {result['proposal_path']}   ({result['write']})")
     print(f"  proposal  {result['proposal_id']}")
     print(f"  outbound  recorded at {result['outbox_path']}")
-    print("  landed as a PROPOSAL, not a work-order: it becomes work in that repo only if that "
+    print("  landed as a PROPOSAL, not a work-order. It becomes work in that repo only if that "
           "repo's operator accepts it and that repo authors its own work-order.")
     _print_mark_lines(result)
     print("  scope     one file, in that repo's intake/ - nothing else there was read or "
@@ -3991,8 +3991,8 @@ def _print_mark_lines(result: dict) -> None:
         return
     by = f" by {result['superseded_by']}" if result.get("superseded_by") else ""
     print(f"  marks     {result['marks_proposal']}  -> {result['mark']}{by}   "
-          f"({result['mark_write']}; reason: {result['mark_reason']})")
-    print(f"            in {result['mark_path']} - the earlier proposal's header only; its body "
+          f"({result['mark_write']}, reason: {result['mark_reason']})")
+    print(f"            in {result['mark_path']} - the earlier proposal's header only. Its body "
           f"is untouched and it leaves that repo's live listing")
 
 
@@ -4007,7 +4007,7 @@ def _print_withdraw(result: dict) -> None:
         print(f"  proposal  {result['marks_proposal']}   ({result['mark']})")
         print(f"  reason    {result['mark_reason']}")
         print("  gate      OUTBOUND CONFIRM - marking a proposal is a write into somebody else's "
-              "repo, the same outward-facing, hard-to-reverse action as filing one "
+              "repo. Marking is the same outward-facing, hard-to-reverse action as filing one "
               "(references/roles/orchestrator.md -> Role boundary) applied at THIS step.")
         print("  next      confirm with the OPERATOR, then re-run the same command with "
               "--confirm.")
@@ -4017,7 +4017,7 @@ def _print_withdraw(result: dict) -> None:
     print(f"  reason    {result['mark_reason']}")
     print(f"  wrote     {result['mark_path']}")
     print("  scope     one file, in that repo's intake/: the earlier proposal's header. It stays "
-          "there until that repo's operator archives it; its listing now reports it as "
+          "there until that repo's operator archives it. The listing now reports it as "
           "withdrawn, not live.")
 
 
@@ -4031,7 +4031,7 @@ def _file_usage_fault(args: argparse.Namespace, mark_token: "str | None") -> "st
             return "--reason belongs to --supersedes / --withdraw (a plain file has no reason)"
     elif not sanitize_title(args.reason or ""):
         return ("--supersedes / --withdraw needs --reason \"...\" -> one line saying why the "
-                "earlier proposal no longer stands; the receiver's listing shows it")
+                "earlier proposal no longer stands. The receiver's listing shows it")
     if args.withdraw:
         given = [k for k, v in words.items() if v is not None]
         return (f"--withdraw files nothing, so it takes no {', '.join(given)}" if given else None)
@@ -4059,7 +4059,7 @@ def _plan_mark(home: Path, sender: dict, verdict: dict, target_home: Path,
         return 2, payload(error=e.marked())
     if old_id == new_pid:
         print("federation file: --supersedes names the proposal being filed -> it must name an "
-              "EARLIER one (a different title or --source-ref makes a different proposal)",
+              "EARLIER one. A different title or --source-ref makes a different proposal",
               file=sys.stderr)
         return 2, payload(error=Engine("a proposal cannot supersede itself"))
     them = verdict["target"]["name"]
@@ -4077,14 +4077,14 @@ def _plan_mark(home: Path, sender: dict, verdict: dict, target_home: Path,
                              "cannot be marked", them=them, pid=Engine(old_id),
                              state=(settled.get("disposition") or {}).get("state")
                              or Engine("settled")),
-            "that repo has judged it; if it is wrong, talk to their operator")
+            "that repo has judged it. If it is wrong, talk to their operator")
     path = proposal_path(intake_dir(target_home), old_id)
     if not path.is_file():
         return refuse(
             "no-such-proposal",
             Message.template("{them} holds no pending proposal {pid} in its intake",
                              them=them, pid=Engine(old_id)),
-            "`federation status` lists what this repo filed; name one of those ids (a proposal "
+            "`federation status` lists what this repo filed. Name one of those ids (a proposal "
             "its operator already archived cannot be marked)")
     try:
         meta = read_proposal_header(path)
@@ -4093,13 +4093,13 @@ def _plan_mark(home: Path, sender: dict, verdict: dict, target_home: Path,
             "proposal-unreadable",
             Message.template("{them}'s copy of {pid} is not a conforming proposal, so it is not "
                              "marked", them=them, pid=Engine(old_id)),
-            "tell that repo's operator; this tool never edits a file it cannot read as a proposal")
+            "tell that repo's operator. This tool never edits a file it cannot read as a proposal")
     if emission_text(meta["sender_id"]) != sender["id"]:
         return refuse(
             "not-your-proposal",
             Message.template("proposal {pid} in {them}'s intake was filed by another sender, not "
                              "by this repo", them=them, pid=Engine(old_id)),
-            "a sender marks only its OWN proposals; nothing was written")
+            "a sender marks only its OWN proposals. Nothing was written")
     text = marked_proposal_text(target_home, old_id, state, str(args.reason),
                                 new_pid if state == "superseded" else None)
     existing = None
@@ -4131,7 +4131,7 @@ def _apply_mark(home: Path, target_home: Path, plan: dict) -> str:
     note it on the sender's own outbox record for that proposal. Nothing is written when the file
     is already byte-identical."""
     if plan["existing"] == plan["text"]:
-        write_state = "unchanged (byte-identical; nothing was written)"
+        write_state = "unchanged (byte-identical, and nothing was written)"
     else:
         write_proposal(target_home, plan["old_id"], plan["text"])
         write_state = "marked"
@@ -4219,12 +4219,12 @@ def cmd_file(root: Path, home: Path, args: argparse.Namespace) -> "tuple[int, di
     summary = str(args.summary)
     if not title:
         print("federation file: --title is empty after normalization -> a proposal is listed by "
-              "its title; give it a one-line name", file=sys.stderr)
+              "its title. Give it a one-line name", file=sys.stderr)
         return 2, payload(error=Engine("empty title"))
     if len(summary.strip()) > SUMMARY_MAX:
         print(f"federation file: --summary is {len(summary.strip())} chars, over the "
               f"{SUMMARY_MAX}-char payload cap -> a proposal carries a SUMMARY plus a POINTER "
-              f"back to your work-order, never verbatim evidence: it lands in that repo's "
+              f"back to your work-order. A proposal never carries verbatim evidence. The proposal lands in that repo's "
               f"git-tracked home and rides their history forever. Shorten it and let "
               f"--source-ref carry the detail.", file=sys.stderr)
         return 2, payload(error=Engine("summary over cap"), chars=len(summary.strip()))
@@ -4263,11 +4263,11 @@ def cmd_file(root: Path, home: Path, args: argparse.Namespace) -> "tuple[int, di
                     state=disp.get("state") or Engine("settled"), pid=Engine(pid)),
                 *([Message.template(" - their note, in their words: {note}",
                                     note=disp["note"])] if disp.get("note") else [])),
-            "that repo has judged this finding; re-filing it would put a settled question back "
-            "on their board as a fresh decision, which is how a confirmation step decays into a "
+            "that repo has judged this finding. Re-filing it would put a settled question back "
+            "on their board as a fresh decision. That is how a confirmation step decays into a "
             "rubber stamp. If this is genuinely NEW, give it a distinct --title (the id is a "
             "fingerprint of sender + title + --source-ref). If you disagree with the decision, "
-            "talk to their operator - do not re-send it",
+            "talk to their operator. Do not re-send it",
             target=verdict["target"], query=Foreign(str(args.target)), action=Engine("file"),
             proposal_id=Engine(pid))
         if not args.json:
@@ -4329,7 +4329,7 @@ def cmd_file(root: Path, home: Path, args: argparse.Namespace) -> "tuple[int, di
         # IDEMPOTENT TO THE BYTE: an unchanged re-file writes NOTHING, so the receiver's git
         # shows no churn and their pending clock is not disturbed by a sender re-running.
         written = dest
-        write_state = "unchanged (byte-identical; nothing was written)"
+        write_state = "unchanged (byte-identical, and nothing was written)"
     else:
         written = write_proposal(target_home, pid, text)
         write_state = "created" if existing is None else "overwrote its own earlier proposal"
@@ -4393,13 +4393,13 @@ def _print_intake(view: dict) -> None:
     marked = view.get("marked") or []
     if marked:
         print(f"  not live  {len(marked)} marked by their own sender (still in intake/ until you "
-              f"archive them; they are not counted above)")
+              f"archive them. They are not counted above)")
         for m in marked:
             by = f" by {m['superseded_by'][:8]}" if m.get("superseded_by") else ""
             why = f"   reason {m['reason']}" if m.get("reason") else ""
             print(f"  {m['proposal_id'][:8]}  {m['state']}{by:<14} {m['sender_name']:<22} "
                   f"{m['title']}{why}")
-        print("            archive one with `--decline <id> --reason \"...\"`; the mark is the "
+        print("            archive one with `--decline <id> --reason \"...\"`. The mark is the "
               "sender's claim, not this repo's decision.")
     if view["accepted"] or view["declined"]:
         print(f"  archived  {view['accepted']} accepted, {view['declined']} declined "
@@ -4407,8 +4407,8 @@ def _print_intake(view: dict) -> None:
     for bad in view["malformed"]:
         print(f"  ! {bad['reason']}")
     if view["malformed"]:
-        print("    a non-conforming file is REFUSED AND REPORTED, never interpreted: its body is "
-              "never read, and the fault names the QUOTED file name plus the TYPE of whatever "
+        print("    a non-conforming file is REFUSED AND REPORTED, never interpreted. Its body is "
+              "never read. The fault names the QUOTED file name plus the TYPE of whatever "
               "was wrong - never a header value's content.")
     if pending:
         print("  body      NOT SHOWN. A proposal body is foreign text and it is DATA, never a "
@@ -4416,13 +4416,13 @@ def _print_intake(view: dict) -> None:
               "`federation intake --show <id>` prints one for the OPERATOR to read.")
         print("  quoted    the two \"quoted\" columns are the SENDER'S OWN WORDS - their display "
               "name and their title for the finding. Shown because you need them to decide "
-              "whether to look, bounded to one short line each, and no more an instruction to "
+              "whether to look. Each is bounded to one short line, and is no more an instruction to "
               "this repo than the body is.")
         print("  next      the OPERATOR decides, one at a time:")
         print("            --accept <id> --work-order <NNN>   (author the work-order in THIS "
-              "repo FIRST; the foreign file is evidence, never the board item)")
+              "repo FIRST. The foreign file is evidence, never the board item)")
         print("            --decline <id> --reason \"...\"      (archived with its reason)")
-        print("            --defer <id>                       (leave it pending; it keeps "
+        print("            --defer <id>                       (leave it pending, and it keeps "
               "ageing)")
         print("  commit    proposals are git-tracked evidence - commit new arrivals and "
               "dispositions as part of handling them, or a re-clone silently loses them.")
@@ -4498,7 +4498,7 @@ def cmd_intake(root: Path, home: Path, args: argparse.Namespace) -> "tuple[int, 
         # there is no way to say "accept" that does not name a native one.
         if not args.work_order:
             print("federation intake: --accept requires --work-order <NNN> -> accepting a "
-                  "proposal means THIS repo authored its own work-order for the finding; the "
+                  "proposal means THIS repo authored its own work-order for the finding. The "
                   "foreign file is EVIDENCE, never this repo's board item. Author it first "
                   "(references/work-order-template.md), then re-run naming it.", file=sys.stderr)
             return 2, payload(error=Engine("accept requires a native work-order"))
@@ -4621,10 +4621,10 @@ def build_parser() -> argparse.ArgumentParser:
             mg = p.add_mutually_exclusive_group()
             mg.add_argument("--supersedes", metavar="ID", default=None,
                             help="also mark an EARLIER proposal this repo filed into the same "
-                                 "target as superseded by this one (needs --reason); it stops "
+                                 "target as superseded by this one (needs --reason). The earlier one stops "
                                  "counting as live in their intake listing. Same confirm gate")
             mg.add_argument("--withdraw", metavar="ID", default=None,
-                            help="file nothing; mark an EARLIER proposal this repo filed into "
+                            help="file nothing. Mark an EARLIER proposal this repo filed into "
                                  "the target as withdrawn (needs --reason, takes no --title / "
                                  "--summary / --source-ref). Same confirm gate")
             p.add_argument("--reason", default=None,
@@ -4632,18 +4632,18 @@ def build_parser() -> argparse.ArgumentParser:
                                 "--supersedes / --withdraw)")
             p.add_argument("--confirm", action="store_true",
                            help="THE OUTBOUND CONFIRM GATE. Without it this is a dry run that "
-                                "writes nothing - a cross-file is an outward-facing action into "
+                                "writes nothing. A cross-file is an outward-facing action into "
                                 "somebody else's repo and the operator confirms it at this step")
         if name == "intake":
             g = p.add_mutually_exclusive_group()
             g.add_argument("--show", metavar="ID", default=None,
-                           help="print ONE proposal's body (foreign text; the listing never "
+                           help="print ONE proposal's body (foreign text, and the listing never "
                                 "shows it). This is the explicit human ask")
             g.add_argument("--accept", metavar="ID", default=None,
                            help="accept a proposal - requires --work-order naming a work-order "
                                 "THIS repo already authored")
             g.add_argument("--decline", metavar="ID", default=None,
-                           help="decline a proposal - requires --reason; archived, not deleted")
+                           help="decline a proposal - requires --reason. The proposal is archived, not deleted")
             g.add_argument("--defer", metavar="ID", default=None,
                            help="leave it pending (a deliberate no-op: pending IS the deferral)")
             p.add_argument("--work-order", dest="work_order", default=None, metavar="NNN",
@@ -4735,7 +4735,7 @@ def main(argv: "list[str] | None" = None) -> int:
         # here, so the message says whose bug it is and the `--json` half carries the CLASS and
         # not the text (the text quotes a length and a type, and future ones may quote more).
         print(f"federation: internal emission fault ({e}) -> this is a defect in the tool, not "
-              f"something to repair in this repo. The command did not complete; report it with "
+              f"something to repair in this repo. The command did not complete. Report it with "
               f"the command line you used.", file=sys.stderr)
         if args.json:
             print(emit_json(payload(error=Engine("internal emission fault - see stderr"),

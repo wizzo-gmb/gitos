@@ -145,7 +145,7 @@ def hold(path, tasks: list, now: float, override: bool, cap: float, cut: bool = 
     override = override and (cut or not flows)
     if override:
         _drop(path)
-        return False, [f"rotation deferral overridden by rotate now: {what}" + (f"; running {running} is cut and cannot be resumed" if flows else "")]
+        return False, [f"rotation deferral overridden by rotate now: {what}" + (f". Running {running} is cut and cannot be resumed" if flows else "")]
     if flows and ready:                 # the rows say how to bring them back: only the subagents beside them still hold
         if not subs:
             _drop(path)
@@ -153,13 +153,13 @@ def hold(path, tasks: list, now: float, override: bool, cap: float, cut: bool = 
         flows, what = [], f"{len(subs)} agent(s) in flight ({orders_text(subs)})"
     if flows:
         _put(path, {**state, "first": state.get("first", now), "since": now, "ids": ids, "capped": False, "flowed": True})
-        return True, [] if ids == state.get("ids") else [f"rotation deferred: {what}; no cap while a workflow runs"]
+        return True, [] if ids == state.get("ids") else [f"rotation deferred: {what}. No cap while a workflow runs"]
     if state.get("flowed"):             # the cap's clock starts at the first check that sees subagents alone
         _put(path, {**state, "ids": ids, "since": now, "capped": False, "flowed": False})
-        return True, [f"rotation still deferred: {what}; cap {cap:g} s from now ({DEFER_MAX_ENV})"]
+        return True, [f"rotation still deferred: {what}. Cap {cap:g} s from now ({DEFER_MAX_ENV})"]
     if "since" not in state:            # no record, or one a typed hold left without a clock
         _put(path, {**state, "since": now, "ids": ids, "capped": False})
-        return True, [f"rotation deferred: {what}; cap {cap:g} s ({DEFER_MAX_ENV})"]
+        return True, [f"rotation deferred: {what}. Cap {cap:g} s ({DEFER_MAX_ENV})"]
     if state.get("capped"):
         return False, []
     if now - float(state.get("since", now)) >= cap:
@@ -340,7 +340,7 @@ def dirty_hold(path, items: list, now: float, override: bool, cap: float, releas
         if state.get("released"):
             return False, [], False
         _put(path, {"released": True, "names": names})
-        return False, [f"rotation goes ahead over {what}, unchanged for {cap:g} s or more; the files stay as they are"], False
+        return False, [f"rotation goes ahead over {what}, unchanged for {cap:g} s or more. The files stay as they are"], False
     if not state or state.get("released"):
         _put(path, {"since": now, "names": names, "carded": False})
         return True, [f"rotation held: {what}"], False
@@ -351,7 +351,7 @@ def dirty_hold(path, items: list, now: float, override: bool, cap: float, releas
         lines.append(f"rotation still held: {what}")
     if not state.get("carded") and now - float(state.get("since", now)) >= cap:
         _put(path, {**state, "carded": True})
-        return True, lines + [f"rotation hold past {cap:g} s: {what}; one board card, still held"], True
+        return True, lines + [f"rotation hold past {cap:g} s: {what}. One board card, still held"], True
     return True, lines, False
 
 
@@ -544,18 +544,18 @@ def plan_text(verdicts: list) -> str:
     for v in verdicts:
         r = v["row"]
         if v["verdict"] == "redispatch":
-            lines.append(f"redispatch {r.get('order')}: same model {r.get('model')} and effort {r.get('effort')}; brief it with the order plus what "
-                         f"branch {r.get('branch')} already holds (git log from the main branch, last commit {r.get('last commit')}); worktree {r.get('worktree')}")
+            lines.append(f"redispatch {r.get('order')}: same model {r.get('model')} and effort {r.get('effort')}. Brief it with the order plus what "
+                         f"branch {r.get('branch')} already holds (git log from the main branch, last commit {r.get('last commit')}). Worktree {r.get('worktree')}")
         elif v["verdict"] == "stale":
-            lines.append(f"stale {r.get('kind')} {r.get('order')}: {v['why']}; do not dispatch it, put a board card marked stale")
+            lines.append(f"stale {r.get('kind')} {r.get('order')}: {v['why']}. Do not dispatch it. Put a board card marked stale")
         elif v["verdict"] == "restart":
-            lines.append(f"restart watcher {r.get('order')}: {v['why']}; command {r.get('command')}")
+            lines.append(f"restart watcher {r.get('order')}: {v['why']}. Command {r.get('command')}")
         elif v["verdict"] == "skip":
-            lines.append(f"drop watcher {r.get('order')}: {v['why']}; do not restart it")
+            lines.append(f"drop watcher {r.get('order')}: {v['why']}. Do not restart it")
         elif v["verdict"] == "cut":
             lines.append(f"workflow {r.get('order')} ({r.get('command')}) was running at the checkpoint and was cut by the rotation. Do not assume "
-                         "it can resume (never by run id from another session): restart what is left as the row says, and report a row "
-                         "that cannot be restarted; its result is not received unless the checkpoint records it. Check git log and status in its worktrees, "
+                         "it can resume (never by run id from another session). Restart what is left as the row says, and report a row "
+                         "that cannot be restarted. The workflow's result is not received unless the checkpoint records it. Check git log and status in its worktrees, "
                          "then decide on a new run.")
         elif v["verdict"] == "follow":
             lines.append(f"follow run {r.get('order')}: {r.get('command')} ({v['why']})")

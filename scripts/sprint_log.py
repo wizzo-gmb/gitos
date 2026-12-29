@@ -231,8 +231,8 @@ def sprint_cost(root: Path, sessions: list, env=None) -> str:
                 w = cr.summarise(cr.read_file(wf, seen), cr.DEFAULT_PRICES)
                 workers += w["usd"]
                 unpriced = unpriced or not w["priced"]
-        text = f"${orch + workers:.2f} (orchestrator ${orch:.2f}, workers ${workers:.2f}; approximate)"
-        return text + ("; some models unpriced" if unpriced else "")
+        text = f"${orch + workers:.2f} (approximate: orchestrator ${orch:.2f}, workers ${workers:.2f})"
+        return text + (", some models unpriced" if unpriced else "")
     except Exception:
         return ""
 
@@ -404,7 +404,7 @@ def wait_stop_cli(home: Path, a) -> int:
         if since.tzinfo is None:
             since = since.astimezone()
         if since > datetime.now().astimezone():
-            print(f"sprint_log: --since {a.since!r} is later than now: no record is stamped after it, so every stop would be "
+            print(f"sprint_log: --since {a.since!r} is later than now. No record is stamped after it, so every stop would be "
                   "ignored (use `now` for the time of the watch)", file=sys.stderr)
             return 1
     names = a.ids or ([] if a.all_live else [""])
@@ -487,13 +487,13 @@ def main(argv=None) -> int:
     add.add_argument("--ref", default="", help="the order, WO-NNN")
     add.add_argument("--session", default="")
     wait = sub.add_parser("wait-stop", help="block until one of the sprints has a stop or error record (read only)")
-    wait.add_argument("--id", action="append", default=[], dest="ids", metavar="NAME", help="a named sprint (repeatable); none: the exclusive one")
+    wait.add_argument("--id", action="append", default=[], dest="ids", metavar="NAME", help="a named sprint (repeatable). None: the exclusive one")
     wait.add_argument("--timeout", type=float, default=None, metavar="S", help="give up after this many seconds (exit 3)")
-    wait.add_argument("--since", default="", metavar="ISO-TIME", help="ignore records stamped before this time (`now`: the time of the call; a later time is refused)")
+    wait.add_argument("--since", default="", metavar="ISO-TIME", help="ignore records stamped before this time (`now`: the time of the call, and a later time is refused)")
     wait.add_argument("--all-live", action="store_true", dest="all_live", help="watch every live sprint, re-read each loop (one launched later too), and end on a dead driver")
     wait.add_argument("--poll", type=float, default=WAIT_POLL, metavar="S", help=argparse.SUPPRESS)
     stat = sub.add_parser("status", help="each running or unfolded sprint in a few lines (read only)")
-    stat.add_argument("--id", action="append", default=[], dest="ids", metavar="NAME", help="a named sprint (repeatable); none: all of them")
+    stat.add_argument("--id", action="append", default=[], dest="ids", metavar="NAME", help="a named sprint (repeatable). None: all of them")
     a = ap.parse_args(argv)
     try:
         found = home_from_env_or_cwd()

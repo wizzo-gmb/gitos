@@ -190,7 +190,7 @@ def format_status(home, global_dir_=None) -> str:
     if cfg["error"]:
         first += f" ({cfg['error']})"
     elif cfg["state"] == "missing":
-        first += f" (no {SETTING}; off by default)"
+        first += f" (no {SETTING}, so off by default)"
     out = [first,
            f"global selected: {', '.join(cfg['global']) or '(none)'}",
            f"repo off: {', '.join(cfg['repo_off']) or '(none)'}"]

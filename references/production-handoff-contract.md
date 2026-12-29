@@ -1,8 +1,8 @@
 # Production Handoff Contract
 
-**What goes here:** before a piece of software is handed from the environment where it was built (dev/research/staging) to the environment where it runs for real (production/live), a set of questions must be answered in writing. This reference defines the sections and explains what belongs in each; for a worked end-to-end instantiation see `references/profiles.md`.
+**What goes here:** a set of questions that must be answered in writing before software is handed over. The handover is from the environment where it was built (dev/research/staging) to the one where it runs for real (production/live). This reference defines the sections and explains what belongs in each. For a worked end-to-end instantiation see `references/profiles.md`.
 
-The contract is not bureaucracy — it's a forcing function for discovering the gaps between how the system behaves in development and how it will behave live. The highest-value section is the last one: **known prod-vs-dev deltas**, the things you already know will behave differently. Surprises after deployment are expensive; writing them down before deployment is cheap.
+The contract is not bureaucracy. It's a forcing function for discovering the gaps between how the system behaves in development and how it will behave live. The highest-value section is the last one: **known prod-vs-dev deltas**, the things you already know will behave differently. Surprises after deployment are expensive. Writing them down before deployment is cheap.
 
 ---
 
@@ -20,7 +20,7 @@ Store it at `.gitos/production-contract.md` (scaffolded by `scaffold.py` when th
 
 *What to document here:* The exact shape of what goes in and what comes out. For a service: request schema, response schema, error codes. For a model: input feature vector spec (names, types, ranges), output format (score, label, confidence). For a library: public API surface, function signatures, return types. For a pipeline: input table/file schema, output table/file schema, null-handling policy.
 
-Why this matters: if the caller and the callee disagree about the contract, the system fails silently at the boundary — wrong column names, wrong types, unexpected nulls. Document the contract so both sides can be tested against it independently.
+Why this matters: if the caller and the callee disagree about the contract, the system fails silently at the boundary. Examples are wrong column names, wrong types and unexpected nulls. Document the contract so both sides can be tested against it independently.
 
 ```
 interface:
@@ -44,7 +44,7 @@ environment:
 
 ### 3. Data provenance and migration
 
-*What to document here:* Where the data the system consumes comes from, how old it is allowed to be, and what happens if it's missing or stale. If a schema migration is needed to move from dev to prod, describe it. If the system reads from a live feed, document the feed's reliability SLA and what the system does when it misses an update.
+*What to document here:* Where the data the system consumes comes from, and how old it is allowed to be. Also document what happens if it's missing or stale. If a schema migration is needed to move from dev to prod, describe it. If the system reads from a live feed, document the feed's reliability SLA. Also document what the system does when it misses an update.
 
 ```
 data:
@@ -70,7 +70,7 @@ rollback:
   confirmation: <FILL — how you know rollback succeeded>
 ```
 
-**Writes with an unknown outcome.** A write to an external system (a payment, an order, a message, a migration step) that times out or loses its connection may or may not have happened. Classify every such write as `not-sent`, `sent-ok` or `sent-unknown`. A `sent-unknown` write is never retried or reclassified blind: settle it by reading the authoritative state first. Record the intent durably before sending, tagged so that a restarted process can tell its own writes from anyone else's.
+**Writes with an unknown outcome.** A write to an external system that times out or loses its connection may or may not have happened. Examples of such writes are a payment, an order, a message and a migration step. Classify every such write as `not-sent`, `sent-ok` or `sent-unknown`. A `sent-unknown` write is never retried or reclassified blind: settle it by reading the authoritative state first. Record the intent durably before sending, tagged so that a restarted process can tell its own writes from anyone else's.
 
 ```
 ambiguous_writes:
@@ -101,7 +101,7 @@ observability:
 
 ### 6. Performance budget
 
-*What to document here:* The latency, throughput, and resource ceilings the system is expected to operate within. These should match (or be derived from) the acceptance criteria in `HANDOFF.md §Acceptance criteria`. Include both the steady-state expectation and the degraded-mode floor: how slow is too slow, how much memory is too much, and what triggers a scale-up vs. an incident.
+*What to document here:* The latency, throughput, and resource ceilings the system is expected to operate within. These should match (or be derived from) the acceptance criteria in `HANDOFF.md §Acceptance criteria`. Include both the steady-state expectation and the degraded-mode floor. State how slow is too slow, how much memory is too much, and what triggers a scale-up vs. an incident.
 
 ```
 performance:
@@ -125,7 +125,7 @@ security:
 
 ### 8. Dependency pinning
 
-*What to document here:* Every external dependency the system relies on — language runtime version, library versions, OS packages, external services, infrastructure components — and how they're pinned. "Latest" is not a pin. Document what happens if a dependency is unavailable: does the system degrade gracefully or fail hard?
+*What to document here:* Every external dependency the system relies on, and how each is pinned. That covers language runtime version, library versions, OS packages, external services and infrastructure components. "Latest" is not a pin. Document what happens if a dependency is unavailable: does the system degrade gracefully or fail hard?
 
 ```
 dependencies:
@@ -136,11 +136,11 @@ dependencies:
   test_doubles: <FILL — each fake of an external system, what it is checked against, and where it is kinder than the real one>
 ```
 
-**Test doubles are no kinder than the real system.** A fake or stub for an external system follows the real system's documented behaviour, never a kinder reading of it: message ordering, partial failures, rejections and delays included. Where a fake is known to be kinder, list the difference under section 10. Keep the vendor's acceptance scenarios as data and run them against every implementation, fake and real, after each dependency upgrade and before replacing one implementation with another.
+**Test doubles are no kinder than the real system.** A fake or stub for an external system follows the real system's documented behaviour, never a kinder reading of it. That includes message ordering, partial failures, rejections and delays. Where a fake is known to be kinder, list the difference under section 10. Keep the vendor's acceptance scenarios as data. Run them against every implementation, fake and real, after each dependency upgrade and before replacing one implementation with another.
 
 ### 9. Runbook
 
-*What to document here:* The step-by-step operating procedures for the things that will definitely need doing: starting, stopping, restarting, checking health, clearing a stuck job, rotating a credential. Written for the person who will be on call at 2am who may not be the person who built this. Commands are literal; flags are explained.
+*What to document here:* The step-by-step operating procedures for the things that will definitely need doing. Those things are starting, stopping, restarting, checking health, clearing a stuck job, rotating a credential. Written for the person who will be on call at 2am who may not be the person who built this. Commands are literal and flags are explained.
 
 ```
 runbook:
@@ -154,7 +154,12 @@ runbook:
 
 ### 10. Known prod-vs-dev deltas (the highest-value section)
 
-*What to document here:* The behavioral differences between the environment where this was built and the environment where it will run. These are the things you already know are different — document them here rather than discovering them in production. Each delta has: what the dev behavior is, what the prod behavior will be, the expected impact on the system's metrics, and how you'll monitor whether the impact is within tolerance.
+*What to document here:* The behavioral differences between the environment where this was built and the environment where it will run. These are the things you already know are different. Document them here rather than discovering them in production. Each delta has:
+
+- what the dev behavior is
+- what the prod behavior will be
+- the expected impact on the system's metrics
+- how you'll monitor whether the impact is within tolerance
 
 This is the highest-value section because it converts known surprises into managed risks. Every delta not written here is a surprise waiting to happen at the worst time.
 
@@ -173,4 +178,4 @@ prod_vs_dev_deltas:
 
 ## Filling the contract
 
-The contract is filled at the point of promotion. In plan mode, the inception orchestrator adds a "fill production-handoff contract" step to the plan before any deployment work begins. The `<FILL>` placeholders are replaced with project-specific answers; none are left blank — a blank means "unknown", which must be named explicitly as a risk.
+The contract is filled at the point of promotion. In plan mode, the inception orchestrator adds a "fill production-handoff contract" step to the plan before any deployment work begins. The `<FILL>` placeholders are replaced with project-specific answers. None are left blank — a blank means "unknown", which must be named explicitly as a risk.

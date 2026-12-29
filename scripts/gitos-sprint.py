@@ -126,7 +126,7 @@ STUCK_AFTER = 2              # rotations in a row with the ledger unchanged
 CARD_TAB = "sprint"
 CARD_OPTION = "stop=Stop after the current WO"
 CARD_TITLE = "Stop the sprint after the current work-order"
-CARD_BODY = ("The sprint finishes the order it is on, writes its state and stops. Pressing Stop is the only thing this card does; "
+CARD_BODY = ("The sprint finishes the order it is on, writes its state and stops. Pressing Stop is the only thing this card does. "
              "Ctrl-C in the terminal stops at once.")
 IGNORE_LINES = ("sprint/", "board/local/sprint.html")      # relative to the home
 INTERRUPT_MARK = "<!-- gitos-sprint-interrupted -->"
@@ -496,7 +496,7 @@ def add_worktree(root: Path, path: Path, branch: str, base: str) -> None:
     if rc != 0:
         said = f"git worktree add {path} failed ({plain_line(err)[:200] or 'no output'})"
         if kept and kept[-1]:
-            said = f"what a refused `git worktree add` left was not cleared: {kept[-1]}; {said}"
+            said = f"what a refused `git worktree add` left was not cleared: {kept[-1]}. The refusal: {said}"
         raise RuntimeError(said)
 
 
@@ -746,13 +746,13 @@ def parse_args(argv=None) -> argparse.Namespace:
     ap.add_argument("repo", nargs="?", default=None, help="the repo root (default: the current directory)")
     sup.add_session_options(ap)
     ap.add_argument("--orders", type=parse_orders, default=(), metavar="NUMS",
-                    help="work only these open orders (253,254 or WO-253,WO-254); default: every open order")
+                    help="work only these open orders (253,254 or WO-253,WO-254). Default: every open order")
     ap.add_argument("--id", type=parse_id, default=None, metavar="NAME",
-                    help="a named sprint (needs --orders): runs beside other named sprints on disjoint orders; default: the "
+                    help="a named sprint (needs --orders): runs beside other named sprints on disjoint orders. Default: the "
                          "exclusive sprint")
     ap.add_argument("--resume", type=parse_id, default=None, metavar="NAME",
-                    help="start the named sprint NAME again after it stopped (needs --orders): its STATE.md and STOP are archived and the "
-                         "session starts from that state; without it a launch is refused while they exist")
+                    help="start the named sprint NAME again after it stopped (needs --orders). Its STATE.md and STOP are archived and the "
+                         "session starts from that state. Without this flag a launch is refused while they exist")
     sup.add_window_option(ap)
     a = ap.parse_args(argv)
     a.argv = list(sys.argv[1:] if argv is None else argv)
@@ -952,7 +952,7 @@ def preflight(args, env, root: "Path | None", home: "Path | None", platform: str
                 if why:
                     out.append(f"--orders {ref} is refused: {why}")
     elif "ready" not in marks.values():
-        out.append("no order is marked `sprint: ready`; prepare orders in a normal orchestrator window "
+        out.append("no order is marked `sprint: ready`. Prepare orders in a normal orchestrator window "
                    "(references/orchestrator/sprint-prep.md), or pass --orders")
     if not args.orders and "ready" in marks.values() and not candidate_orders((), home):
         out.append("no order marked `sprint: ready` has a slice to dispatch: write or ready its slices in a normal orchestrator "
@@ -988,9 +988,9 @@ def session_label(sid: str = "") -> str:
 def asks_text(name: str, sprint_dir: Path) -> str:
     """The part of the start prompt about asking the side assessor (the rules are in orchestrator/sprint.md, *Asking the side assessor*)."""
     return (f" Your session name is {name}: it is the reply-to of every ask you send. A decision that would stop you for the operator "
-            f"goes to the side assessor first when one is live, and you keep working on other orders. Ask ledger commands take "
+            f"goes to the side assessor first when one is live. You keep working on other orders. Ask ledger commands take "
             f"$GITOS_SPRINT_HOME as the home. When only orders waiting on an open ask remain, end your turn after writing "
-            f"{Path(sprint_dir).as_posix()}/{IDLE_FILE} (never a STOP for it) and delete that file the moment you take work again.")
+            f"{Path(sprint_dir).as_posix()}/{IDLE_FILE} (never a STOP for it). Delete that file the moment you take work again.")
 
 
 def keeper_hand_on(home) -> str:
@@ -1021,9 +1021,9 @@ def resume_prompt(sid: str, home: str, where: str, state: str, stop: str) -> str
     where_text = f"{home}/{where}" if where else "none was left"
     return (f"This is a resume: sprint {sid} stopped earlier and the operator has started it again. Its stopped run ended with "
             f"{plain_line(stop)[:200] or 'no STOP line'}. Its STATE.md is archived at {where_text}"
-            + (f"; its text follows (cut: read the file for the rest): " if cut else "; its text follows: ")
+            + (f". Its text follows (cut: read the file for the rest): " if cut else ". Its text follows: ")
             + (body[:RESUME_TEXT_MAX] if body else "(empty)")
-            + ". Continue from that state: it is yours to read at your first step, take its next step, and write a fresh STATE.md "
+            + ". Continue from that state. It is yours to read at your first step. Take its next step. Write a fresh STATE.md "
               "at your first checkpoint.")
 
 
@@ -1037,32 +1037,32 @@ def start_prompt(skill_dir: Path = SKILL_DIR, orders: tuple = (), sid: str = "",
     if sid:
         folder = f"{Path(home).as_posix()}/sprint/{sid}/" if home is not None else f"sprint/{sid}/ under the gitos home"
         allow += (f" You are sprint {sid}, one of possibly several in this home: your state, log and signals are in {folder} "
-                  f"(STATE.md, STOP, ROTATE, BUSY), never in sprint/ itself and never in your worktree; GITOS_SPRINT_ID={sid} is set, "
-                  f"so sprint_log.py logs to your own log. The sprint's owner board is $GITOS_SPRINT_HOME/board/board.py: run "
+                  f"(STATE.md, STOP, ROTATE, BUSY), never in sprint/ itself and never in your worktree. GITOS_SPRINT_ID={sid} is set, "
+                  f"so sprint_log.py logs to your own log. The sprint's owner board is $GITOS_SPRINT_HOME/board/board.py. Run "
                   f"python $GITOS_SPRINT_HOME/board/board.py for every card and never the board.py of your worktree.")
         if worktree is not None:
             if land_via:
                 cmd = " ".join(" ".join(land_via).replace('"', "").replace("'", "").replace("`", "").split())   # the prompt is one plain line
                 allow += (f" You work in your own git worktree {Path(worktree).as_posix()} on branch {sprint_branch(sid)}: resolve each order "
-                          f"there and commit it there; an order reaches the main branch only through this home's land command, "
+                          f"there and commit it there. An order reaches the main branch only through this home's land command, "
                           "never by merging, committing or editing in the main checkout. "
-                          f"Land with {cmd} from your worktree, and never run worktree.py land yourself; "
-                          "a land refusal is a Stop card, never a retry loop.")
+                          f"Land with {cmd} from your worktree, and never run worktree.py land yourself. "
+                          "A land refusal is a Stop card, never a retry loop.")
             else:
                 allow += (f" You work in your own git worktree {Path(worktree).as_posix()} on branch {sprint_branch(sid)}: resolve each order "
-                          f"there and commit it there; an order reaches the main branch only through python {s}/scripts/worktree.py land, "
+                          f"there and commit it there. An order reaches the main branch only through python {s}/scripts/worktree.py land, "
                           "never by merging, committing or editing in the main checkout. "
-                          "Land with worktree.py land --wait <seconds>; a land refusal is a Stop card, never a retry loop.")
+                          "Land with worktree.py land --wait <seconds>. A land refusal is a Stop card, never a retry loop.")
     if name and home is not None:
         allow += asks_text(name, compact_restore.sprint_dir(home, sid))
     if home is not None and (keeper := keeper_hand_on(home)):
         allow += " " + keeper
     return (f"/gitos resume, sprint mode: an unattended run started by the sprint driver, operator away. "
-            f"The gitos skill is at {s}; read {s}/references/orchestrator/sprint.md and follow it. "
+            f"The gitos skill is at {s}. Read {s}/references/orchestrator/sprint.md and follow it. "
             f"Reply with the marker line only (orchestrator/sprint.md, Output). "
-            f"Log progress with: python {s}/scripts/sprint_log.py add KIND MESSAGE --ref WO-N, where KIND is start "
-            f"when you begin an order (log it after the Stop card and STOP file check for that order, never before), done when you "
-            f"resolve it, or note, and MESSAGE is one short line.{allow}")
+            f"Log progress with: python {s}/scripts/sprint_log.py add KIND MESSAGE --ref WO-N. KIND is start "
+            f"when you begin an order, done when you "
+            f"resolve it, or note. Log a start after the Stop card and STOP file check for that order, never before. MESSAGE is one short line.{allow}")
 
 
 def build_command(claude: str, args, session_id: str, prompt: "str | None" = None, worktree: "Path | None" = None,
@@ -1270,7 +1270,7 @@ def put_note(home: Path, mark: str, note: str, failed: str, sid: "str | None" = 
     except FileNotFoundError:
         text = STATE_HEADER
     except OSError as e:
-        note_to_log(home, f"{STATE_REL.name} could not be read ({e}); {failed}", sid)
+        note_to_log(home, f"{STATE_REL.name} could not be read ({e}): {failed}", sid)
         return None
     eol = "\r\n" if "\r\n" in text else "\n"
     text = text.replace("\r\n", "\n")
@@ -1293,7 +1293,7 @@ def put_note(home: Path, mark: str, note: str, failed: str, sid: "str | None" = 
                 os.unlink(tmp)
             except OSError:
                 pass
-        note_to_log(home, f"{STATE_REL.name} could not be written ({e}); {failed}", sid)
+        note_to_log(home, f"{STATE_REL.name} could not be written ({e}): {failed}", sid)
         return None
     return path
 
@@ -1301,8 +1301,8 @@ def put_note(home: Path, mark: str, note: str, failed: str, sid: "str | None" = 
 def write_interrupted_note(home: Path, when: str, order: str, how: str, sid: str = "") -> "Path | None":
     """The interrupted note, by `put_note`. It says what the driver knows and not that anything finished."""
     order = note_ref(order)
-    note = (f"{INTERRUPT_MARK}\n- **Sprint interrupted at {when}** ({how}); last order in progress: "
-            f"{order or 'unknown'}. The orchestrator did not checkpoint this: check the ledger, the worktrees and the "
+    note = (f"{INTERRUPT_MARK}\n- **Sprint interrupted at {when}** ({how}). Last order in progress: "
+            f"{order or 'unknown'}. The orchestrator did not checkpoint this. Check the ledger, the worktrees and the "
             f"last commits before trusting the rest of this file.\n")
     return put_note(home, INTERRUPT_MARK, note, f"interrupted at {when}, last order: {order or 'unknown'}", sid)
 
@@ -1318,8 +1318,8 @@ def refusal_text(bad: list) -> str:
 
 def write_refused_note(home: Path, when: str, bad: list, sid: str = "") -> "Path | None":
     """The refusal note, by `put_note`: the next interactive orchestrator folds it into RESUME at its first action."""
-    fix = "fix it" if len(bad) == 1 else "fix them"
-    note = (f"{REFUSED_MARK}\n- **Sprint refused {when}:** {refusal_text(bad)}; {fix} in a normal orchestrator window, "
+    fix = "Fix it" if len(bad) == 1 else "Fix them"
+    note = (f"{REFUSED_MARK}\n- **Sprint refused {when}:** {refusal_text(bad)}. {fix} in a normal orchestrator window, "
             f"then rerun.\n")
     return put_note(home, REFUSED_MARK, note, f"refused at {when}: {refusal_text(bad)}", sid)
 
@@ -1356,7 +1356,7 @@ def report_refusal(home: Path, bad: list, when: "str | None" = None, sid: "str |
             pass
     wrote = write_refused_note(home, when, bad, sid)
     return ("STATE.md carries a `sprint refused` note" if wrote
-            else "no state file was written (the note is in the sprint log)")
+            else "No state file was written (the note is in the sprint log)")
 
 
 def ensure_tab(home: Path, tab: str = CARD_TAB) -> bool:
@@ -1534,7 +1534,7 @@ class Sprint:
         side_ask.mark_ask(self.home, rec["id"], "carded")
         if unruled:
             side_ask.mark_ask(self.home, rec["id"], "ruled", word="UNRULED")
-        self.log("note", f"ask {rec['id']} on {ref} carded for the owner: {why}" + ("; the sprint goes on, unruled" if unruled else ""), ref)
+        self.log("note", f"ask {rec['id']} on {ref} carded for the owner: {why}" + (". The sprint goes on, unruled" if unruled else ""), ref)
 
     def card_asks(self, rows: list, mine: dict, ending: bool = False) -> None:
         """Card each of `rows` (side_ask.due rows, or just ids) that is this sprint's own. A card that fails is said once in the log."""
@@ -1548,7 +1548,7 @@ class Sprint:
             except (RuntimeError, OSError, ValueError, subprocess.SubprocessError, side_ask.AskError) as e:
                 if rec["id"] not in self.ask_failed:
                     self.ask_failed.add(rec["id"])
-                    self.log("note", f"ask {rec['id']} could not be carded ({plain_line(e)[:160]}); tried again at the next sweep")
+                    self.log("note", f"ask {rec['id']} could not be carded ({plain_line(e)[:160]}). It is tried again at the next sweep")
 
     def sweep_asks(self) -> None:
         """About once a minute: every own ask that is due for a card (no ruling after `card_min`, or not delivered) gets one. The re-send of
@@ -1580,8 +1580,8 @@ class Sprint:
             ids = ", ".join(sorted(self.own_asks()))
             waiting, unsure = ((), ()) if ids else self.asks_with_owner()
             text = (f"operator-decision: idle {minutes:g} min " + (f"with only orders waiting on side asks left ({ids})" if ids else
-                    "with no side ask open" + (f"; waiting on the owner's answer: {', '.join(waiting)}" if waiting else "")
-                    + (f"; carded earlier, answer not known: {', '.join(unsure)}" if unsure else "")))[:200]
+                    "with no side ask open" + (f". Waiting on the owner's answer: {', '.join(waiting)}" if waiting else "")
+                    + (f". Carded earlier, answer not known: {', '.join(unsure)}" if unsure else "")))[:200]
             self.stop_file.write_text(text + "\n", encoding="utf-8")
             self.log("note", text)
         except Exception as e:
@@ -1629,10 +1629,10 @@ class Sprint:
             last_line = f"[{last['kind']}] {plain_line(last.get('msg', ''))[:160]}" if last else "none"
             state = f"{self.sprint_dir}{os.sep}STATE.md"
             if self.sid:
-                first = (f"Sprint {self.sid} stopped by itself and is not running now: read why below, fix what it names, then start it "
+                first = (f"Sprint {self.sid} stopped by itself and is not running now. Read why below, fix what it names, then start it "
                          "again with the resume command.")
             else:
-                first = ("The exclusive sprint stopped by itself and is not running now: read why below, fold its state in a normal "
+                first = ("The exclusive sprint stopped by itself and is not running now. Read why below, fold its state in a normal "
                          "window, then start it again.")
             body = (f"{first} Why: {reason}. Last log line: {last_line}. Sprint id: {self.sid or 'exclusive'}. Its state is in "
                     f"{plain_line(state)} and its log is {plain_line(self.log_path)}. To start it again: {self.resume_command()}")
@@ -1741,7 +1741,7 @@ class Sprint:
             return
         self.spent.add(ident)
         mark = f"<!-- gitos-sprint-busy-{len(self.spent)} -->"
-        note = (f"{mark}\n- A BUSY lease was left behind and ended by {by}; the repo's tooling should remove it when its action "
+        note = (f"{mark}\n- A BUSY lease was left behind and ended by {by}. The repo's tooling should remove it when its action "
                 f"settles.\n")
         put_note(self.home, mark, note, f"a BUSY lease was left behind and ended by {by}")
 
@@ -1783,9 +1783,9 @@ class Sprint:
                 self.log("note", f"close deferred: BUSY until {text}")
             return True
         if self.defer_since is not None:
-            self.log("note", f"BUSY lease over ({text}); closing")
+            self.log("note", f"BUSY lease over ({text}). Closing")
         elif text.startswith("BUSY is not a lease"):
-            self.log("note", f"{text}; closing as usual")
+            self.log("note", f"{text}. Closing as usual")
         return False
 
     def hold_rotation(self) -> bool:
@@ -1822,7 +1822,7 @@ class Sprint:
         info = close_session(proc, self.ops, transcript=self.transcript(sid) if sid else None)
         left = info["survivors"]
         self.log("error" if left else "note",
-                 f"closed ({why}) by {info['method']} in {info['seconds']} s; " +
+                 f"closed ({why}) by {info['method']} in {info['seconds']} s. " +
                  (f"{len(left)} process(es) survived: {', '.join(map(str, left))}" if left else "no process left"))
         skipped = self.wait_settle() if self.guard is not None else ""
         # after every close, a force-kill included, once the repo's outside state has had its settle time
@@ -1853,7 +1853,7 @@ class Sprint:
                 write_guard_note(self.home, datetime.now().astimezone().isoformat(timespec="seconds"), "", survivors_text(survivors),
                                  self.sid)
             return ""
-        return self.fail_guard(plain_line(f"{when}: `{' '.join(cmd)}` {what}" + (f"; last output: {tail}" if tail else "")), survivors)
+        return self.fail_guard(plain_line(f"{when}: `{' '.join(cmd)}` {what}" + (f". Last output: {tail}" if tail else "")), survivors)
 
     def end_guard_failed(self, text: str) -> int:
         """The sprint ends because the guard did not pass: no launch follows. A STOP file is left for the operator unless one is
@@ -1865,7 +1865,7 @@ class Sprint:
                 pass
         self.end_cards("sprint ended: guard-failed")
         self.card_unexpected_end(f"guard-failed: {text}")
-        self.ops.say(f"\nsprint ended: guard-failed: {text}; STATE.md carries a note. Log: {self.log_path}")
+        self.ops.say(f"\nsprint ended: guard-failed: {text}. STATE.md carries a note. Log: {self.log_path}")
         return 1 if self.sessions else 2
 
     def end_stop(self, ident: str, reason: str, ref: str = "", guard: str = "") -> int:
@@ -1876,7 +1876,7 @@ class Sprint:
         self.clean_end = ident in CLEAN_STOPS
         self.end_cards(f"sprint ended: {ident or reason or 'stop'}")
         if guard:
-            self.card_unexpected_end(f"{msg}; then the guard failed: {guard}")
+            self.card_unexpected_end(f"{msg}. Then the guard failed: {guard}")
         elif ident not in CLEAN_STOPS and ident not in SESSION_CARDED_STOPS:
             self.card_unexpected_end(msg)
         left = self.still_open()
@@ -1890,8 +1890,8 @@ class Sprint:
             order = last_order(slog.read_records(self.home, self.sid), self.ops.worktree_orders())
             when = datetime.now().astimezone().isoformat(timespec="seconds")
             wrote = write_interrupted_note(self.home, when, order, how or msg, self.sid)
-            where = "STATE.md carries an interrupted note" if wrote else "no state file was written (the note is in this log)"
-            msg = f"{msg}; {where} (last order: {note_ref(order) or 'unknown'})"
+            where = "STATE.md carries an interrupted note" if wrote else "No state file was written (the note is in this log)"
+            msg = f"{msg}. {where} (last order: {note_ref(order) or 'unknown'})"
         self.log(kind, msg)
         self.end_cards(f"sprint ended: {msg}"[:140])
         if card:
@@ -1907,7 +1907,7 @@ class Sprint:
         self.log("error", msg)
         self.end_cards(f"sprint ended: {msg}"[:140])
         self.card_unexpected_end(msg)
-        self.ops.say(f"\nsprint ended: {msg}; {where}. Log: {self.log_path}")
+        self.ops.say(f"\nsprint ended: {msg}. {where}. Log: {self.log_path}")
         return 1
 
     def run(self) -> int:
@@ -1972,7 +1972,7 @@ class Sprint:
             except OSError:
                 held = False
             if held:
-                self.log("note", "STATE.md carries a note for the operator: it and STOP stay in place; read them before the next start")
+                self.log("note", "STATE.md carries a note for the operator: it and STOP stay in place. Read them before the next start")
                 return
             arch = self.sprint_dir / "archive"
             self.archive_files((state, self.stop_file))
@@ -1990,7 +1990,7 @@ class Sprint:
             a.orders = candidate_orders(a.orders, self.home)
         except (RuntimeError, ValueError, OSError, subprocess.SubprocessError) as e:
             what = e if isinstance(e, (RuntimeError, ValueError)) else f"{type(e).__name__}: {e}"
-            msg = f"{str(what)[:300]}; nothing was launched"
+            msg = f"{str(what)[:300]}. Nothing was launched"
             try:
                 slog.add_record(self.home, "error", msg, sid=self.sid)
             except OSError:
@@ -2158,7 +2158,7 @@ class Sprint:
             if missing:
                 if not discard_worktree(self.root, path, branch):
                     self.worktree = None             # one left in place stays named: `finish_worktree` says why
-                raise RuntimeError(f"--orders {', '.join(missing)} is not an open work-order at the tip of {base}: a sprint worktree is "
+                raise RuntimeError(f"--orders {', '.join(missing)} is not an open work-order at the tip of {base}. A sprint worktree is "
                                    f"made from that tip, so commit the order there first")
 
     def note_leftover(self) -> None:
@@ -2181,7 +2181,7 @@ class Sprint:
             stops, states = sorted(arch.glob("STOP-*")), sorted(arch.glob("STATE-*.md"))
             if not stops or not states or not stops[-1].read_text(encoding="utf-8-sig", errors="replace").startswith("stop-card"):
                 return
-            self.ops.say(f"sprint: sprint {self.sid} was last ended by a Stop card; its STATE.md is archived at "
+            self.ops.say(f"sprint: sprint {self.sid} was last ended by a Stop card. Its STATE.md is archived at "
                          f"{states[-1].relative_to(self.home).as_posix()}. Read it if this run should pick up where that one stopped.")
         except Exception:
             pass
@@ -2225,8 +2225,8 @@ class Sprint:
                 except OSError:
                     pass
                 mark = f"<!-- gitos-sprint-release-{f.stem} -->"
-                put_note(self.home, mark, f"{mark}\n- **A claim was left behind:** {plain_line(msg)}; {plain_line(f)} names this sprint and a "
-                         "pid that is gone, so the next sprint on that order takes it over as stale; remove the file to clear it.\n", msg, self.sid)
+                put_note(self.home, mark, f"{mark}\n- **A claim was left behind:** {plain_line(msg)}. {plain_line(f)} names this sprint and a "
+                         "pid that is gone, so the next sprint on that order takes it over as stale. Remove the file to clear it.\n", msg, self.sid)
                 self.ops.say(f"sprint: {msg}")
             except Exception:
                 pass
@@ -2241,7 +2241,7 @@ class Sprint:
             except OSError:
                 pass
             mark = f"<!-- gitos-sprint-claim-{ref} -->"
-            put_note(self.home, mark, f"{mark}\n- A stale claim was taken over: {plain_line(msg)}; check that order's worktree "
+            put_note(self.home, mark, f"{mark}\n- A stale claim was taken over: {plain_line(msg)}. Check that order's worktree "
                      "and branch before trusting them.\n", msg, self.sid)
 
     def settle(self, sid: str, proc) -> None:
@@ -2250,7 +2250,7 @@ class Sprint:
         if proc.poll() is None:
             log = self.transcript(sid)
             if self.ops.mtime(log) is None:
-                self.ops.say(f"sprint: no session log at {log}; the quiet wait before the close is a plain pause")
+                self.ops.say(f"sprint: no session log at {log}. The quiet wait before the close is a plain pause")
             wait_quiet(log, self.ops)
 
 
@@ -2316,14 +2316,14 @@ def run_main(args, env, ops_factory) -> int:
         for p in problems:
             print(f"sprint: {p}", file=sys.stderr)
         bad = input_problems(home, args.orders) if home is not None else []
-        where = f"; {report_refusal(home, bad)}" if bad else ""
+        where = f". {report_refusal(home, bad)}" if bad else ""
         print(f"sprint: nothing was launched{where}", file=sys.stderr)
         return 2
     if args.window:
         return launch_window(args, root, env)
     if env.get("CLAUDECODE"):
-        print("sprint: started inside a Claude session without --window: that session's close (a rotation, /exit, a kill) ends its process tree, "
-              "this sprint with it; start it with --window to keep it running (references/sprint.md)", file=sys.stderr)
+        print("sprint: started inside a Claude session without --window. That session's close (a rotation, /exit, a kill) ends its process tree, "
+              "this sprint with it. Start the sprint with --window to keep it running (references/sprint.md)", file=sys.stderr)
     ops = (ops_factory or Ops)(root, home, env, claude)
     with exit_signals():
         return Sprint(args, root, home, env, ops, claude, sources).run()

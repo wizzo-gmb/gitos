@@ -79,34 +79,34 @@ def start_prompt(skill_dir: Path = SKILL_DIR) -> str:
     """One line, no quote marks: the router, what this window is, the first action and the rotation rule (assessment mode)."""
     s = Path(skill_dir).as_posix()
     return (f"/gitos resume, managed assessor window: started by gitos-assessor.py, the operator is here and types in this window. "
-            f"The gitos skill is at {s}; read {s}/SKILL.md and open as the assessor ({s}/references/roles/assessor.md): the operator names "
+            f"The gitos skill is at {s}. Read {s}/SKILL.md and open as the assessor ({s}/references/roles/assessor.md). The operator names "
             f"the focus, or it is the whole project against its goal. If assessments/RESUME.md exists and says an assessment is in "
             f"progress, ask the operator in one line whether to continue it. That file is your own resume file, not an earlier report. "
-            f"This window rotates itself at 75 % of its compaction window after its second compaction: at the end of a turn the harness asks you for a one-line notice, an "
-            f"assessments/RESUME.md checkpoint and a rotate signal; do exactly that when asked, and never stop in the middle of a turn for "
+            f"This window rotates itself at 75 % of its compaction window after its second compaction. At the end of a turn the harness asks you for a one-line notice, an "
+            f"assessments/RESUME.md checkpoint and a rotate signal. Do exactly that when asked, and never stop in the middle of a turn for "
             f"it. Stay read-only. Keep the role marker line as the first line of every reply.")
 
 
 def resume_prompt(rotation: int, skill_dir: Path = SKILL_DIR) -> str:
     """The prompt of a session that follows a rotation: resume from the checkpoint the session before it wrote (assessment mode)."""
     s = Path(skill_dir).as_posix()
-    return (f"/gitos resume, managed assessor window, a fresh session after rotation {rotation}: the earlier session rotated at its "
-            f"context limit (75 % of the window) and checkpointed assessments/RESUME.md. The gitos skill is at {s}; read {s}/SKILL.md and the assessor "
-            f"brief, then read assessments/RESUME.md first (the assessment folder, the phase, the open questions for the operator, the "
-            f"findings so far), say in one line that this is a fresh window resumed from it, and carry on from its phase. Do not open "
-            f"earlier reports. The same rotation rule holds: when the harness asks at a turn end for a notice, a checkpoint and a rotate "
+    return (f"/gitos resume, managed assessor window, a fresh session after rotation {rotation}. The earlier session rotated at its "
+            f"context limit (75 % of the window) and checkpointed assessments/RESUME.md. The gitos skill is at {s}. Read {s}/SKILL.md and the assessor "
+            f"brief. Then read assessments/RESUME.md first. It holds the assessment folder, the phase, the open questions for the operator and the "
+            f"findings so far. Say in one line that this is a fresh window resumed from it, and carry on from its phase. Do not open "
+            f"earlier reports. The same rotation rule holds. When the harness asks at a turn end for a notice, a checkpoint and a rotate "
             f"signal, do exactly that. Stay read-only. Keep the role marker line as the first line of every reply.")
 
 
-SIDE_MARKER = "[gitos \u00b7 assessor \u00b7 <phase>]; phase is read while framing or maintaining, ask while answering, write while recording"
+SIDE_MARKER = "[gitos \u00b7 assessor \u00b7 <phase>]. The phase is read while framing or maintaining, ask while answering, write while recording"
 SIDE_RULES = ("This is the side assessor: you are read-only, you rule only on what you are asked and you never volunteer a direction report. "
-              "Asks reach you as messages that start GITOS-ASK from other sessions; answer each by SendMessage to its reply-to session as a "
-              "GITOS-RULING (SIGNED, RULED x, REFUSED, OWNER or NEED fact) with Serves, Checked by me and Bounds, and record the ruling first "
+              "Asks reach you as messages that start GITOS-ASK from other sessions. Answer each by SendMessage to its reply-to session as a "
+              "GITOS-RULING (SIGNED, RULED x, REFUSED, OWNER or NEED fact) with Serves, Checked by me and Bounds. Record the ruling first "
               "with python {s}/scripts/side_assessor.py record-ruling {h} FILE. A question outside the goal directives, and every project-wide "
               "decision, belongs to the owner: answer OWNER. The message shapes are the docstring of {s}/scripts/side_assessor.py. "
               "The ruling header line ends at read=<sha>: put any remark in a section, and run verify-ruling on the exact text you send. ")
-SIDE_ROTATION = ("This window rotates itself at 75 % of its compaction window after its second compaction: at the end of a turn the harness asks you for a one-line notice, an "
-                 "assessments/RESUME.md checkpoint and a rotate signal; do exactly that when asked, and never stop in the middle of a turn for "
+SIDE_ROTATION = ("This window rotates itself at 75 % of its compaction window after its second compaction. At the end of a turn the harness asks you for a one-line notice, an "
+                 "assessments/RESUME.md checkpoint and a rotate signal. Do exactly that when asked, and never stop in the middle of a turn for "
                  "it. Keep assessments/RESUME.md to live state and pointers (about 100 lines, edited in place at a checkpoint, each short-term "
                  "note ending in an until). Write only that file and the ruling record. ")
 
@@ -124,14 +124,14 @@ def side_start_prompt(name: str = "", home: "Path | None" = None, skill_dir: Pat
     """One line, no quote marks: what the side window is, its two-tier load (a first framing, or the maintenance load) and its rules."""
     s, h = Path(skill_dir).as_posix(), (Path(home).as_posix() if home else "<home>")
     return (f"/gitos resume, managed assessor window (side mode): started by gitos-assessor.py{f', this session is named {name}' if name else ''}. "
-            f"The gitos skill is at {s}; read {s}/SKILL.md and the assessor brief ({s}/references/roles/assessor.md). " + SIDE_RULES.format(s=s, h=h) +
-            f"LOAD: a first framing when assessments/RESUME.md is missing or does not parse, its framed date is over 14 days old, a goal "
-            f"source changed (its fp: fingerprint differs) or it holds a reframe requested line: read the brain, HANDOFF, the goal sources "
-            f"({h}/goal-sources.json when it exists, the brain decisions and concepts, the plan, roadmap, map or acceptance documents they link "
-            f"to), the open orders and the rulings record ({h}/assessments/rulings/) (search its ## RL- lines and read only the blocks you need, never a month file whole), then write assessments/RESUME.md with the sections Framing "
-            f"(one line per goal source: id, path, fp:<12 hex> and the framed date), Goal now (at most 8 lines), Open asks, Live rulings (an "
-            f"index), Notes and Pointers. Otherwise the maintenance load: read assessments/RESUME.md, check it against the goal sources, the "
-            f"directives and what has landed since, read only what changed, update it and carry on. " + SIDE_ROTATION + keeper_hand_on(home).lstrip() +
+            f"The gitos skill is at {s}. Read {s}/SKILL.md and the assessor brief ({s}/references/roles/assessor.md). " + SIDE_RULES.format(s=s, h=h) +
+            f"LOAD: do a first framing in any of these cases. assessments/RESUME.md is missing or does not parse. Its framed date is over 14 days old. A goal "
+            f"source changed (its fp: fingerprint differs). Or assessments/RESUME.md holds a reframe requested line. For a first framing, read the brain, HANDOFF and the goal sources. "
+            f"Goal sources: {h}/goal-sources.json when it exists, the brain decisions and concepts, and the plan, roadmap, map or acceptance documents they link "
+            f"to. Also read the open orders and the rulings record ({h}/assessments/rulings/). Search its ## RL- lines and read only the blocks you need, never a month file whole. Then write assessments/RESUME.md with these sections. First comes Framing "
+            f"(one line per goal source: id, path, fp:<12 hex> and the framed date). Then come Goal now (at most 8 lines), Open asks, Live rulings (an "
+            f"index), Notes and Pointers. If none of those cases holds, do the maintenance load. Read assessments/RESUME.md. Check it against the goal sources, the "
+            f"directives and what has landed since. Read only what changed, update the file and carry on. " + SIDE_ROTATION + keeper_hand_on(home).lstrip() +
             (" " if home is not None else "") +
             f"Keep the role marker line as the first line of every reply: {SIDE_MARKER}.")
 
@@ -139,11 +139,11 @@ def side_start_prompt(name: str = "", home: "Path | None" = None, skill_dir: Pat
 def side_resume_prompt(rotation: int, name: str = "", home: "Path | None" = None, skill_dir: Path = SKILL_DIR) -> str:
     """The prompt of a side window that follows a rotation: the maintenance load, from the checkpoint the session before it wrote."""
     s, h = Path(skill_dir).as_posix(), (Path(home).as_posix() if home else "<home>")
-    return (f"/gitos resume, managed assessor window (side mode), a fresh session after rotation {rotation}{f', named {name}' if name else ''}: "
-            f"the earlier session rotated at its context limit (75 % of the window) and checkpointed assessments/RESUME.md. The gitos skill is at {s}; read "
-            f"{s}/SKILL.md and the assessor brief, then do the maintenance load: read assessments/RESUME.md first, check it against the goal "
-            f"sources and what has landed since (no first framing unless a goal source changed or it asks for one), read only what changed, "
-            f"say in one line that this is a fresh window resumed from it and carry on with its open asks. " + SIDE_RULES.format(s=s, h=h) +
+    return (f"/gitos resume, managed assessor window (side mode), a fresh session after rotation {rotation}{f', named {name}' if name else ''}. "
+            f"The earlier session rotated at its context limit (75 % of the window) and checkpointed assessments/RESUME.md. The gitos skill is at {s}. Read "
+            f"{s}/SKILL.md and the assessor brief. Then do the maintenance load: read assessments/RESUME.md first, and check it against the goal "
+            f"sources and what has landed since. Do no first framing unless a goal source changed or the file asks for one. Read only what changed. "
+            f"Say in one line that this is a fresh window resumed from it and carry on with its open asks. " + SIDE_RULES.format(s=s, h=h) +
             SIDE_ROTATION + keeper_hand_on(home).lstrip() + (" " if home is not None else "") +
             f"Keep the role marker line as the first line of every reply: {SIDE_MARKER}.")
 

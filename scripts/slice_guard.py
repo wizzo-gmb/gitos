@@ -200,9 +200,9 @@ def sprint_refused(path: str, sprint) -> bool:
 
 
 def sprint_refusal(path: str, sid: str) -> dict:
-    reason = (f"gitos slice_guard: sprint {sid} edits only inside its own worktree, its workers' area and its sprint/{sid}/ folder "
-              f"when the file is in this repository, and {path} is in the main checkout, another worktree or the main home. Edit the "
-              f"same file in your sprint worktree ($GITOS_SPRINT_WORKTREE); the main branch gets it through the sprint's land (`worktree.py land`, or the land command your start prompt names), never "
+    reason = (f"gitos slice_guard: sprint {sid} edits only inside its own worktree, its workers' area and its sprint/{sid}/ folder, "
+              f"when the file is in this repository. {path} is in the main checkout, another worktree or the main home. Edit the "
+              f"same file in your sprint worktree ($GITOS_SPRINT_WORKTREE). The main branch gets it through the sprint's land (`worktree.py land`, or the land command your start prompt names), never "
               f"by an edit in the main checkout.")
     return {"hookSpecificOutput": {"hookEventName": EVENT, "permissionDecision": "deny",
                                    "permissionDecisionReason": reason}}
@@ -210,8 +210,8 @@ def sprint_refusal(path: str, sid: str) -> dict:
 
 def refusal(path: str, why: str, marker) -> dict:
     sid = f"WO-{marker[0]}/S{marker[1]}"
-    reason = (f"gitos slice_guard: this worktree is bound to slice {sid}; {why} ({path}). An implementer edits only its own slice "
-              f"file's notes and moves its status in-progress -> implemented; the orchestrator owns the rest. "
+    reason = (f"gitos slice_guard: this worktree is bound to slice {sid}, and {why} ({path}). An implementer edits only its own slice "
+              f"file's notes and moves its status in-progress -> implemented. The orchestrator owns the rest. "
               f"Report what you need changed instead.")
     return {"hookSpecificOutput": {"hookEventName": EVENT, "permissionDecision": "deny",
                                    "permissionDecisionReason": reason}}

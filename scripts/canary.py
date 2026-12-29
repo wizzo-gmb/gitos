@@ -277,8 +277,8 @@ IDENT_NNN = r"(\d{3})(?!\d)"
 # never a missed one — and it is bounded by a directory that holds nothing but work-orders.
 WO_FILE_RE = re.compile(rf"^(?:[A-Za-z]+[-_.]?)?{IDENT_NNN}[-_.][A-Za-z0-9][\w.-]*\.md$")
 WO_FORM_NAMES = ("<prefix><sep>NNN<sep><slug>.md — an optional letter prefix (WO-, wo_, bug_, "
-                 "task_, ... or none), then EXACTLY three digits, then a separator and a slug; "
-                 "e.g. WO-007-thing.md, wo_007_thing.md, task_007_thing.md")
+                 "task_, ... or none), then EXACTLY three digits, then a separator and a slug. "
+                 "For example WO-007-thing.md, wo_007_thing.md, task_007_thing.md")
 # The FOLDER form (WO-110): an order with two or more slices is `<prefix>NNN[-slug]/` holding `order.md`,
 # and `slices/SN-<name>.md`. It yields the same identity as a file and is listed under the name
 # `<dir>/order.md`, so every reader that joins a listed name onto the ledger dir reads the folder form unchanged.
@@ -611,8 +611,8 @@ def check_ledger(home: Path) -> list[dict]:
             n = single_file_multi_slice(_read(wo_dir / name) or "")
             if n > 1:
                 items.append({"kind": "order-needs-folder", "wo": f"WO-{nnn}", "file": f"work-orders/{name}",
-                              "finding": f"work-orders/{name} is a single file with {n} slice sections; an order "
-                                         f"with two or more slices is a folder -> run `slice add WO-{nnn} NAME "
+                              "finding": f"work-orders/{name} is a single file with {n} slice sections. An order "
+                                         f"with two or more slices is a folder. -> Run `slice add WO-{nnn} NAME "
                                          f"<home>` (it converts the order with git mv) or the migration tool"})
 
     idx_text = _read(home / "INDEX.md")
@@ -668,8 +668,8 @@ def check_ledger(home: Path) -> list[dict]:
         else:
             items.append({"kind": "index-unparseable", "section": OPEN_HEADING,
                           "finding": f"no '{OPEN_HEADING}...' section with a table or a "
-                                     "recognizable prose ledger -> not a recognizable ledger; "
-                                     "fix INDEX.md"})
+                                     "recognizable prose ledger -> not a recognizable ledger. "
+                                     "Fix INDEX.md"})
 
     res_nnns: list[str] = []
     if board:
@@ -692,8 +692,8 @@ def check_ledger(home: Path) -> list[dict]:
         else:
             items.append({"kind": "index-unparseable", "section": RESOLVED_HEADING,
                           "finding": f"no '{RESOLVED_HEADING}...' section with a table or a "
-                                     "recognizable prose ledger -> not a recognizable ledger; "
-                                     "fix INDEX.md"})
+                                     "recognizable prose ledger -> not a recognizable ledger. "
+                                     "Fix INDEX.md"})
 
     # duplicate NNNs — within a section, and across open/resolved
     for section, nnns in (("Open", open_nnns), ("Resolved", res_nnns)):
@@ -825,7 +825,7 @@ def check_brainmeta(home: Path, installed: int | None) -> tuple[list[dict], list
     elif ev > installed:
         stamp_items.append({"kind": "stamp-ahead", "stamp": ev, "installed": installed,
                             "finding": f"engine_version={ev} ahead of installed skill VERSION={format_version(installed)} "
-                                       f"-> impossible state; re-stamp {installed} or update the skill install"})
+                                       f"-> impossible state. Re-stamp {installed} or update the skill install"})
     # ev <= installed -> OK (behind just means an upgrade is pending)
     return counts_items, stamp_items, None
 
@@ -964,8 +964,8 @@ def check_brain_delegate(home: Path, stale_days: int, today: date) -> list[dict]
     brain = home / "brain"
     if not (brain / "wiki").is_dir():
         items.append({"kind": "brain-wiki-missing",
-                      "finding": "brain/ exists but has no wiki/ -> not a brain; "
-                                 "re-scaffold or remove"})
+                      "finding": "brain/ exists but has no wiki/ -> not a brain. "
+                                 "Re-scaffold or remove"})
         return items
     lint_path = home / "tools" / "brain_lint.py"
     if not lint_path.is_file():
@@ -973,7 +973,7 @@ def check_brain_delegate(home: Path, stale_days: int, today: date) -> list[dict]
     if not lint_path.is_file():
         items.append({"kind": "brain-lint-missing",
                       "finding": "no brain_lint.py at <home>/tools/ or beside canary.py -> "
-                                 "a brain without a reachable linter is unchecked; copy the tool"})
+                                 "a brain without a reachable linter is unchecked. Copy the tool"})
         return items
     prev_dwb = sys.dont_write_bytecode
     sys.dont_write_bytecode = True   # read-only contract: no __pycache__ under <home>/tools/
@@ -1010,8 +1010,8 @@ def check_anchor(claude_path: Path) -> list[dict]:
     if CLAUDE_ANCHOR_START not in text or CLAUDE_ANCHOR_END not in text:
         items.append({"kind": "anchor-missing",
                       "finding": "CLAUDE.md has no gitos:agent-system block -> the durable "
-                                 "context anchor (the canary's recovery seed) is absent; "
-                                 "re-run scaffold.py or `/gitos upgrade` to restore it"})
+                                 "context anchor (the canary's recovery seed) is absent. "
+                                 "Re-run scaffold.py or `/gitos upgrade` to restore it"})
         return items
     i = text.index(CLAUDE_ANCHOR_START)
     block = text[i:text.index(CLAUDE_ANCHOR_END, i)]
@@ -1124,14 +1124,14 @@ def check_tools(home: Path, skill_dir: Path | None) -> tuple[list[dict], str | N
             items.append({"kind": "tool-unreadable", "tool": name,
                           "finding": f"<home>/{TOOL_HOME_DIR}/{name} or the skill's copy could "
                                      f"not be read ({type(e).__name__}) -> fix permissions, then "
-                                     "re-run; an unreadable tool copy cannot be verified"})
+                                     "re-run. An unreadable tool copy cannot be verified"})
             continue
         if not same_tool(home_bytes, skill_bytes) and forked:
             items.append({"kind": "tool-locally-edited", "advisory": True, "tool": name,
                           "finding": f"<home>/{TOOL_HOME_DIR}/{name} differs from the installed skill's copy "
-                                     f"({TOOL_SRC_DIR}/{name}) and the home is stamped at engine {format_version(stamp, 'v')}, so it is a "
-                                     f"local edit, not an older copy -> `/gitos upgrade` replaces it with the engine's "
-                                     f"(the prior bytes stay in git): re-apply the edit after an upgrade, or move it "
+                                     f"({TOOL_SRC_DIR}/{name}). The home is stamped at engine {format_version(stamp, 'v')}, so this is a "
+                                     f"local edit, not an older copy. -> `/gitos upgrade` replaces it with the engine's "
+                                     f"(the prior bytes stay in git). Re-apply the edit after an upgrade, or move it "
                                      f"out of the engine's tool"})
         elif not same_tool(home_bytes, skill_bytes):
             items.append({"kind": "tool-stale", "tool": name,
@@ -1284,10 +1284,10 @@ def check_intake(home: Path, fed, cfg: dict, registry: "str | None",
             kind=E("intake-file-unparseable"), file=bad["file"],
             finding=M(E(f"a file in <home>/{INTAKE_DIRNAME}/ is not a conforming proposal — "),
                       bad["reason"],
-                      E(" -> refused and reported BY NAME, never interpreted; delete it, or ask "
+                      E(" -> refused and reported BY NAME, never interpreted. Delete it, or ask "
                         "the sender to re-file. Its body is not read here and no value from it "
-                        "is echoed back: the NAME is bounded and delimited (whoever wrote the "
-                        "file chose it), everything else is named by TYPE"))))
+                        "is echoed back. The NAME is bounded and delimited (whoever wrote the "
+                        "file chose it). Everything else is named by TYPE"))))
     unknown = [p for p in view["pending"] if not p["sender_registered"]]
     for p in unknown:
         # A `sender_id` PASSES A CHARSET, WHICH IS NOT A PROMISE ABOUT MEANING.
@@ -1304,17 +1304,17 @@ def check_intake(home: Path, fed, cfg: dict, registry: "str | None",
             kind=E("intake-unknown-sender"), proposal_id=p["proposal_id"],
             sender_id=p["sender_id"],
             finding=M.template(
-                "proposal {pid} names sender {sid}, which has no tenant record on this machine "
-                "-> either that repo opted out (or was never registered), or this file did not "
-                "arrive through `federation file`. Check with the operator before acting on it; "
+                "proposal {pid} names sender {sid}, which has no tenant record on this machine. "
+                "-> Either that repo opted out (or was never registered), or this file did not "
+                "arrive through `federation file`. Check with the operator before acting on it. "
                 "`federation status --all` lists the fleet",
                 pid=p["proposal_id"], sid=p["sender_id"])))
     if view["pending"] and not cfg["accept_proposals"]:
         items.append(mark(
             kind=E("intake-while-closed"), pending=len(view["pending"]),
             finding=E(f"{len(view['pending'])} proposal(s) are pending while this repo's "
-                      f"federation.json says `accept_proposals: off` -> the flag is cooperative, "
-                      f"not enforcement, so this is the check that notices it was not honoured "
+                      f"federation.json says `accept_proposals: off`. -> The flag is cooperative, "
+                      f"not enforcement. So this check notices that the flag was not honoured "
                       f"(or that it was turned off after they arrived). Decline them with a "
                       f"reason, or `federation set --accept-proposals on` if the intake should "
                       f"be open")))
@@ -1325,7 +1325,7 @@ def check_intake(home: Path, fed, cfg: dict, registry: "str | None",
             age_seconds=p["age_seconds"],
             finding=M.template(
                 "proposal {pid} has been pending {age} (over {days}d) -> another repo's finding "
-                "is waiting on a decision here. `federation intake` lists it by metadata; accept "
+                "is waiting on a decision here. `federation intake` lists it by metadata. Accept "
                 "it (naming a work-order THIS repo authored), decline it with a reason, or defer "
                 "it knowingly",
                 pid=p["proposal_id"], age=p["age"], days=view["pending_days"])))
@@ -1392,7 +1392,7 @@ def check_federation(home: Path, skill_dir: Path | None,
         # therefore carries no marked values at all on this path - see `_emit_federation`.
         items.append({"kind": "federation-module-error",
                       "finding": f"{mod_path} could not be loaded ({type(e).__name__}) -> "
-                                 "fix the tool copy; a federated repo whose checker cannot load "
+                                 "fix the tool copy. A federated repo whose checker cannot load "
                                  "is unchecked, not healthy"})
         return items, None, True
     finally:
@@ -1431,8 +1431,8 @@ def check_federation(home: Path, skill_dir: Path | None,
         # comes from Python's own hierarchy and says everything the correction needs.
         items.append(mark(
             kind=E("intake-unreadable"), error_type=E(type(e).__name__),
-            finding=E(f"<home>/{INTAKE_DIRNAME}/ could not be examined ({type(e).__name__}) -> "
-                      f"a check that cannot run is a finding, never a silent pass; repair the "
+            finding=E(f"<home>/{INTAKE_DIRNAME}/ could not be examined ({type(e).__name__}). -> "
+                      f"A check that cannot run is a finding, never a silent pass. Repair the "
                       f"directory. The fault's TYPE is reported and its text is not: an OS error "
                       f"about a file in intake/ quotes a name a foreign party chose")))
 
@@ -1453,9 +1453,9 @@ def check_federation(home: Path, skill_dir: Path | None,
         items.append(mark(
             kind=E("own-record-missing"), id=E(cfg["id"]),
             finding=E(f"this repo is federated (id {cfg['id']}) but has NO tenant record in the "
-                      f"registry -> the bootstrap heartbeat has never run here, or the record "
-                      f"was removed; run `federation heartbeat` (it is the orchestrator's "
-                      f"First-action step 6 on every session) to register this repo")))
+                      f"registry. -> The bootstrap heartbeat has never run here, or the record "
+                      f"was removed. Run `federation heartbeat` to register this repo. The "
+                      f"orchestrator's First-action step 6 runs it on every session")))
         return items, None, True
 
     # THE RECORD ARRIVES MARKED. `read_tenant` is an ingest reader and marks at the trust
@@ -1474,7 +1474,7 @@ def check_federation(home: Path, skill_dir: Path | None,
             kind=E("own-record-mismatch"), id=E(cfg["id"]), record_id=F(record.get("id")),
             finding=M.template(
                 "the record filed under this repo's id carries id {rid} -> the record and its "
-                "filename disagree, so it was hand-edited or corrupted; delete it and run "
+                "filename disagree, so it was hand-edited or corrupted. Delete it and run "
                 "`federation heartbeat` to rewrite it", rid=F(record.get("id")))))
 
     # Whose record is it? The freshness question below is only sound if this record belongs to
@@ -1500,9 +1500,9 @@ def check_federation(home: Path, skill_dir: Path | None,
             kind=E("own-record-path-missing"), id=E(cfg["id"]), record_home=F(rec_home),
             this_home=E(own_path),
             finding=M.template(
-                "this repo's tenant record carries no usable home_path ({rh}) -> the heartbeat "
-                "always writes a string, so the record was hand-edited or truncated; which "
-                "checkout owns it cannot be established, and its last_seen therefore proves "
+                "this repo's tenant record carries no usable home_path ({rh}). -> The heartbeat "
+                "always writes a string, so the record was hand-edited or truncated. Which "
+                "checkout owns it cannot be established. So its last_seen proves "
                 "nothing about THIS repo. Run `federation heartbeat` here to rewrite the record",
                 rh=F(rec_home))))
     elif rec_path != own_path:
@@ -1517,9 +1517,9 @@ def check_federation(home: Path, skill_dir: Path | None,
             this_home=E(own_path),
             finding=M.template(
                 "this repo's tenant record names home_path {rh}, but this home canonicalizes to "
-                "{oh} -> the record is being refreshed by something that is not this checkout (a "
-                "raw filesystem copy carries federation.json AND its id), so its last_seen "
-                "proves nothing about THIS repo; run `federation heartbeat` here, and if a "
+                "{oh}. -> The record is being refreshed by something that is not this checkout. A "
+                "raw filesystem copy carries federation.json AND its id. So the record's last_seen "
+                "proves nothing about THIS repo. Run `federation heartbeat` here. If a "
                 "copied checkout is also beating, delete its federation.json and `federation "
                 "enable` it for a fresh id",
                 rh=F(rec_home), oh=E(own_path))))
@@ -1530,7 +1530,7 @@ def check_federation(home: Path, skill_dir: Path | None,
             kind=E("own-record-unparseable"), id=E(cfg["id"]),
             finding=M.template(
                 "this repo's tenant record has no readable `last_seen` ({ls}) -> the freshness "
-                "of the heartbeat cannot be derived from it; run `federation heartbeat` to "
+                "of the heartbeat cannot be derived from it. Run `federation heartbeat` to "
                 "rewrite the record", ls=F(record.get("last_seen")))))
     else:
         age = (now - stamp).total_seconds()
@@ -1542,11 +1542,11 @@ def check_federation(home: Path, skill_dir: Path | None,
                 kind=E("own-record-future"), id=E(cfg["id"]),
                 last_seen=F(record.get("last_seen")), ahead_seconds=int(-age),
                 finding=M.template(
-                    "this repo's tenant record is stamped {ago} in the FUTURE ({ls}) -> a record "
-                    "dated ahead of now is not evidence that the heartbeat ran; it is evidence "
+                    "this repo's tenant record is stamped {ago} in the FUTURE ({ls}). -> A record "
+                    "dated ahead of now is not evidence that the heartbeat ran. The record is evidence "
                     "that this machine's clock jumped forward or that the record was "
                     "hand-edited. While the stamp stands, a heartbeat that has STOPPED cannot be "
-                    "detected behind it: check the clock, then run `federation heartbeat` to "
+                    "detected behind it. Check the clock, then run `federation heartbeat` to "
                     "restamp the record",
                     ago=E(_age_text(-age)), ls=F(record.get("last_seen")))))
         elif age > OWN_RECORD_FRESH_HOURS * 3600:
@@ -1554,8 +1554,8 @@ def check_federation(home: Path, skill_dir: Path | None,
                 kind=E("own-record-stale"), id=E(cfg["id"]),
                 last_seen=F(record.get("last_seen")), age_seconds=int(age),
                 finding=E(f"this repo's tenant record was last refreshed {_age_text(age)} ago "
-                          f"(over {OWN_RECORD_FRESH_HOURS}h) -> the bootstrap heartbeat is not "
-                          f"running: check the orchestrator's First-action heartbeat step, then "
+                          f"(over {OWN_RECORD_FRESH_HOURS}h). -> The bootstrap heartbeat is not "
+                          f"running. Check the orchestrator's First-action heartbeat step. Then "
                           f"run `federation heartbeat` to refresh it. Freshness is derived here "
                           f"and never written back")))
     return items, None, True
@@ -1706,8 +1706,8 @@ def note_ends_in_until(note: str) -> bool:
 def resume_note_until_items(text: str, label: str, heading_re=RESUME_NOTES_HEADING_RE) -> list[dict]:
     """`resume-note-no-until`: each note of a RESUME ends in an `until` (assets/RESUME.md.tmpl: no *until*, no note). Advisory: an older RESUME must not block resolution."""
     return [{"kind": "resume-note-no-until", "advisory": True, "line": n, "text": note[:RESUME_LINE_CAP],
-             "finding": f"{label}:{n} is a short-term note that does not end in an `until` -> write `- <note> - until: <event or date>` "
-                        f"(a checkable event: \"until: WO-155 lands\", not \"until: later\") or delete the note: at the checkpoint it is kept, "
+             "finding": f"{label}:{n} is a short-term note that does not end in an `until`. -> Write `- <note> - until: <event or date>` "
+                        f"(a checkable event: \"until: WO-155 lands\", not \"until: later\") or delete the note. At the checkpoint the note is kept, "
                         f"promoted to the brain or made work"}
             for n, note in resume_note_lines(text, heading_re) if not note_ends_in_until(note)]
 
@@ -1864,17 +1864,17 @@ def resume_live_note_items(text: str, label: str, today: "date | None" = None) -
             items.append({"kind": kind, "line": n, "text": note["text"][:RESUME_LINE_CAP], "finding": f"{label}:{n} {finding}", **more})
 
         if note["problems"]:
-            add("resume-note-shape", f"is not a well-formed note ({'; '.join(note['problems'])}) -> one bullet of at most "
-                f"{RESUME_LINE_CHARS} characters ending `until: [<id under Owed>] done` or `until: YYYY-MM-DD`; at most "
-                f"{RESUME_EFFORT_CAP} on one id and {RESUME_DATED_CAP} dated. A live note is never deleted for size: move the surplus word "
+            add("resume-note-shape", f"is not a well-formed note ({'; '.join(note['problems'])}). -> Write one bullet of at most "
+                f"{RESUME_LINE_CHARS} characters ending `until: [<id under Owed>] done` or `until: YYYY-MM-DD`. Keep at most "
+                f"{RESUME_EFFORT_CAP} on one id and {RESUME_DATED_CAP} dated. A live note is never deleted for size. Move the surplus word "
                 f"for word to `evidence/<id>-state.md` and leave one note that points there")
         if rid and rid not in owed:
-            add("resume-note-ended", f"is tied to [{rid}], which is not a record under `## Owed` -> take the first that fits: re-tie it to "
-                f"the successor's id; move it to `evidence/{rid}-state.md` if the work is parked (the parked order names that file); file "
-                f"it in the brain by the write test (`references/brain-schema.md` §1); delete it. Restore the record if it was dropped by "
-                f"mistake")
+            add("resume-note-ended", f"is tied to [{rid}], which is not a record under `## Owed`. -> Take the first of four that fits. "
+                f"First, re-tie it to the successor's id. Second, move it to `evidence/{rid}-state.md` if the work is parked "
+                f"(the parked order names that file). Third, file it in the brain by the write test (`references/brain-schema.md` §1). "
+                f"Fourth, delete it. Restore the record if it was dropped by mistake")
         if when is not None and when < today:
-            add("resume-note-ended", f"date {when} has passed -> give it a new date or an owed id if it still holds, else file it in the "
+            add("resume-note-ended", f"date {when} has passed. -> Give it a new date or an owed id if it still holds. Else file it in the "
                 f"brain by the write test or delete it", advisory=True)
     return items
 
@@ -1928,8 +1928,8 @@ def resume_foreign_items(text: str, label: str) -> list[dict]:
         m = None if in_fence else re.match(r"^##\s+(.*\S)", raw)
         if m and not _heading_allowed(m.group(1)):
             out.append({"kind": "resume-foreign-section", "advisory": True, "line": n, "text": raw.strip()[:RESUME_LINE_CAP],
-                        "finding": f"{label}:{n} is a section outside the resume's set -> state belongs in a section of the template, "
-                                   f"anything durable in the brain or the ledger and history in git; delete the section at the checkpoint"})
+                        "finding": f"{label}:{n} is a section outside the resume's set. -> State belongs in a section of the template, "
+                                   f"anything durable in the brain or the ledger, and history in git. Delete the section at the checkpoint"})
     return out
 
 
@@ -1957,8 +1957,8 @@ def resume_log_carried_items(text: str, label: str) -> list[dict]:
         d = RESUME_DATE_RE.search(raw) if level else None
         if d and (when := _iso(d.group(1))) is not None and when < start:
             out.append({"kind": "resume-log-carried", "advisory": True, "line": n, "text": raw.strip()[:RESUME_LINE_CAP],
-                        "finding": f"{label}:{n} is a log line dated {when}, before the last checkpoint ({start}) -> a log holds the current "
-                                   f"window only; delete it (the ledger and git keep the history)"})
+                        "finding": f"{label}:{n} is a log line dated {when}, before the last checkpoint ({start}). -> A log holds the current "
+                                   f"window only. Delete it (the ledger and git keep the history)"})
     return out
 
 
@@ -1982,7 +1982,7 @@ def resume_duplicate_items(text: str, label: str) -> list[dict]:
             continue
         if norm in seen:
             out.append({"kind": "resume-duplicate-line", "advisory": True, "line": n, "first": seen[norm], "text": line[:RESUME_LINE_CAP],
-                        "finding": f"{label}:{n} repeats line {seen[norm]} -> one fact lives in one section; keep one and point at it"})
+                        "finding": f"{label}:{n} repeats line {seen[norm]} -> one fact lives in one section. Keep one and point at it"})
         else:
             seen[norm] = n
     return out
@@ -1993,8 +1993,8 @@ def resume_long_line_items(text: str, label: str, elastic: "set[int] | None" = N
     its `## Owed` and `## Notes (live)`), where one outside them that is no table row gates."""
     return [{"kind": "resume-line-oversized", "advisory": elastic is None or n in elastic or raw.lstrip().startswith("|"),
              "line": n, "chars": len(raw), "text": raw.strip()[:RESUME_LINE_CAP],
-             "finding": f"{label}:{n} is {len(raw)} characters, over {RESUME_LINE_CHARS} -> state is a short line and a pointer; "
-                        f"move the prose to the brain or the order and point at it"}
+             "finding": f"{label}:{n} is {len(raw)} characters, over {RESUME_LINE_CHARS}. -> State is a short line and a pointer. "
+                        f"Move the prose to the brain or the order and point at it"}
             for n, raw in enumerate(text.splitlines(), 1) if len(raw) > RESUME_LINE_CHARS]
 
 
@@ -2007,14 +2007,14 @@ def resume_size_items(text: str, label: str) -> list[dict]:
     if n_lines > RESUME_LINE_LIMIT:
         items.append({"kind": "resume-oversized", "lines": n_lines,
                       "finding": f"{label} is {n_lines} lines, over the "
-                                 f"{RESUME_LINE_LIMIT}-line limit -> keep volatile state and pointers only, "
-                                 f"retire what is done or expired at every checkpoint and "
-                                 f"move anything durable to the brain or the ledger"})
+                                 f"{RESUME_LINE_LIMIT}-line limit. -> Keep volatile state and pointers only. "
+                                 f"Retire what is done or expired at every checkpoint. "
+                                 f"Move anything durable to the brain or the ledger"})
     elif len(text) > RESUME_CHAR_BUDGET:       # the byte budget is advisory; the line limit gates, as it always did
         items.append({"kind": "resume-oversized", "advisory": True, "lines": n_lines, "chars": len(text),
-                      "finding": f"{label} is {len(text)} characters, over the {RESUME_CHAR_BUDGET} start-up budget -> every window reads it "
-                                 f"at every start; keep volatile state and pointers only, move anything durable to the brain or the "
-                                 f"ledger, and state each fact once"})
+                      "finding": f"{label} is {len(text)} characters, over the {RESUME_CHAR_BUDGET} start-up budget. -> Every window reads it "
+                                 f"at every start. Keep volatile state and pointers only. Move anything durable to the brain or the "
+                                 f"ledger. State each fact once"})
     return items
 
 
@@ -2032,8 +2032,8 @@ def check_startup_budget(home: Path) -> list[dict]:
                 if text is not None and len(text) > budget and path.name not in flagged:
                     rel = path.relative_to(home).as_posix()
                     items.append({"kind": "startup-budget", "advisory": True, "role": role, "file": rel, "chars": len(text),
-                                  "finding": f"{rel} is {len(text)} characters, over the {role} start-up budget of {budget} -> every window of the "
-                                             f"role reads it at every start; at its checkpoint it runs the consolidation pass "
+                                  "finding": f"{rel} is {len(text)} characters, over the {role} start-up budget of {budget}. -> Every window of the "
+                                             f"role reads it at every start. At its checkpoint the role runs the consolidation pass "
                                              f"(`references/orchestrator/checkpoint.md`), a table of what leaves and why"})
     return items
 
@@ -2054,8 +2054,8 @@ def check_rule_review(home: Path, today: "date | None" = None) -> list[dict]:
             m = None if in_fence or re.search(r"\bcardinal\b", raw, re.IGNORECASE) else RULE_REVIEW_RE.search(raw)
             if m and (due := _iso(m.group(1))) is not None and due < today:
                 items.append({"kind": "rule-review-due", "advisory": True, "page": page.name, "line": n, "text": raw.strip()[:RESUME_LINE_CAP],
-                              "finding": f"{page.name}:{n} passed its review date ({due}) -> at the checkpoint keep the rule (write a new "
-                                         f"date), retire it (a card to the owner if it is neither a duplicate nor self-expired) or promote it to cardinal"})
+                              "finding": f"{page.name}:{n} passed its review date ({due}). -> At the checkpoint keep the rule (write a new "
+                                         f"date), retire it or promote it to cardinal. To retire a rule that is neither a duplicate nor self-expired, send a card to the owner"})
     return items
 
 
@@ -2134,7 +2134,7 @@ def resume_stale_item(home: Path) -> dict | None:
                 "newer_mtime": int(newest_mtime),
                 "behind_seconds": int(newest_mtime - resume_mtime),
                 "finding": f"{RESUME_FILENAME} is older than {newest_name} -> the work "
-                           f"state moved on and the live resume did not; refresh it at "
+                           f"state moved on and the live resume did not. Refresh it at "
                            f"the next checkpoint (edit its records in place, never append)"}
     return None
 
@@ -2165,8 +2165,8 @@ def resume_stamp_skew_item(home: Path) -> dict | None:
         return None
     return {"kind": "resume-stamp-skew", "advisory": True, "stamp": m.group(0).split(":", 1)[1].strip(),
             "skew_minutes": int(off // 60),
-            "finding": f"{RESUME_FILENAME} `Refreshed:` is {int(off // 60)} minutes from the file's own write time -> a stamped time is "
-                       f"pasted from `python <skill>/scripts/compact_restore.py now`, never written from memory; re-stamp it"}
+            "finding": f"{RESUME_FILENAME} `Refreshed:` is {int(off // 60)} minutes from the file's own write time. -> A stamped time is "
+                       f"pasted from `python <skill>/scripts/compact_restore.py now`, never written from memory. Re-stamp it"}
 
 
 # A work-order whose branch merged but whose file never left work-orders/. The one DETERMINISTIC
@@ -2240,11 +2240,11 @@ def landed_unresolved(home: Path, skill_dir: "Path | None" = None) -> list[dict]
                 continue
         out.append({"kind": "order-landed-not-resolved", "wo": f"WO-{nnn}", "file": f"work-orders/{name}",
                     "finding": f"WO-{nnn} has a merge commit for its branch on this branch but "
-                               f"work-orders/{name} is still open -> resolve it: move it to "
-                               f"resolved/, run ledger_index.py, update RESUME.md in place, "
-                               f"then re-run the canary (if it is landed in part and stays open, set "
-                               f"`pending: <what it waits on>` in its front matter, or `proof: <what to check>` for a "
-                               f"live proof still owed)"})
+                               f"work-orders/{name} is still open. -> Resolve it: move it to "
+                               f"resolved/ and run ledger_index.py. Update RESUME.md in place. "
+                               f"Then re-run the canary. If the order is landed in part and stays open, set a key in its front matter. Use "
+                               f"`pending: <what it waits on>`, or `proof: <what to check>` for a "
+                               f"live proof still owed"})
     return out
 
 
@@ -2370,7 +2370,7 @@ def _who(rec: dict) -> str:
 def _unreadable(f: Path, home: Path, what: str) -> dict:
     rel = f.relative_to(home).as_posix()
     return {"kind": "sprint-file-unreadable", "advisory": True, "file": rel,
-            "finding": f"{rel}: {what} that cannot be read, so it is not judged -> open it by hand; delete it if no sprint "
+            "finding": f"{rel}: {what} that cannot be read, so it is not judged. -> Open it by hand. Delete it if no sprint "
                        "uses it, or restore it from the sprint's worktree"}
 
 
@@ -2401,13 +2401,13 @@ def sprint_items(home: Path, skill_dir: "Path | None" = None) -> list[dict]:
             continue
         rel = f.relative_to(home).as_posix()
         out.append({"kind": "sprint-claim-stale", "advisory": True, "file": rel,
-                    "finding": f"{rel}: the claim of sprint {_who(rec)} is dead (its process is gone or reused) -> the next sprint "
-                               "on this order takes it over; or delete the file"})
+                    "finding": f"{rel}: the claim of sprint {_who(rec)} is dead (its process is gone or reused). -> The next sprint "
+                               "on this order takes it over. Or delete the file"})
     lock = _sprint_record(base / "merge.lock")
     if lock is not None and not cr.record_alive(lock):
         out.append({"kind": "merge-lock-stale", "advisory": True, "file": f"{SPRINT_FOLDER}/merge.lock",
                     "finding": f"{SPRINT_FOLDER}/merge.lock: held by {_who(lock)}, a process that is gone -> the next `worktree.py "
-                               "lock acquire` takes it over; or run `worktree.py lock release`"})
+                               "lock acquire` takes it over. Or run `worktree.py lock release`"})
     excl = _sprint_record(base / "EXCLUSIVE")
     exclusive_live = False
     if excl is not None:
@@ -2457,10 +2457,10 @@ def sprint_items(home: Path, skill_dir: "Path | None" = None) -> list[dict]:
             continue
         head = f"worktree {e['path']} (branch {e['branch'] or 'detached'})"
         out.append({"kind": "sprint-worktree-left", "advisory": True, "file": Path(e["path"]).name,
-                    "finding": (f"{head} belongs to sprint {sid}, which is not running -> `worktree.py sprints {sid}` shows what it "
-                                "holds and whether it may be removed; it is removed only when its owner names it after seeing that "
-                                f"(unlanded work: read STATE.md under {SPRINT_FOLDER}/{sid}/)" if sid else
-                                f"{head} is a sprint's and its `.git` cannot be read -> `worktree.py sprints` lists it; look at "
+                    "finding": (f"{head} belongs to sprint {sid}, which is not running. -> `worktree.py sprints {sid}` shows what it "
+                                "holds and whether it may be removed. The worktree is removed only when its owner names it after seeing that. "
+                                f"For unlanded work, read STATE.md under {SPRINT_FOLDER}/{sid}/" if sid else
+                                f"{head} is a sprint's and its `.git` cannot be read -> `worktree.py sprints` lists it. Look at "
                                 "what its folder holds")})
     try:
         names = sorted(p.name for p in wroot.iterdir() if p.is_dir() and p.name.endswith(".worktrees"))
@@ -2556,8 +2556,8 @@ def resume_owed_items(text: str, label: str) -> list[dict]:
     sec = _owed_section(text)
     if sec is None:
         return [{"kind": "resume-owed-missing", "advisory": True, "prose_file": label,
-                 "finding": f"{label} has no `## Owed` section -> add it as the first section: a count line, then one single-item record per "
-                            f"line (`assets/RESUME.md.tmpl`, `references/upgrade.md`); a window reads each record back at its start"}]
+                 "finding": f"{label} has no `## Owed` section. -> Add it as the first section: a count line, then one single-item record per "
+                            f"line (`assets/RESUME.md.tmpl`, `references/upgrade.md`). A window reads each record back at its start"}]
     items, records, counts = [], [], []
     for n, line in sec:
         m = RESUME_OWED_RECORD_RE.match(line)
@@ -2570,13 +2570,13 @@ def resume_owed_items(text: str, label: str) -> list[dict]:
             if problems:
                 items.append({"kind": "resume-owed-shape", "line": n, "text": line[:RESUME_LINE_CAP],
                               "finding": f"{label}:{n} owed record [{m.group(1).strip()}] is malformed or holds more than one item "
-                                         f"({'; '.join(problems)}) -> one record, one item: split it into records, or keep the next action "
+                                         f"({'; '.join(problems)}). -> One record, one item. Split it into records, or keep the next action "
                                          f"and move the rest to the ledger"})
         elif not (line.startswith("*") and line.endswith("*")):
             items.append({"kind": "resume-owed-shape", "line": n, "text": line[:RESUME_LINE_CAP],
                           "finding": f"{label}:{n} is in `## Owed` but is neither the count line nor a record "
-                                     f"(`- [<id>] <next action> \u00b7 waiting on: <who|nobody> \u00b7 status: <doing|waiting|ready>`) -> "
-                                     f"make it a record, or move it to the section it belongs to"})
+                                     f"(`- [<id>] <next action> \u00b7 waiting on: <who|nobody> \u00b7 status: <doing|waiting|ready>`). -> "
+                                     f"Make it a record, or move it to the section it belongs to"})
     ids = [r[2] for r in records]
     if len(counts) != 1:
         items.append({"kind": "resume-owed-shape", "line": counts[1][0] if counts else None, "text": "",
@@ -2710,8 +2710,8 @@ def resume_ledger_items(home: Path, path: Path, label: str) -> "tuple[list[dict]
                 named = [int(x) for x in re.findall(r"WO-(\d+)", hit.group(1) or hit.group(2), re.IGNORECASE)]
                 if named and all(x in done for x in named):
                     add("resume-trigger-met", n, named[0], line,
-                        f"owed record [{m.group(1).strip()}] waits for `{hit.group(0)}` and the ledger shows that resolved -> its "
-                        f"trigger is met: do the item, or correct or retire the record")
+                        f"owed record [{m.group(1).strip()}] waits for `{hit.group(0)}` and the ledger shows that resolved. -> Its "
+                        f"trigger is met. Do the item, or correct or retire the record")
 
     named = _named_as_open(text)
     for n, no, line in named:
@@ -2758,7 +2758,7 @@ def check_resume(home: Path, today: "date | None" = None) -> tuple[list[dict], s
     if text is None:
         return [{"kind": "resume-unreadable",
                  "finding": f"{RESUME_FILENAME} exists but could not be read -> a resume that "
-                            f"cannot be read is not a resume; restore or re-scaffold it"}], None
+                            f"cannot be read is not a resume. Restore or re-scaffold it"}], None
 
     items: list[dict] = []
 
@@ -2796,7 +2796,7 @@ def resume_text_items(text: str, label: str, heading_re=RESUME_NOTES_HEADING_RE,
     if n_notes > RESUME_NOTES_CAP:
         items.append({"kind": "resume-notes-over-cap", "notes": n_notes,
                       "finding": f"{label} carries {n_notes} short-term notes, over the "
-                                 f"cap of {RESUME_NOTES_CAP} -> flush at the checkpoint: delete what "
+                                 f"cap of {RESUME_NOTES_CAP}. -> Flush at the checkpoint: delete what "
                                  f"is met, promote what lasts, make work of what is work"})
 
     # 2. the division — a STANDING RULE stated here rather than pointed at. Worth more than
@@ -2807,9 +2807,9 @@ def resume_text_items(text: str, label: str, heading_re=RESUME_NOTES_HEADING_RE,
     for n, line in rule_lines:
         items.append({"kind": "resume-standing-rule", "line": n, "text": line,
                       "finding": f"{label}:{n} states a standing rule rather than "
-                                 f"pointing at one -> this file holds state that ends and a checkpoint "
-                                 f"retires it, so the rule would be lost with its section; "
-                                 f"move it to the brain and point at it from here"})
+                                 f"pointing at one. -> This file holds state that ends. A checkpoint "
+                                 f"retires that state, so the rule would be lost with its section. "
+                                 f"Move the rule to the brain and point at it from here"})
     # 3. the same division judged by SHAPE: a bullet under a rules heading that points at nothing.
     #    A line already reported above is not reported twice.
     seen_lines = {n for n, _ in rule_lines}
@@ -2818,7 +2818,7 @@ def resume_text_items(text: str, label: str, heading_re=RESUME_NOTES_HEADING_RE,
             continue
         items.append({"kind": "resume-rules-section", "line": n, "text": line,
                       "finding": f"{label}:{n} sits in a rules section but is not a "
-                                 f"pointer -> a rules section here holds pointers only; move "
+                                 f"pointer. -> A rules section here holds pointers only. Move "
                                  f"the content to the brain and point at it from here"})
     if not live:
         items.extend(resume_note_until_items(text, label, heading_re))
@@ -3000,8 +3000,8 @@ def side_reframe_items(home: Path, text: str) -> list[dict]:
     def item(why: str, sid: str, line: "int | None") -> dict:
         at = f"assessments/RESUME.md:{line}" if line else "goal-sources.json"
         return {"kind": "side-resume-reframe", "advisory": True, "source": sid, "file": "assessments/RESUME.md",
-                "finding": f"goal source `{sid}` ({at}) {why} -> the side assessor frames again before its next ruling "
-                           f"(the board's Read the goals again, or a `reframe requested` line in assessments/RESUME.md) and records `fp:<hex>` "
+                "finding": f"goal source `{sid}` ({at}) {why}. -> The side assessor frames again before its next ruling. You can also ask for this with the board's "
+                           f"Read the goals again, or with a `reframe requested` line in assessments/RESUME.md. The assessor records `fp:<hex>` "
                            f"from `canary.goal_fingerprint(<path>)` on each Framing line"}
 
     for src in framing_sources(text):
@@ -3033,7 +3033,7 @@ def check_side_resume(home: Path) -> list[dict]:
     text = _read(path)
     if text is None:
         return [{"kind": "resume-unreadable", "file": label,
-                 "finding": f"{label} exists but could not be read -> the side assessor rebuilds it from the goal sources; delete it so it frames again"}]
+                 "finding": f"{label} exists but could not be read -> the side assessor rebuilds it from the goal sources. Delete it so it frames again"}]
     items = resume_text_items(text, label, SIDE_NOTES_HEADING_RE)
     for it in items:
         it["file"] = label
@@ -3096,8 +3096,8 @@ def check_side(home: Path, skill_dir: "Path | None" = None) -> tuple[list[dict],
             name = r.get("name")
             if isinstance(name, str) and name and not name.startswith(prefix + FAMILY_SEP):
                 items.append({"kind": "session-name-family", "advisory": True, "name": name, "lock": r["_file"],
-                              "finding": f"the live window `{name}` ({r['_file']}) is not named with the family prefix -> start it as "
-                                         f"`{prefix}{FAMILY_SEP}<role>` (a managed launcher passes --name); a window outside the family "
+                              "finding": f"the live window `{name}` ({r['_file']}) is not named with the family prefix. -> Start it as "
+                                         f"`{prefix}{FAMILY_SEP}<role>` (a managed launcher passes --name). A window outside the family "
                                          f"cannot be told from another repo's when sessions message each other"})
     side_live = any(str(r.get("role", "")).startswith("assessor") and r.get("mode") == "side" for r in live)
     if cm is not None and not side_live:
@@ -3105,9 +3105,9 @@ def check_side(home: Path, skill_dir: "Path | None" = None) -> tuple[list[dict],
         if hits:
             shown = "; ".join(f"{f}:{n}" for f, n in hits[:3])
             items.append({"kind": "side-assessor-hand-run", "advisory": True, "where": [f"{f}:{n}" for f, n in hits],
-                          "finding": f"this repo runs the side assessor by hand ({shown}) and no engine side assessor is running -> move it onto the "
-                                     f"engine's (`gitos-assessor.py`, then remove the hand-run rule or session name; `/gitos upgrade` step 4w "
-                                     f"does it as one card) so the repo never runs both"})
+                          "finding": f"this repo runs the side assessor by hand ({shown}) and no engine side assessor is running. -> Move it onto the "
+                                     f"engine's, so the repo never runs both. Use `gitos-assessor.py`. Then remove the hand-run rule or session name. "
+                                     f"`/gitos upgrade` step 4w does this as one card"})
     applicable = bool(items) or (home / "managed").is_dir() or (home / SIDE_ASSESSMENTS_DIR).is_dir()
     return items, applicable
 
@@ -3163,14 +3163,14 @@ def check_rules_pages(home: Path) -> list[dict]:
         if size > cap:
             items.append({"kind": "rules-page-oversized", "page": page.name, "bytes": size,
                           "finding": f"the {role} rules page {page.name} is {size} bytes, over about "
-                                     f"{cap} -> split it: move the rules of one clear area out to a "
-                                     f"topic page whole and leave a pointer (nothing is split for you)"})
+                                     f"{cap}. -> Split it: move the rules of one clear area, whole, "
+                                     f"to a topic page. Leave a pointer. Nothing is split for you"})
     resume = _read(home / RESUME_FILENAME)
     if resume is not None and core.stem in resume:
         if not _rules_stems(resume) & {t.stem for t in topics}:
             items.append({"kind": "resume-topic-pages", "advisory": True,
                           "finding": f"{RESUME_FILENAME} points at the rules but links no topic page while "
-                                     f"{core.name} lists {len(topics)} -> at the checkpoint, list as links "
+                                     f"{core.name} lists {len(topics)}. -> At the checkpoint, list as links "
                                      f"the topic pages the work ahead touches"})
     return items
 
@@ -3254,7 +3254,7 @@ def check_dispatch_gate(root: Path, skill_dir: Path | None) -> tuple[list[dict],
         items.append({"kind": "dispatch-gate-missing",
                       "finding": "a scaffolded repo with no .claude/settings.json -> the "
                                  "dispatch tier gate is absent, so a dispatch that names no "
-                                 "task tier is not refused; re-run scaffold.py or "
+                                 "task tier is not refused. Re-run scaffold.py or "
                                  "`/gitos upgrade` to lay it"})
         return items, None
     try:
@@ -3265,7 +3265,7 @@ def check_dispatch_gate(root: Path, skill_dir: Path | None) -> tuple[list[dict],
         items.append({"kind": "settings-unparseable",
                       "finding": f".claude/settings.json could not be read as JSON "
                                  f"({type(e).__name__}) -> the dispatch tier gate cannot be "
-                                 f"verified; fix the file, then re-run"})
+                                 f"verified. Fix the file, then re-run"})
         return items, None
     hooks = doc.get("hooks") if isinstance(doc, dict) else None
     groups = hooks.get("PreToolUse") if isinstance(hooks, dict) else None
@@ -3276,11 +3276,11 @@ def check_dispatch_gate(root: Path, skill_dir: Path | None) -> tuple[list[dict],
     if not found:
         items.append({"kind": "dispatch-gate-missing",
                       "finding": ".claude/settings.json registers no gitos dispatch tier gate "
-                                 "on the dispatch tool -> an unrouted dispatch is not refused "
-                                 "in this repo; re-run scaffold.py or `/gitos upgrade`. Note "
-                                 "this checks the REPO layer only, and hooks are switchable "
+                                 "on the dispatch tool. -> An unrouted dispatch is not refused "
+                                 "in this repo. Re-run scaffold.py or `/gitos upgrade`. Note "
+                                 "this checks the REPO layer only. Hooks are switchable "
                                  "off by configuration (disableAllHooks, "
-                                 "allowManagedHooksOnly) - a guardrail, not a proof"})
+                                 "allowManagedHooksOnly), so this is a guardrail, not a proof"})
     return items, None
 
 
@@ -3306,8 +3306,8 @@ def check_agent_turn_cap(root: Path) -> list[dict]:
         if not (value.isdigit() and int(value) > 0):
             items.append({"kind": "agent-no-turn-cap", "advisory": True, "file": f".claude/agents/{path.name}",
                           "finding": f".claude/agents/{path.name} has no positive integer `maxTurns` in its frontmatter "
-                                     f"(found {value!r}), so a worker dispatched through it is not stopped at a turn cap "
-                                     f"and Claude Code ignores an unrecognised key without saying so -> add `maxTurns: <n>` "
+                                     f"(found {value!r}). So a worker dispatched through it is not stopped at a turn cap. "
+                                     f"Claude Code ignores an unrecognised key without saying so. -> Add `maxTurns: <n>` "
                                      f"between the `---` lines, spelt exactly so (the engine's own definition carries the value)"})
     return items
 
@@ -3416,7 +3416,7 @@ def check_unrouted_dispatch(root: Path, projects: "Path | None" = None, now: "da
     latest = "; ".join(f"{x['session'][:8]} {x['at']} {x['description'] or '(no description)'}" for x in found[:UNROUTED_SHOW])
     return [{"kind": "unrouted-dispatch", "advisory": True, "count": len(found), "latest": found[:UNROUTED_SHOW],
              "finding": f"{len(found)} Agent dispatch(es) in the last {UNROUTED_DAYS} days in this repo's session logs set no model or "
-                        f"no effort (latest: {latest}) -> the project dispatch-guard hook did not stop them; open Claude Code with the repo root as its folder (a session rooted elsewhere does not load the repo's hooks) and route every dispatch with both `model` and `effort` (references/model-optimization.md)"}]
+                        f"no effort (latest: {latest}). -> The project dispatch-guard hook did not stop them. Open Claude Code with the repo root as its folder (a session rooted elsewhere does not load the repo's hooks). Route every dispatch with both `model` and `effort` (references/model-optimization.md)"}]
 
 
 def _matcher_covers(matcher: object, source: str) -> bool:
@@ -3444,12 +3444,12 @@ def check_compact_restore(root: Path, skill_dir: Path | None) -> tuple[list[dict
     except Exception as e:
         return items, f"the installed compact_restore.py could not be read ({type(e).__name__})"
     settings = root / ".claude" / "settings.json"
-    fix = "run `/gitos upgrade` to lay it"
+    fix = "Run `/gitos upgrade` to lay it"
     if not settings.is_file():
         items.append({"kind": "restore-hook-missing",
                       "finding": f"a scaffolded repo with no .claude/settings.json -> the "
                                  f"post-compaction restore hook is absent, so working state is "
-                                 f"not restored after a compaction; {fix}"})
+                                 f"not restored after a compaction. {fix}"})
         return items, None
     try:
         doc = json.loads(settings.read_text(encoding="utf-8-sig"))
@@ -3457,7 +3457,7 @@ def check_compact_restore(root: Path, skill_dir: Path | None) -> tuple[list[dict
         items.append({"kind": "settings-unparseable",
                       "finding": f".claude/settings.json could not be read as JSON "
                                  f"({type(e).__name__}) -> the post-compaction restore hook "
-                                 f"cannot be verified; fix the file, then re-run"})
+                                 f"cannot be verified. Fix the file, then re-run"})
         return items, None
     hooks = doc.get("hooks") if isinstance(doc, dict) else None
     groups = hooks.get("SessionStart") if isinstance(hooks, dict) else None
@@ -3470,7 +3470,7 @@ def check_compact_restore(root: Path, skill_dir: Path | None) -> tuple[list[dict
         items.append({"kind": "restore-hook-missing",
                       "finding": f".claude/settings.json registers no gitos post-compaction "
                                  f"restore hook on SessionStart/compact -> working state is not "
-                                 f"restored after a compaction; {fix}. Repo layer only; hooks "
+                                 f"restored after a compaction. {fix}. Repo layer only: hooks "
                                  f"are switchable off by configuration (disableAllHooks)"})
     return items, None
 
@@ -3575,8 +3575,8 @@ def unanswered_assessments(home: Path) -> list[dict]:
             continue
         rel = f"{ASSESSMENTS_DIR}/{f.parent.name}/report.md"
         out.append({"kind": "assessment-unanswered", "advisory": True, "file": rel,
-                    "finding": f"{rel} has no `## Orchestrator response` section -> put its recommendations to the "
-                               "operator as one board card and write the response below the assessor's text "
+                    "finding": f"{rel} has no `## Orchestrator response` section. -> Put its recommendations to the "
+                               "operator as one board card. Write the response below the assessor's text "
                                "(`references/orchestrator/first-action.md`, *Assessments*)"})
     return out
 
@@ -3720,7 +3720,7 @@ def check_loose_list(home: Path, today: "date | None" = None) -> list[dict]:
         if st is None:
             items.append({"kind": "loose-ends-unparseable", "id": name,
                           "finding": f"loose end {name} has State {state!r}: it is {LOOSE_STATES} -> fix the "
-                                     "State (`loose_ends.py state`); a routed or closed item is removed from the list"})
+                                     "State (`loose_ends.py state`). A routed or closed item is removed from the list"})
         elif st[0] == "new" and age is not None:
             new_ages.append((age, name))
         if st is None or st[0] != "declined":
@@ -3733,7 +3733,7 @@ def check_loose_list(home: Path, today: "date | None" = None) -> list[dict]:
         items.append({"kind": "loose-ends-oversized", "file": LOOSE_LIST_NAME,
                       "finding": f"{LOOSE_LIST_NAME} has text outside its header and table "
                                  f"({parsed['outside'][0][:60]!r}...) -> move this to RESUME or the work "
-                                 "order it belongs to; the list is rows only"})
+                                 "order it belongs to. The list is rows only"})
     n_new = sum(1 for r in parsed["rows"] if r[4] == "new")
     old = max(new_ages) if new_ages else None
     if (old is not None and old[0] > LOOSE_STALE_DAYS) or n_new > LOOSE_STALE_COUNT:
@@ -3743,8 +3743,8 @@ def check_loose_list(home: Path, today: "date | None" = None) -> list[dict]:
                                  f"{LOOSE_STALE_COUNT} items) -> drain the list (say *drain the loose ends*)"})
     if any(a is not None and a > LOOSE_RARE_DAYS for a, _n in open_rows) or len(open_rows) > LOOSE_RARE_COUNT:
         items.append({"kind": "loose-ends-last-resort", "advisory": True,
-                      "finding": f"{len(open_rows)} open loose end(s) ({', '.join(n for _a, n in open_rows)}; limits: "
-                                 f"{LOOSE_RARE_COUNT} rows, {LOOSE_RARE_DAYS} days) -> loose ends are the last resort: "
+                      "finding": f"{len(open_rows)} open loose end(s) ({', '.join(n for _a, n in open_rows)}) (limits: "
+                                 f"{LOOSE_RARE_COUNT} rows, {LOOSE_RARE_DAYS} days). -> Loose ends are the last resort: "
                                  "fix, order, park or drop"})
     return items
 
@@ -4095,7 +4095,7 @@ def check_slices(home: Path, skill_dir: "Path | None", today: "date | None" = No
         if not li.is_parked(meta) and mark and str(mark).strip().lower() not in SPRINT_MARKS:
             items.append({"kind": "sprint-mark-unknown", "wo": f"WO-{nnn}", "file": f.relative_to(home).as_posix(),
                           "finding": f"WO-{nnn} has `sprint: {str(mark).strip()}`, which is not `ready` or `no` (a sprint "
-                                     "skips it without saying so) -> set one of them or remove the key"})
+                                     "skips it without saying so). -> Set one of them or remove the key"})
         text = _pending_text(meta)
         if text and not li.is_parked(meta):
             pending[nnn] = text
@@ -4118,8 +4118,8 @@ def check_slices(home: Path, skill_dir: "Path | None", today: "date | None" = No
             continue
         if age is not None and age > AWAITING_STALE_DAYS:
             items.append({"kind": "awaiting-stale", "advisory": True, "wo": f"WO-{nnn}", "file": f.relative_to(home).as_posix(), "days": age,
-                          "finding": f"WO-{nnn} has landed and has waited {age} days for the owner's accept -> accept it or send it back "
-                                     "on the board (Work, Awaiting accept), or ask the owner; informational"})
+                          "finding": f"WO-{nnn} has landed and has waited {age} days for the owner's accept. -> Accept it or send it back "
+                                     "on the board (Work, Awaiting accept), or ask the owner. Informational"})
     for nnn, folder, resolved in orders:
         if resolved:
             continue
@@ -4135,12 +4135,12 @@ def check_slices(home: Path, skill_dir: "Path | None", today: "date | None" = No
         n = len((_read(folder / ORDER_FILE) or "").splitlines())
         if n > li.ORDER_MAX_LINES:
             items.append({"kind": "order-oversized", "advisory": True, "wo": f"WO-{nnn}", "file": rel,
-                          "finding": f"{rel} is {n} lines; limit {li.ORDER_MAX_LINES} (new slices are refused) -> trim it"})
+                          "finding": f"{rel} is {n} lines, over the limit of {li.ORDER_MAX_LINES} (new slices are refused) -> trim it"})
         for sid, v in sorted(mine.items()):
             n = len((_read(v["path"]) or "").splitlines())
             if n > li.SLICE_MAX_LINES:
                 items.append({"kind": "slice-oversized", "advisory": True, "wo": f"WO-{nnn}", "file": v["file"],
-                              "finding": f"{v['file']} is {n} lines; limit {li.SLICE_MAX_LINES} -> trim it or split the slice"})
+                              "finding": f"{v['file']} is {n} lines, over the limit of {li.SLICE_MAX_LINES} -> trim it or split the slice"})
             if v["status"] == "in-progress":
                 age = _slice_age_days(home, v["path"], today)
                 if age is not None and age >= li.SLICE_STALE_DAYS:
@@ -4254,7 +4254,7 @@ def check_brain_line(home: Path) -> list[dict]:
         answers = [a for f in files for a in _brain_answers(_read(f) or "")]
         if not answers:
             items.append({"kind": "order-brain-line-missing", "wo": f"WO-{nnn}", "file": names[0],
-                          "finding": f"WO-{nnn} is resolved with no brain line in its Adjudication -> add `→ brain: <page>` "
+                          "finding": f"WO-{nnn} is resolved with no brain line in its Adjudication. -> Add `→ brain: <page>` "
                                      "for the page it changed, or `→ brain: none (read: <pages, or none>)`"})
             continue
         if _git_at(home, "cat-file", "-e", "HEAD:./" + path.relative_to(home).as_posix())[0] == 0:
@@ -4338,7 +4338,7 @@ def check_loose_ends(home: Path, today: "date | None" = None) -> tuple[list[dict
                           "file": path.name,
                           "finding": f"WO-{nnn} is resolved with Implementer notes and no "
                                      f"{'' if vers else '(it has no version stamp and is newer than the oldest order stamped v44 or later) '}"
-                                     "'### Adjudication' block -> route each point "
+                                     "'### Adjudication' block. -> Route each point "
                                      "(-> WO-NNN / -> WO-NNN/SN / -> brain: <page> / -> rejected: <reason> "
                                      "/ -> L<n>)"})
 
@@ -4448,7 +4448,7 @@ def board_exposed(home: Path) -> list[dict]:
     if not isinstance(cfg, dict) or "host" in cfg or not docker_present():
         return []
     return [{"kind": "board-exposed", "advisory": True,
-             "finding": f'<home>/{BOARD_DIRNAME}/board.json has no `host` (127.0.0.1) and Docker is installed -> a container '
+             "finding": f'<home>/{BOARD_DIRNAME}/board.json has no `host` (127.0.0.1) and Docker is installed. -> A container '
                         f'can reach this board: set "host": "127.0.0.2" in it and restart the board '
                         f'(references/owner-board.md, Hub)'}]
 
@@ -4458,8 +4458,8 @@ def check_board_hub(home: Path, route: "dict | None", why: "str | None") -> list
     here, and both pointers naming the hub."""
     if route is None:
         return [{"kind": "board-route-unparseable",
-                 "finding": f'<home>/{BOARD_ROUTE_FILE} {why} -> write {{"mode": "hub", "board": "<absolute path of the '
-                            f'hub\'s board dir>", "tab": "<short name>"}}, or delete the file for a board of this repo\'s own'}]
+                 "finding": f'<home>/{BOARD_ROUTE_FILE} {why}. -> Write {{"mode": "hub", "board": "<absolute path of the '
+                            f'hub\'s board dir>", "tab": "<short name>"}}, or delete the file. Without it, this repo has a board of its own'}]
     hub, tab, items = Path(route["board"]), route["tab"], []
     missing = [f for f in BOARD_FILES if not (hub / f).is_file()]
     if missing:
@@ -4479,8 +4479,8 @@ def check_board_hub(home: Path, route: "dict | None", why: "str | None") -> list
                                      f"`scaffold.py <root> --git skip` (it runs `board.py register-tab` on the hub)"})
     if (home / BOARD_DIRNAME).exists():
         items.append({"kind": "board-unrouted",
-                      "finding": f"<home>/{BOARD_DIRNAME}/ is still here but <home>/{BOARD_ROUTE_FILE} routes to a hub -> "
-                                 f"re-ask its open cards on the hub, `git rm` its board.py and board.json, delete its "
+                      "finding": f"<home>/{BOARD_DIRNAME}/ is still here but <home>/{BOARD_ROUTE_FILE} routes to a hub. -> "
+                                 f"Re-ask its open cards on the hub. Then `git rm` its board.py and board.json, delete its "
                                  f"data/, and have the operator stop its server (references/upgrade.md step 4s)"})
     token = f"{hub.as_posix()}/board.py ensure --tab {tab}"
     block, resume_text = board_pointers(home)
@@ -4515,10 +4515,10 @@ def check_board_copy(home: Path, skill_dir: "Path | None") -> list[dict]:
         return []
     return [{"kind": "tool-locally-edited", "advisory": True, "tool": f"{BOARD_DIRNAME}/board.py",
              "finding": f"<home>/{BOARD_DIRNAME}/board.py differs from the engine's copy at the same or a later "
-                        f"BOARD_VERSION ({int(mh.group(1))}), so it is a local edit that forked from BOARD_VERSION "
-                        f"{int(mh.group(1))} -> `scaffold.py` leaves it as it is, and a later engine BOARD_VERSION "
-                        f"replaces it: move the local view into <home>/{BOARD_DIRNAME}/views/<name>.js (the board "
-                        f"lists it in its sidebar, upgrades leave it alone) and restore board.py"}]
+                        f"BOARD_VERSION ({int(mh.group(1))}). So it is a local edit that forked from BOARD_VERSION "
+                        f"{int(mh.group(1))}. -> `scaffold.py` leaves it as it is, and a later engine BOARD_VERSION "
+                        f"replaces it. Move the local view into <home>/{BOARD_DIRNAME}/views/<name>.js and restore board.py. The board "
+                        f"lists that view in its sidebar, and upgrades leave it alone"}]
 
 
 def board_legacy_pages(home: Path) -> list[dict]:
@@ -4532,9 +4532,9 @@ def board_legacy_pages(home: Path) -> list[dict]:
     except OSError:
         return []
     return [{"kind": "board-legacy-page", "advisory": True, "page": p.name,
-             "finding": f"<home>/{BOARD_DIRNAME}/local/{p.name} is a page of the old sandboxed form; the board no longer shows it "
-                        f"-> migrate it to a native view, <home>/{BOARD_DIRNAME}/views/{p.stem}.js (and a provider for its data), "
-                        f"by `references/owner-board.md` -> Migrating a page, then delete the old file"} for p in found]
+             "finding": f"<home>/{BOARD_DIRNAME}/local/{p.name} is a page of the old sandboxed form. The board no longer shows it. "
+                        f"-> Migrate it to a native view, <home>/{BOARD_DIRNAME}/views/{p.stem}.js (and a provider for its data), "
+                        f"by `references/owner-board.md` -> Migrating a page. Then delete the old file"} for p in found]
 
 
 # What puts a view off the kit (WO-235): a stylesheet injected from the module, or markup written as a string.
@@ -4556,7 +4556,7 @@ def board_view_off_kit(home: Path) -> list[dict]:
         for n, line in enumerate((_read(p) or "").splitlines(), 1):
             if not line.lstrip().startswith(("//", "/*", "*")) and BOARD_VIEW_OFF_KIT_RE.search(line):
                 out.append({"kind": "board-view-off-kit", "advisory": True, "view": p.name, "line": n,
-                            "finding": f"<home>/{BOARD_DIRNAME}/views/{p.name}:{n} injects a stylesheet or assigns innerHTML -> build the view "
+                            "finding": f"<home>/{BOARD_DIRNAME}/views/{p.name}:{n} injects a stylesheet or assigns innerHTML. -> Build the view "
                                        f"on the kit and put its look in <home>/{BOARD_DIRNAME}/views/theme.css "
                                        f"(`references/owner-board.md` -> Repo views, *Build on the kit*)"})
                 break
@@ -4571,7 +4571,7 @@ def board_ui_missing(home: Path) -> list[dict]:
         return []
     return [{"kind": "board-ui-missing",
              "finding": f"<home>/{BOARD_DIRNAME}/board.py expects its page in <home>/{BOARD_DIRNAME}/ui/ and there is no "
-                        f"ui/index.html -> re-run `scaffold.py <root> --git skip` (the upgrade step); it copies ui/ and leaves "
+                        f"ui/index.html. -> Re-run `scaffold.py <root> --git skip` (the upgrade step). The step copies ui/ and leaves "
                         f"views/, providers/ and data/ alone"}]
 
 
@@ -4606,8 +4606,8 @@ def board_stale(home: Path, timeout: float = 1.0) -> list[dict]:
         return []
     said = f"serves {served}" if isinstance(served, int) and not isinstance(served, bool) else "serves an older board (no version)"
     return [{"kind": "board-stale", "advisory": True, "served": served, "home": have,
-             "finding": f"board {said}, home has {have} -> restart it (the board is the operator's to restart; "
-                        f"the canary never does)"}]
+             "finding": f"board {said}, home has {have} -> restart it. The board is the operator's to restart, and "
+                        f"the canary never does"}]
 
 
 def check_board(home: Path) -> tuple[list[dict], bool]:
@@ -4627,8 +4627,8 @@ def check_board(home: Path) -> tuple[list[dict], bool]:
     if missing_files:
         items.append({"kind": "board-missing", "missing": missing_files,
                       "finding": f"the owner board is pointed at but <home>/{BOARD_DIRNAME}/ lacks "
-                                 f"{', '.join(missing_files)} -> re-run `scaffold.py <root> --git skip` (the upgrade "
-                                 f"step) to build it; it never touches board.json or data/"})
+                                 f"{', '.join(missing_files)}. -> Re-run `scaffold.py <root> --git skip` (the upgrade "
+                                 f"step) to build it. The step never touches board.json or data/"})
     if have:
         absent = []
         if block is not None and not claude_ptr:
@@ -4637,8 +4637,8 @@ def check_board(home: Path) -> tuple[list[dict], bool]:
             absent.append("the RESUME.md `## Owner board` section")
         if absent:
             items.append({"kind": "board-pointer-missing", "missing": absent,
-                          "finding": f"the owner board exists but {' and '.join(absent)} does not point at it -> "
-                                     f"re-run `scaffold.py <root> --git skip` to write the pointers, so a fresh "
+                          "finding": f"the owner board exists but {' and '.join(absent)} does not point at it. -> "
+                                     f"Re-run `scaffold.py <root> --git skip` to write the pointers, so a fresh "
                                      f"window finds the board"})
         items += board_exposed(home) + board_legacy_pages(home) + board_view_off_kit(home) + board_ui_missing(home) + board_stale(home)
     return items, True
@@ -4916,7 +4916,7 @@ def check_order_paths(home: Path) -> tuple[list[dict], "str | None"]:
         items.append({"kind": "order-names-missing-file", "advisory": True, "wo": f"WO-{nnn}",
                       "file": entry["file"].relative_to(home).as_posix(), "paths": shown,
                       "finding": f"WO-{nnn} names repo paths the main branch does not have: {listed}"
-                                 f" -> re-read the order; revise or retire it"})
+                                 f" -> re-read the order. Revise or retire it"})
     return items, None
 
 
@@ -5154,7 +5154,7 @@ def check_lesson_flags(home: Path) -> list[dict]:
         return []
     return [{"kind": "lesson-review",
              "finding": f"the lesson [{f.get('key')}] names files this landing touched ({', '.join(f.get('files') or [])[:160]}) and no independent "
-                        f"review is recorded -> have someone who did not write the change review it, then `python <SKILL_DIR>/scripts/upkeep.py "
+                        f"review is recorded. -> Have someone who did not write the change review it. Then run `python <SKILL_DIR>/scripts/upkeep.py "
                         f"review {f.get('key')} --by <who>`"}
             for f in (flags if isinstance(flags, list) else []) if isinstance(f, dict) and f.get("key") and not f.get("reviewed")]
 
@@ -5172,7 +5172,7 @@ def upkeep_info(home: Path, skill_dir: Path | None) -> str | None:
         line = f"[info] Memory keeper: {up.summary(res).removeprefix('upkeep: ')}"
         if not res["findings"]:
             return line + "."
-        return f"{line}; the findings are listed by `python {found.as_posix()} check` (read only), applied by `upkeep.py pass`."
+        return f"{line}. The findings are listed by `python {found.as_posix()} check` (read only), applied by `upkeep.py pass`."
     except Exception:
         return None
 
@@ -5250,7 +5250,7 @@ def dispatch_distribution(home: Path, skill_dir: Path | None) -> str | None:
         return None
     body = ", ".join(f"{k} {n}" for k, n in got["tiers"].items())
     return (f"[info] Dispatch tiers over the last {got['n']} recorded allowed "
-            f"dispatch(es): {body}. Informational; a sample, not a count of every dispatch.")
+            f"dispatch(es): {body}. Informational. A sample, not a count of every dispatch.")
 
 
 def check_index_drift(home: Path, skill_dir: Path | None) -> tuple[list[dict], str | None]:
@@ -5261,8 +5261,8 @@ def check_index_drift(home: Path, skill_dir: Path | None) -> tuple[list[dict], s
         return [], "no INDEX.md"
     size = len(text.encode("utf-8"))
     big = ([{"kind": "index-oversized", "advisory": True, "bytes": size,
-             "finding": f"INDEX.md is {size} bytes (over {INDEX_BOARD_MAX}); the board is generated from the open and "
-                        "parked orders, so the rest is hand-written content -> run `ledger_migrate.py <home> --write` "
+             "finding": f"INDEX.md is {size} bytes (over {INDEX_BOARD_MAX}). The board is generated from the open and "
+                        "parked orders, so the rest is hand-written content. -> Run `ledger_migrate.py <home> --write` "
                         "(it moves hand-written sections to RESUME.md and lays the board)"}]
            if size > INDEX_BOARD_MAX else [])
     if "<!-- gitos:index " not in text:
@@ -5318,7 +5318,7 @@ def print_report(r: dict) -> None:
         ("Brain (delegated brain_lint)", "brain"),
         ("Durable anchor (CLAUDE.md recovery seed)", "anchor"),
         ("Engine tool copies (<home>/tools/ vs skill)", "tool"),
-        ("Live session resume (fresh; pointers, not rules)", "resume"),
+        ("Live session resume (fresh: pointers, not rules)", "resume"),
         ("Lingering worktrees (reapable / abandoned)", "worktree"),
         ("Loose ends (one list, parked triggers, adjudicated notes)", "loose-ends"),
         ("Generated INDEX tables (regions vs the order files)", "index-drift"),

@@ -224,7 +224,7 @@ def endpoints(machine: dict) -> list:
         if not isinstance(name, str) or not ENDPOINT_NAME_RE.match(name):
             raise Refused(f"endpoint {i}: name is 1-32 of [a-z0-9_-], starting with a letter or digit")
         if name == "default":
-            raise Refused("`default` names the top-level base_url/model pair; it is not a listed endpoint name")
+            raise Refused("`default` names the top-level base_url/model pair. It is not a listed endpoint name")
         if name in seen:
             raise Refused(f"endpoint {name!r} is listed twice")
         seen.add(name)
@@ -403,7 +403,7 @@ def validate(key: str, value):
         return parse_int(key, value)
     if key == "endpoints":
         raise Refused("endpoints is a JSON list: edit the machine file, or use set --endpoint NAME KEY=VALUE")
-    raise Refused(f"unknown setting {key!r} (settings: {', '.join(MACHINE_KEYS)}; with --repo also mode)")
+    raise Refused(f"unknown setting {key!r} (settings: {', '.join(MACHINE_KEYS)}, and with --repo also mode)")
 
 
 def compact_point(cfg: dict) -> "int | None":
@@ -417,7 +417,7 @@ def check_window_floor(window) -> None:
     """Refuse a window below COMPACT_FLOOR: Claude Code will not compact before about that many tokens, so a smaller window overflows first."""
     if window is not None and window < COMPACT_FLOOR:
         raise Refused(f"context_window {window} is below {COMPACT_FLOOR}: Claude Code compacts no earlier than about {COMPACT_FLOOR} tokens, "
-                      "so a smaller window overflows first; a model this small is not supported for local runs")
+                      "so a smaller window overflows first. A model this small is not supported for local runs")
 
 
 def check_context_pair(window, compact) -> None:
@@ -464,8 +464,8 @@ def cmd_settings(args) -> int:
     if not v["configured"]:
         say("local model: off (no ~/.claude/gitos-local.json)")
     else:
-        say(f"local model: {'on' if m['enabled'] else 'off'}; server {m['base_url'] or '(none)'}; model {m['model'] or '(none)'}; "
-            f"thinking {m['thinking']}; up to tier {m['max_tier']}; slots {m['slots']}; api_key {m['api_key']}; "
+        say(f"local model: {'on' if m['enabled'] else 'off'}, server {m['base_url'] or '(none)'}, model {m['model'] or '(none)'}, "
+            f"thinking {m['thinking']}, up to tier {m['max_tier']}, slots {m['slots']}, api_key {m['api_key']}, "
             f"close_when_done {m['close_when_done']}" + (" s" if m["close_when_done"] else " (never)"))
         point = compact_point(m)
         say("context: window " + (f"{m['context_window']} (set), compact at {point}" if point else
@@ -474,8 +474,8 @@ def cmd_settings(args) -> int:
     for ep in v.get("endpoints", []):
         if ep["name"] == "default" and not pool:
             continue
-        say(f"endpoint {ep['name']}: model {ep['model'] or '(none)'}; server {ep['base_url'] or '(none)'}; thinking {ep['thinking']}; "
-            f"max tier {ep['max_tier']}; slots {ep['slots']}; api_key {ep['api_key']}")
+        say(f"endpoint {ep['name']}: model {ep['model'] or '(none)'}, server {ep['base_url'] or '(none)'}, thinking {ep['thinking']}, "
+            f"max tier {ep['max_tier']}, slots {ep['slots']}, api_key {ep['api_key']}")
     if "endpoint_problem" in v:
         say(f"problem: {v['endpoint_problem']}")
     if "problem" in v:
@@ -533,10 +533,10 @@ def set_endpoint(name: str, pairs: dict, unset: list, remove: bool) -> int:
             raise Refused(f"unknown setting {key!r} (endpoint keys: {', '.join(ENDPOINT_KEYS)})")
     for key in unset:
         if key in ("base_url", "model"):
-            raise Refused(f"endpoint {name!r} needs a {key}: it has no built-in default; set another")
+            raise Refused(f"endpoint {name!r} needs a {key}: it has no built-in default. Set another")
     machine, problem = load_machine()
     if problem:
-        raise Refused(f"{problem}; fix or delete it before setting values")
+        raise Refused(f"{problem}. Fix or delete it before setting values")
     listed = machine.get("endpoints")
     if listed is not None and not isinstance(listed, list):
         raise Refused("endpoints is a JSON list of endpoint objects")
@@ -636,7 +636,7 @@ def cmd_set(args) -> int:
     if machine_new or unset:
         machine, problem = load_machine()
         if problem:
-            raise Refused(f"{problem}; fix or delete it before setting values")
+            raise Refused(f"{problem}. Fix or delete it before setting values")
         changed = bool(machine_new) or any(k in machine for k in unset)
         if changed and "endpoints" not in unset:
             own_settings(machine)                           # before the change: it reaches the top level alone (WO-260)
@@ -893,7 +893,7 @@ def run_test(base: str, model: str, thinking, key: str) -> dict:
         res["message"] = f"the Messages request failed ({err})"
         return res
     if status in (404, 405) and ids:
-        res["message"] = ("the server lists models but has no /v1/messages: Claude Code speaks the Anthropic Messages API, "
+        res["message"] = ("the server lists models but has no /v1/messages. Claude Code speaks the Anthropic Messages API, "
                           "so a server that answers only the OpenAI API needs an Anthropic-format gateway in front")
         return res
     if status != 200 or not isinstance(parsed, dict) or not isinstance(parsed.get("content"), list):
@@ -906,11 +906,11 @@ def run_test(base: str, model: str, thinking, key: str) -> dict:
     if budget:
         res["cap"] = "honoured" if chars / 4 <= budget * 1.25 else "ignored"
     res["ok"] = True
-    cap = {"honoured": "; the thinking cap looks honoured", "ignored": "; the server ignored the cap: set it server-side",
+    cap = {"honoured": ". The thinking cap looks honoured", "ignored": ". The server ignored the cap: set it server-side",
            "n/a": ""}[res["cap"]]
-    window = (f"; the server reports a window of {res['context_window']} ({res['context_source']}): used while context_window is unset "
+    window = (f". The server reports a window of {res['context_window']} ({res['context_source']}): used while context_window is unset "
               f"(or set context_window={res['context_window']})"
-              if res["context_window"] else "; window not reported; set context_window yourself")
+              if res["context_window"] else ". Window not reported. Set context_window yourself")
     res["message"] = f"OK {res['latency_ms']} ms; models: {', '.join(ids) or '(none listed)'}; model {model}{cap}{window}"
     return res
 
@@ -1030,14 +1030,14 @@ def child_cmd(cfg: dict, claude: "list | None" = None) -> list:
         "--allowedTools", ",".join(ALLOWED_TOOLS), "--disallowedTools", ",".join(DENIED_TOOLS),
         "--setting-sources", "project,local"]
     if any(w in " ".join(cmd) for w in ("bypassPermissions", "dangerously-skip-permissions")):
-        raise Refused("the run would skip permission checks; refused")
+        raise Refused("the run would skip permission checks, so it is refused")
     return cmd
 
 
 def opening_prompt(label: str, prompt_file) -> str:
     """The one line a visible session starts from: a command line cannot carry the brief and the order, so it reads them from the prompt file."""
     return (f"You are the gitos Implementer for {label}. Your role brief, rules and order are in {prompt_file}: read that file completely "
-            "with the Read tool, then carry them out. Do not ask the operator anything and do not wait for an answer.")
+            "with the Read tool. Then carry them out. Do not ask the operator anything and do not wait for an answer.")
 
 
 # What a visible session takes from the operator's settings (WO-199/R3). Permission rules, hooks and the rest of the files apply (the operator is
@@ -1092,8 +1092,8 @@ def visible_settings(cfg: dict, user_names=(), deny=()) -> dict:
     (`edit_deny_rules`): they add to the operator's own, they never replace them."""
     keyed = bool(cfg["api_key"])
     if keyed and "ANTHROPIC_AUTH_TOKEN" in user_names:
-        raise Refused("your Claude settings define ANTHROPIC_AUTH_TOKEN, which would replace the local server's key in a visible run; "
-                      "remove it there or use --headless")
+        raise Refused("your Claude settings define ANTHROPIC_AUTH_TOKEN, which would replace the local server's key in a visible run. "
+                      "Remove it there or use --headless")
     ours = child_env(cfg, {}, visible=True)
     if keyed:
         del ours["ANTHROPIC_AUTH_TOKEN"]
@@ -1121,7 +1121,7 @@ def visible_cmd(cfg: dict, sid: str, opening: str, add_dir, claude: "list | None
         cmd += ["--settings", str(settings_file)]
     cmd += ["--disallowedTools", ",".join(DENIED_TOOLS), "--add-dir", str(add_dir)]
     if any(w in " ".join(cmd) for w in ("bypassPermissions", "dangerously-skip-permissions")):
-        raise Refused("the run would skip permission checks; refused")
+        raise Refused("the run would skip permission checks, so it is refused")
     return cmd
 
 
@@ -1291,7 +1291,7 @@ def reserve_slot(limit: int, order: str, home, endpoint: str = "default") -> Pat
         mine = [r for r in live if (r.get("endpoint") or "default") == endpoint]   # a slot file with no endpoint (older version) counts against `default`
         if len(mine) >= limit:
             names = ", ".join(r.get("order", "?") for r in mine)
-            raise Refused(f"no free local slot ({len(mine)} of {limit} in use: {names}); wait for one to finish or stop it")
+            raise Refused(f"no free local slot ({len(mine)} of {limit} in use: {names}). Wait for one to finish or stop it")
         path = slots_dir() / f"{order}-{home_digest(home)}.json"
         write_json(path, {"order": order, "home": str(Path(home).resolve()), "pid": os.getpid(), "start": process_start(os.getpid()),
                           "since": time.time(), "endpoint": endpoint})
@@ -1395,27 +1395,27 @@ def build_prompt(label: str, order: str, role: str, visible: bool = False, notes
            "never ask a question and never wait for an answer" if visible else
            "running headless on a local model. There is no operator in the loop: never ask a question and never wait for an answer")
     return (
-        f"You are the gitos Implementer for {label}, {who}. Your role brief and your order follow; the order's scope is your contract.\n\n"
+        f"You are the gitos Implementer for {label}, {who}. Your role brief and your order follow. The order's scope is your contract.\n\n"
         "Rules for this run:\n"
         "- Plan first, then execute. Write the plan into the Implementer notes of your slice or order, not to a person.\n"
-        "- Edit only what the scope names. When your work is complete, fill the Implementer notes under their five labels "
-        "and, for a slice, change its `status` from in-progress to implemented in its own file.\n"
+        "- Edit only what the scope names. When your work is complete, fill the Implementer notes under their five labels. "
+        "For a slice, also change its `status` from in-progress to implemented in its own file.\n"
         "- Run only the tests your change touches, as the order says.\n"
         "- Commit on the branch you are on, naming each file: `git add <path> ...`, then "
         "`git commit -m \"WO-NNN: <what>\" -m \"<more>\"`. Write the message inline: no heredoc, no $(...), no backticks. "
         "Never push, check out another branch, reset, rebase or merge.\n"
         "- Your tools: file read and edit, git status/diff/log/show/add/commit, and python. A command outside that list is "
-        + ("held for the operator's answer in the window; do not try to work around it, say it in the notes. Run every command from the "
-           "current folder (never `git -C <path>`), one plain command per call: no `&&`, no `;`, no `$(...)`, no `echo` chains.\n" if visible else
-           "refused; do not try to work around a refusal, say it in the notes.\n")
+        + ("held for the operator's answer in the window. Do not try to work around it. Say it in the notes. Run every command from the "
+           "current folder (never `git -C <path>`), one plain command per call. Use no `&&`, no `;`, no `$(...)`, no `echo` chains.\n" if visible else
+           "refused. Do not try to work around a refusal. Say it in the notes.\n")
         + ((f"- The one file for your Implementer notes (and a slice's status) is the copy in your worktree: {notes_path}. " if notes_path else
             "- The copy of your order in your worktree is the one file for your Implementer notes. ")
-           + "Write only inside your current folder: an edit of any file outside it, such as the main checkout's copy of the order or the "
-             "run's own `local-runs` files, is refused with an error and no question to the operator; take the same path under your "
+           + "Write only inside your current folder. An edit of any file outside it is refused with an error. That includes the main checkout's copy of the order and the "
+             "run's own `local-runs` files. The operator is not asked. Take the same path under your "
              "current folder instead. Reading outside it is allowed.\n" if visible else "")
         + ("- Quiet window: every text reply between tool calls is the marker line alone, "
-           f"`[gitos · implementer · {label} · <step>]`. No narration, no restated plan, no summary of tool output; "
-           "the plan and findings go in the Implementer notes, not the window. Your final message stays but is at most "
+           f"`[gitos · implementer · {label} · <step>]`. No narration, no restated plan, no summary of tool output. "
+           "The plan and findings go in the Implementer notes, not the window. Your final message stays but is at most "
            "five lines: what changed, what ran, what is left.\n\n" if visible else
            "- Finish with a short final message: what changed, what ran, what is left.\n\n") +
         f"=== ROLE BRIEF ===\n{role}\n\n=== YOUR ORDER ({label}) ===\n{order}\n")
@@ -1430,7 +1430,7 @@ def ignore_runs(home: Path) -> None:
         root = root_for_home(home)
         rel = (home.relative_to(root) / RUNS_DIR).as_posix()
         if wt.ensure_ignored(root, rel):
-            say(f"local: added `{rel}/` to .gitignore (run logs are not tracked); commit that line with your next state edit")
+            say(f"local: added `{rel}/` to .gitignore (run logs are not tracked). Commit that line with your next state edit")
     except Exception:
         pass
 
@@ -1440,7 +1440,7 @@ def role_text() -> str:
     try:
         return path.read_text(encoding="utf-8", errors="replace")
     except OSError:
-        return "(the implementer role brief was not found beside this script; follow the order below)"
+        return "(the implementer role brief was not found beside this script. Follow the order below)"
 
 
 # ------------------------------------------------------------------------------------------------ the dispatch record
@@ -1576,7 +1576,7 @@ def execute(home: Path, stem: str, cfg: dict, slot_path) -> int:
                   result=scrub(str(summary.get("result", ""))[:400], key))
     save_run(home, stem, latest)
     release_slot(slot_path)
-    say(f"local: {rec['order']} {state} (exit {proc.returncode}, {summary.get('num_turns', '?')} turns); log {log_path}")
+    say(f"local: {rec['order']} {state} (exit {proc.returncode}, {summary.get('num_turns', '?')} turns). Log {log_path}")
     return code
 
 
@@ -1705,7 +1705,7 @@ def launch_visible(home: Path, stem: str, label: str, slot: Path, cfg: dict) -> 
         rec = load_run(home, stem) or {}
         rec.update(state="failed", ended=time.time(), note="the window could not be started")
         save_run(home, stem, rec)
-        raise Refused("the window could not be started; nothing is running (--headless runs without a window)")
+        raise Refused("the window could not be started. Nothing is running (--headless runs without a window)")
     end = time.time() + WINDOW_WAIT_S
     while time.time() < end:
         cur = load_run(home, stem) or {}
@@ -1744,12 +1744,12 @@ def close_done_session(proc, view: SessionRecord, seconds: int, home: Path, note
     try:
         time.sleep(seconds)
     except KeyboardInterrupt:
-        say("local: closing cancelled; the session stays open")
+        say("local: closing cancelled. The session stays open")
         return
     if proc.poll() is not None:
         return
     if view.mtime() != before:
-        say("local: the session was used again; it stays open")
+        say("local: the session was used again. It stays open")
         return
     try:
         wait = float(os.environ.get("GITOS_LOCAL_EXIT_WAIT_S", "")) or sup.EXIT_WAIT_SECONDS
@@ -1794,9 +1794,9 @@ def execute_visible(home: Path, stem: str, cfg: dict, slot_path) -> int:
     with slot_lock():                                   # the slot now follows this driver: it counts until the end is recorded
         write_json(slot_path, {"order": stem, "home": str(home), "pid": me, "start": process_start(me), "since": time.time(),
                                "endpoint": rec.get("endpoint") or "default"})
-    note(f"session {sid} started on {cfg['model']}; record {transcript}")
+    note(f"session {sid} started on {cfg['model']}. Record {transcript}")
     note(f"window {cfg['context_window']} (from {rec.get('window_source')})" if cfg.get("context_window") else "window unset: compaction uses Claude Code's guess")
-    say(f"local: {rec['order']} running on {cfg['model']}; session {sid}")
+    say(f"local: {rec['order']} running on {cfg['model']}. Session {sid}")
     poll, quiet = visible_timing()
     view = SessionRecord(transcript)
     verdict = None
@@ -1821,11 +1821,11 @@ def execute_visible(home: Path, stem: str, cfg: dict, slot_path) -> int:
     save_run(home, stem, latest)
     release_slot(slot_path)
     note(f"{state}{': ' + why if why else ''} after {view.turns} turns")
-    say(f"local: {rec['order']} {state}{': ' + why if why else ''} ({view.turns} turns); session record {transcript}")
+    say(f"local: {rec['order']} {state}{': ' + why if why else ''} ({view.turns} turns). Session record {transcript}")
     if proc.poll() is None and state == "done" and int(cfg.get("close_when_done") or 0) > 0:
         close_done_session(proc, view, int(cfg["close_when_done"]), home, note)
     if proc.poll() is None:
-        say("local: the session stays open to be read; close it (/exit) when done")
+        say("local: the session stays open to be read. Close it (/exit) when done")
         while proc.poll() is None:
             try:
                 proc.wait()
@@ -1874,7 +1874,7 @@ def cmd_dispatch(args) -> int:
             raise Refused(f"{label} is tier {args.tier}, above what the local model handles ({ep['max_tier']}): dispatch it normally")
         down = server_answers(ep["base_url"], ep["api_key"])
         if down:
-            say(f"local: the server did not answer ({down}); offer a normal dispatch", sys.stderr)
+            say(f"local: the server did not answer ({down}). Offer a normal dispatch", sys.stderr)
             return 3
         cfg, skips, resolved = ep, [], False
     else:
@@ -1904,10 +1904,10 @@ def cmd_dispatch(args) -> int:
                 raise Refused(f"{label} is tier {args.tier}, above what the local model handles ({TIERS[highest]}): dispatch it normally")
             if reasons == {"down"}:
                 if len(eps) == 1:
-                    say(f"local: the server did not answer ({skips[0][2]}); offer a normal dispatch", sys.stderr)
+                    say(f"local: the server did not answer ({skips[0][2]}). Offer a normal dispatch", sys.stderr)
                 else:
                     for down_name, _, down_err in skips:
-                        say(f"local: the server {down_name} did not answer ({down_err}); offer a normal dispatch", sys.stderr)
+                        say(f"local: the server {down_name} did not answer ({down_err}). Offer a normal dispatch", sys.stderr)
                 return 3
             if reasons == {"window"}:
                 raise Refused("; ".join(f"endpoint {w}: {why}" for w, _, why in skips))
@@ -1915,11 +1915,11 @@ def cmd_dispatch(args) -> int:
             if same:
                 raise Refused(f"{stem} already has a local run in progress")
             usage = ", ".join(f"{e['name']} {sum(1 for r in live if (r.get('endpoint') or 'default') == e['name'])}/{e['slots']}" for e in eps)
-            raise Refused(f"no free local slot ({usage}); wait for one to finish or stop it")
+            raise Refused(f"no free local slot ({usage}). Wait for one to finish or stop it")
     check_window_floor(cfg["context_window"])       # the chosen endpoint's own window, not only the top-level one (WO-248 R1)
     if args.endpoint or len(eps) > 1:
         say(f"local: endpoint {cfg['name']} ({cfg['model']} at {cfg['base_url']})"
-            + ("; skipped " + ", ".join(f"{n} ({w})" for n, w, _ in skips) if skips else ""))
+            + (". Skipped " + ", ".join(f"{n} ({w})" for n, w, _ in skips) if skips else ""))
     if not resolved:
         window, window_source = resolve_window(cfg, cfg["base_url"], cfg["api_key"], cfg["model"])
     if window:
@@ -1946,7 +1946,7 @@ def cmd_dispatch(args) -> int:
         if not args.headless:
             launch_visible(home, stem, label, slot, cfg)
             handed_off = True                  # the window's driver owns the slot now and frees it when the end is recorded
-            say(f"local: {label} running on {cfg['model']} in a window; `status` and `stop` follow it; log {rec['log']}")
+            say(f"local: {label} running on {cfg['model']} in a window. `status` and `stop` follow it. Log {rec['log']}")
             return 0
         if args.detach:
             kw = ({"creationflags": 0x00000008 | 0x00000200 | 0x08000000} if sys.platform == "win32" else {"start_new_session": True})
@@ -1958,7 +1958,7 @@ def cmd_dispatch(args) -> int:
                 write_json(slot, {"order": stem, "home": str(home), "pid": sup.pid, "start": process_start(sup.pid), "since": time.time(),
                                   "endpoint": cfg["name"]})
             handed_off = True
-            say(f"local: {label} started detached on {cfg['model']}; log {rec['log']}; `status` and `stop` follow it")
+            say(f"local: {label} started detached on {cfg['model']}. Log {rec['log']}. `status` and `stop` follow it")
             return 0
         handed_off = True                      # execute() frees the slot itself on every way out
         return execute(home, stem, cfg, slot)
@@ -2074,15 +2074,15 @@ def build_parser():
     p.add_argument("--model")
     p.add_argument("--thinking")
     p.add_argument("--key-stdin", action="store_true")
-    p.add_argument("--endpoint", default=None, metavar="NAME", help="test one listed endpoint; without it, every endpoint in order (with --url, --model or --key-stdin: one test of those)")
+    p.add_argument("--endpoint", default=None, metavar="NAME", help="test one listed endpoint. Without it, every endpoint in order (with --url, --model or --key-stdin: one test of those)")
     p.add_argument("--json", action="store_true")
     p = sub.add_parser("dispatch")
     p.add_argument("order")
     p.add_argument("home")
     p.add_argument("--tier", required=True, choices=TIERS, help="the tier the order was dispatched at")
-    p.add_argument("--endpoint", default=None, metavar="NAME", help="pin one endpoint; without it the first that fits is taken")
-    p.add_argument("--headless", action="store_true", help="run `claude -p` with no window (unattended; has the time limit)")
-    p.add_argument("--detach", action="store_true", help="headless only: return at once; a visible run returns once its window is up")
+    p.add_argument("--endpoint", default=None, metavar="NAME", help="pin one endpoint. Without it the first that fits is taken")
+    p.add_argument("--headless", action="store_true", help="run `claude -p` with no window (unattended, and has the time limit)")
+    p.add_argument("--detach", action="store_true", help="headless only: return at once. A visible run returns once its window is up")
     p = sub.add_parser("status")
     p.add_argument("home", nargs="?")
     p.add_argument("--json", action="store_true")

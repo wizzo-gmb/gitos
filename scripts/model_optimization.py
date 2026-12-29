@@ -209,7 +209,7 @@ def validate_mapping(mapping, lead="ceiling", harness=None):
         require(isinstance(model, str) and isinstance(effort, str), f"{name}: model and effort required")
         require(type(rank) is int and rank >= 0, f"{name}: rank must be a nonnegative integer")
         spec = mapping["catalog"]["models"].get(model)
-        require(spec is not None, f"{name}: model absent from catalog; refresh discovery")
+        require(spec is not None, f"{name}: model absent from catalog. Refresh discovery")
         require(effort in spec["efforts"], f"{name}: unsupported effort {effort}")
         pair = (model, effort)
         require(pair not in pairs or pairs[pair] == rank, "Same model/effort has contradictory ranks")
@@ -247,7 +247,7 @@ def validate_mapping(mapping, lead="ceiling", harness=None):
     # the lead may serve any tier.
     if not models_in_order:
         ranks = [choices[tier_choices(mapping, t)[0]]["rank"] for t in TIERS]
-        require(ranks == sorted(ranks), "Tier ranks must be nondecreasing (judged on each tier's first choice); equal ranks are allowed")
+        require(ranks == sorted(ranks), "Tier ranks must be nondecreasing (judged on each tier's first choice). Equal ranks are allowed")
     return mapping
 
 
@@ -373,8 +373,8 @@ def report_gitignore(root, status, pattern):
     rather than silent.
     """
     if status == "skipped":
-        print(f"model_optimization: .gitignore skipped - the home is not inside the repo root; "
-              f"ignore '{SESSION_FILENAME}' by hand so the baseline stays per session",
+        print(f"model_optimization: .gitignore skipped - the home is not inside the repo root. "
+              f"Ignore '{SESSION_FILENAME}' by hand so the baseline stays per session",
               file=sys.stderr)
         return
     print(f"model_optimization: .gitignore {status} '{pattern}' in {Path(root) / '.gitignore'} "
@@ -406,11 +406,11 @@ def observation(model=None, effort=None, model_source=None, effort_source=None):
     result = {}
     for key, value, source in (("model", model, model_source), ("effort", effort, effort_source)):
         require(value is None or isinstance(value, str) and bool(value.strip()), f"Invalid observed {key}")
-        require(value is None or value.strip().lower() != "unknown", f"Omit unknown {key}; do not supply a sentinel")
+        require(value is None or value.strip().lower() != "unknown", f"Omit unknown {key}. Do not supply a sentinel")
         allowed = ("harness", "operator") + ((ENV_SOURCE,) if key == "effort" else ())
         require((value is None and source is None) or
                 (value is not None and source in allowed),
-                f"Known {key} requires harness/operator source; unknown requires no source")
+                f"Known {key} requires harness/operator source, and unknown requires no source")
         result[key] = {"value": value, "source": source}
     return result
 
@@ -713,7 +713,7 @@ def outside_order(word):
     """Why `word` has no place in the documented effort order. `ultra` is named: it is a level some
     clients advertise, but it runs parallel subagents and is not a depth level."""
     why = f"{word!r} is outside the documented order ({', '.join(EFFORT_LEVELS)})"
-    return why + ("; `ultra` is not a depth level" if word == "ultra" else "")
+    return why + (". `ultra` is not a depth level" if word == "ultra" else "")
 
 
 _GUARD = []
@@ -786,8 +786,8 @@ def worker_refusal(choice, lead_model, lead_effort, ceiling, effortless):
             return (f"Clause 1 (no worker's model ranks at or above the orchestrator's) refuses {both}: "
                     f"{family} is above {leading}")
         if effortless and own:
-            return (f"Clause 1 (no worker's model ranks at or above the orchestrator's) refuses {both}: "
-                    f"it is the lead's own model, with no effort to run below it")
+            return (f"Clause 1 (no worker's model ranks at or above the orchestrator's) refuses {both}. "
+                    f"That is the lead's own model, with no effort to run below it")
     if choice["rank"] >= ceiling["rank"]:
         return (f"Clause 1 (no worker's model ranks at or above the orchestrator's) refuses {both}: "
                 f"rank {choice['rank']} is not below the ceiling's {ceiling['rank']}")
@@ -958,7 +958,7 @@ def apply_event(home, payload):
     if session is None:
         if noted:
             return "recorded", f"lead seen as {noted['model']}/{noted['effort'] or 'unknown'}"
-        return "no-baseline", "no session baseline in this home; nothing to keep current"
+        return "no-baseline", "no session baseline in this home. Nothing to keep current"
 
     if event == "PreToolUse":
         # The CLOSING half: a client that hands over the session's own pair re-verifies the stale
@@ -966,7 +966,7 @@ def apply_event(home, payload):
         # not a second source of truth competing with the operator's report. Inside a subagent the
         # payload describes the subagent, so it says nothing about the session.
         if payload.get("agent_id"):
-            return "ignored", "a subagent's own call; its model and effort are not the lead's"
+            return "ignored", "a subagent's own call. Its model and effort are not the lead's"
         stale = session.get("stale") or {}
         level, source = announced_session_effort(payload), "harness"
         if level is None and "effort" not in payload:
@@ -981,8 +981,8 @@ def apply_event(home, payload):
             back.update(model=model.strip(), model_source="harness")
         if not back:
             if level is None:
-                return "ignored", "no session effort in the one accepted shape; the component stands"
-            return "ignored", f"nothing stale that the client reports; effort {level}"
+                return "ignored", "no session effort in the one accepted shape. The component stands"
+            return "ignored", f"nothing stale that the client reports. Effort {level}"
         save_json(home, SESSION_FILENAME, reestablish(session, **back))
         return "re-verified", ", ".join(f"{k}={back[k]}" for k in ("model", "effort") if k in back)
 
@@ -991,7 +991,7 @@ def apply_event(home, payload):
         # held PER MODEL ID - so both components go unknown, not only the one that was named.
         save_json(home, SESSION_FILENAME,
                   invalidate(session, ("model", "effort"),
-                             "the operator switched model; the active id and its own effort pin "
+                             "the operator switched model. The active id and its own effort pin "
                              "are both unobserved"))
         return "invalidated", "model, effort"
 
@@ -1027,7 +1027,7 @@ def apply_event(home, payload):
             return "ignored", f"the routing-relevant part of {name} did not move"
         scope = payload.get("source")
         reason = (f"{scope if isinstance(scope, str) and scope else 'an unnamed'}-scope {name} "
-                  f"changed; the engine cannot read the active pair out of a saved file")
+                  f"changed. The engine cannot read the active pair out of a saved file")
         save_json(home, SESSION_FILENAME, invalidate(updated, moved, reason))
         return "invalidated", ", ".join(moved)
 
@@ -1127,8 +1127,8 @@ def path_advisory(paths=None, near=PATH_NEAR):
     total = len(machine) + len(user) + (1 if machine and user else 0)
     if total < near:
         return ""
-    return (f"advisory: the registry PATH is {total} characters (user {len(user)}, machine {len(machine)}); a PATH over "
-            f"{PATH_LIMIT} is dropped from new processes by Windows tools, which leaves hooks and tools unfound - shorten the "
+    return (f"advisory: the registry PATH is {total} characters (user {len(user)}, machine {len(machine)}). A PATH over "
+            f"{PATH_LIMIT} is dropped from new processes by Windows tools, which leaves hooks and tools unfound. Shorten the "
             "user Path (System Properties, Environment Variables)")
 
 
@@ -1175,7 +1175,7 @@ def ensure_settings_hook(root, entry=None, matchers=None):
     matchers = HOOK_MATCHERS if matchers is None else matchers
     require(bool(matchers), "Name at least one event to register the hook on")
     require(isinstance(entry.get("args"), list) and bool(entry["args"]),
-            "A registered entry needs `args`; that list is how a repeat recognizes it")
+            "A registered entry needs `args`. That list is how a repeat recognizes it")
     created = not path.exists()
     if created:
         settings = {}
@@ -1183,17 +1183,17 @@ def ensure_settings_hook(root, entry=None, matchers=None):
         try:
             settings = json.loads(path.read_text(encoding="utf-8-sig"))
         except (OSError, ValueError) as exc:
-            return "skipped", f"{path} could not be read as JSON ({exc}); left untouched"
+            return "skipped", f"{path} could not be read as JSON ({exc}). Left untouched"
         if not isinstance(settings, dict):
-            return "skipped", f"{path} is not a JSON object; left untouched"
+            return "skipped", f"{path} is not a JSON object. Left untouched"
     hooks = settings.get("hooks", {})
     if not isinstance(hooks, dict):
-        return "skipped", f"{path} has a non-object `hooks`; left untouched"
+        return "skipped", f"{path} has a non-object `hooks`. Left untouched"
     added, rewritten = [], []
     for event, matcher in matchers.items():
         groups = hooks.get(event, [])
         if not isinstance(groups, list):
-            return "skipped", f"{path} has a non-list `hooks.{event}`; left untouched"
+            return "skipped", f"{path} has a non-list `hooks.{event}`. Left untouched"
         # Identity is the ARGS, not the whole entry: an operator who retitled the status
         # message or made the hook synchronous still has it registered, and a second run must
         # not install a duplicate beside their edit.
@@ -1230,7 +1230,7 @@ def report_settings_hook(root, status, detail):
               f"or an operator model/effort change leaves the baseline stale instead of unknown",
               file=sys.stderr)
         return
-    print(f"model_optimization: currency hook {status} in {path} ({detail}); an announced "
+    print(f"model_optimization: currency hook {status} in {path} ({detail}). An announced "
           f"operator change now invalidates the baseline rather than leaving it stale",
           file=sys.stderr)
 
@@ -1266,7 +1266,7 @@ def hook_command(stream):
 def initialize_session(home, config, harness, session_id, initial, new_session=False, root=None):
     validate_config(config, None)
     if not config["enabled"]:
-        return {"status": "disabled", "reason": "Optimization is off; no session state accessed"}
+        return {"status": "disabled", "reason": "Optimization is off. No session state accessed"}
     proposed = validate_session({"schema_version": 1, "session_id": session_id, "harness": harness,
                                  "initial": initial, "current": copy.deepcopy(initial)})
     if root is not None:
@@ -1275,10 +1275,10 @@ def initialize_session(home, config, harness, session_id, initial, new_session=F
     if previous is not None:
         same = (previous["session_id"], previous["harness"]) == (session_id, harness)
         if same:
-            require(not new_session, "Use a distinct identity for a new session; baseline preserved")
+            require(not new_session, "Use a distinct identity for a new session. Baseline preserved")
             return {"status": "session-ready", "session": previous}
         require(new_session and previous["session_id"] != session_id,
-                "Session identity/harness mismatch; deliberately initialize a distinct --new-session")
+                "Session identity/harness mismatch. Deliberately initialize a distinct --new-session")
     seen = load_seen(home)
     if seen:
         proposed["seen"] = seen
@@ -1303,7 +1303,7 @@ def select(config, harness, tier="standard", lead=None, lead_effort=None, runtim
     """Validate a proposed dispatch. Does not observe execution or select task tier. `seen` is the pair the
     client reported for THIS session, when there is one; it comes before what the caller says the model is."""
     validate_config(config, None)
-    result = {"status": "disabled", "reason": "Optimization is off; use existing dispatch behavior"}
+    result = {"status": "disabled", "reason": "Optimization is off. Use existing dispatch behavior"}
     if not config["enabled"]:
         return result
     result = {"status": "blocked", "tier": tier, "effective": "unknown"}
@@ -1313,10 +1313,10 @@ def select(config, harness, tier="standard", lead=None, lead_effort=None, runtim
 
     require(harness in HARNESSES and tier in TIERS, "Unknown harness or tier")
     if session is None:
-        return stop("Session baseline missing; run session-init before optimized dispatch")
+        return stop("Session baseline missing. Run session-init before optimized dispatch")
     validate_session(session)
     if not session_id or (session["session_id"], session["harness"]) != (session_id, harness):
-        return stop("Session identity/harness mismatch; resume its identity or explicitly initialize a new session")
+        return stop("Session identity/harness mismatch. Resume its identity or explicitly initialize a new session")
     # STALENESS, not absence. A missing baseline was already refused above; this refuses a
     # baseline that is PRESENT and was true when written, and whose value an announced operator
     # change has since expired. The caller cannot talk its way past it by re-reporting the
@@ -1328,7 +1328,7 @@ def select(config, harness, tier="standard", lead=None, lead_effort=None, runtim
         named = "; ".join(f"{k}: {v}" for k, v in sorted(stale.items()))
         return stop(f"Session baseline invalidated by an announced operator change - {named}. "
                     f"Re-establish the affected component(s) with `reaffirm` from harness or "
-                    f"operator evidence; do not re-report the pre-change pair")
+                    f"operator evidence. Do not re-report the pre-change pair")
     if harness == "claude" and seen and model_family(seen.get("model")):
         lead, model_source = seen["model"], "harness"
         if lead_effort is None and seen.get("effort"):
@@ -1338,20 +1338,20 @@ def select(config, harness, tier="standard", lead=None, lead_effort=None, runtim
     result.update(compare_observations(session["initial"], current))
     mapping = config["harnesses"].get(harness)
     if mapping is None:
-        return stop("Configure this harness after discovery; no cross-harness fallback")
+        return stop("Configure this harness after discovery. No cross-harness fallback")
     ceiling = mapping["choices"][mapping["ceiling"]]
     if harness == "claude" and lead is None and lead_effort is None:
         lead, lead_effort = ceiling["model"], ceiling["effort"]     # nothing observed: the recorded pair
     if lead is None or lead_effort is None:
-        return stop("Actual lead model/effort unknown; establish the ceiling before routing")
+        return stop("Actual lead model/effort unknown. Establish the ceiling before routing")
     # The rule below is judged against the lead's actual pair every time. Another Claude family can be
     # ordered against the workers; any other model is one the recorded ceiling cannot stand in for.
     ordered = harness == "claude" and model_family(lead) and model_family(ceiling["model"])
     if not ordered and not same_model(lead, ceiling["model"]):
-        return stop("Lead changed; revalidate the mapping and ceiling")
+        return stop("Lead changed. Revalidate the mapping and ceiling")
     listed = tier_choices(mapping, tier)
     if choice_name is not None and choice_name not in listed:
-        return stop(f"Choice {choice_name} is not in tier {tier}; the tier lists: {', '.join(listed)}")
+        return stop(f"Choice {choice_name} is not in tier {tier}. The tier lists: {', '.join(listed)}")
     if choice_name is not None or len(listed) > 1:
         result["choice"] = choice_name or listed[0]
     choice = mapping["choices"][choice_name or listed[0]]
@@ -1365,7 +1365,7 @@ def select(config, harness, tier="standard", lead=None, lead_effort=None, runtim
         return stop(refusal)
     capabilities = mapping["catalog"]["models"][choice["model"]]["capabilities"]
     if not set(required).issubset(capabilities):
-        return stop("Required capabilities are absent or unverified; refresh discovery or choose another route")
+        return stop("Required capabilities are absent or unverified. Refresh discovery or choose another route")
     runtime = {} if runtime is None else runtime
     require(isinstance(runtime, dict), "runtime must be an object")
     for key in ("overrides_checked", "model_control", "effort_control"):
@@ -1373,7 +1373,7 @@ def select(config, harness, tier="standard", lead=None, lead_effort=None, runtim
     unavailable = runtime.get("unavailable_models", [])
     require(strings(unavailable), "unavailable_models must be a list")
     if choice["model"] in unavailable:
-        return stop("Requested model unavailable; refresh discovery, no automatic fallback")
+        return stop("Requested model unavailable. Refresh discovery, no automatic fallback")
     allowed = runtime.get("allowed_models")
     require(allowed is None or strings(allowed), "allowed_models must be a list")
     if allowed is not None and choice["model"] not in allowed:
@@ -1384,28 +1384,28 @@ def select(config, harness, tier="standard", lead=None, lead_effort=None, runtim
                 set(override).issubset({"model", "effort"}) and
                 all(isinstance(v, str) and v for v in override.values()), "Invalid resolved override")
         if any(result["requested"][key] != value for key, value in override.items()):
-            return stop("Native override/operator pin conflicts with route; honor pin and revalidate")
+            return stop("Native override/operator pin conflicts with route. Honor pin and revalidate")
     context = runtime.get("context")
     require(context in (None, "fresh", "fork"), "context must be fresh or fork")
     if context == "fork":
-        return stop("Full-context fork inherits the lead's pair, which can never satisfy the rule "
-                    "that a worker ranks below the lead; use a fresh worker for this route")
+        return stop("Full-context fork inherits the lead's pair. That pair can never satisfy the rule "
+                    "that a worker ranks below the lead. Use a fresh worker for this route")
     if runtime.get("overrides_checked") is not True or context is None:
-        return stop("Native precedence/context not established; recommendation only", "recommendation-only")
+        return stop("Native precedence/context not established. Recommendation only", "recommendation-only")
     if context != "fork":
         model_fixed = override and override.get("model") == choice["model"]
         effort_fixed = override and override.get("effort") == choice["effort"]
         if not (runtime.get("model_control") is True or model_fixed):
-            return stop("Model control unavailable or unverified; recommendation only", "recommendation-only")
+            return stop("Model control unavailable or unverified. Recommendation only", "recommendation-only")
         if not effortless:
             if choice["effort"] == "default" and not effort_fixed:
-                return stop("Default effort is not established by native evidence; recommendation only", "recommendation-only")
+                return stop("Default effort is not established by native evidence. Recommendation only", "recommendation-only")
             if not (runtime.get("effort_control") is True or effort_fixed):
-                return stop("Effort control unavailable or unverified; recommendation only", "recommendation-only")
+                return stop("Effort control unavailable or unverified. Recommendation only", "recommendation-only")
     if effortless:
-        return stop("Use the native dispatcher with the model only; this model has no effort "
-                    "levels, so pass no effort. Confirm actual execution separately", "dispatch-ready")
-    return stop("Use the native dispatcher; confirm actual execution separately", "dispatch-ready")
+        return stop("Use the native dispatcher with the model only. This model has no effort "
+                    "levels, so pass no effort. Check actual execution separately", "dispatch-ready")
+    return stop("Use the native dispatcher. Check actual execution separately", "dispatch-ready")
 
 
 def main(argv=None):
@@ -1418,7 +1418,7 @@ def main(argv=None):
     parser.add_argument("--harness", choices=HARNESSES)
     parser.add_argument("--file", help="Harness mapping JSON, or Codex model/list pages for catalog")
     parser.add_argument("--tier", choices=TIERS, default="standard")
-    parser.add_argument("--choice", help="A choice the tier lists; default is the tier's first")
+    parser.add_argument("--choice", help="A choice the tier lists. Default is the tier's first")
     parser.add_argument("--lead")
     parser.add_argument("--lead-effort")
     parser.add_argument("--session", help="Explicit identity of this active GitOS session")
@@ -1492,14 +1492,14 @@ def main(argv=None):
                 session = load_session(home) if config["enabled"] else None
                 if not config["enabled"]:
                     output = {"status": "disabled",
-                              "reason": "Optimization is off; no session state accessed"}
+                              "reason": "Optimization is off. No session state accessed"}
                 elif session is None:
                     output = {"status": "blocked",
-                              "reason": "No session baseline to re-establish; run session-init"}
+                              "reason": "No session baseline to re-establish. Run session-init"}
                 elif (not args.session or (session["session_id"], session["harness"]) !=
                       (args.session, args.harness)):
                     output = {"status": "blocked",
-                              "reason": "Session identity/harness mismatch; resume its identity "
+                              "reason": "Session identity/harness mismatch. Resume its identity "
                                         "or explicitly initialize a new session"}
                 else:
                     session = seed_fingerprints(

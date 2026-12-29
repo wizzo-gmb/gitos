@@ -56,8 +56,8 @@ function dialogFor(kind, order) {
     case "hold": return { title: `Hold ${wo}`, body: "A held order is not dispatched until you release it.", confirm: "Hold order" };
     case "release": return { title: `Release ${wo}`, body: "The order returns to the queue.", confirm: "Release order" };
     case "approve": return { title: `Approve ${wo} for dispatch`, body: "The orchestrator may start this order without asking again.", confirm: "Approve" };
-    case "accept": return { title: `Accept ${wo}`, body: "You accept the landed work. The orchestrator closes the order; nothing is closed until it does.", confirm: "Accept" };
-    case "send-back": return { title: `Send ${wo} back`, body: "The order returns to work. Say what to change; the orchestrator records it as a revision and dispatches again.", confirm: "Send back",
+    case "accept": return { title: `Accept ${wo}`, body: "You accept the landed work. The orchestrator closes the order. Nothing is closed until the orchestrator does that.", confirm: "Accept" };
+    case "send-back": return { title: `Send ${wo} back`, body: "The order returns to work. Say what to change. The orchestrator records that change as a revision and dispatches again.", confirm: "Send back",
       fields: [{ name: "value", label: "What to change", type: "textarea", required: true, placeholder: "For example: the empty state still says the orchestrator resolves it" }] };
     case "note": return { title: `Add a note to ${wo}`, body: "The orchestrator reads it before the next step on this order.", confirm: "Add note",
       fields: [{ name: "value", label: "Note", type: "textarea", required: true, placeholder: "What should the orchestrator know?" }] };
@@ -100,7 +100,7 @@ export async function requestIntake(kind, p) {
   const what = `proposal ${String(p.id).slice(0, 8)} from ${p.from}`;
   const accept = kind === "intake-accept", tab = store.scope;   // the repo the owner is looking at now, not where the page is after the confirm
   const answer = await confirmDialog({ title: accept ? `Accept ${what}` : `Decline ${what}`, danger: !accept, confirm: accept ? "Accept" : "Decline",
-    body: accept ? "The orchestrator authors this repo's own work-order for it, then records the acceptance. Nothing is accepted until it does." : "The orchestrator declines it with your reason; the sender is not told by the board.",
+    body: accept ? "The orchestrator authors this repo's own work-order for it, then records the acceptance. Nothing is accepted until it does." : "The orchestrator declines it with your reason. The board does not tell the sender.",
     fields: accept ? [] : [{ name: "value", label: "Reason", type: "textarea", required: true, placeholder: "Why this repo will not take it" }],
     seen: `You are looking at ${what}: ${p.title} (state ${store.state.version}). The request records that state.` });
   if (!answer) return false;

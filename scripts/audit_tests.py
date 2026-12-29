@@ -232,7 +232,7 @@ def render(result: dict, line_limit: int, fixture_bytes: int) -> str:
     out: list = []
     if not areas:
         out.append("tests: no test file found by the built-in conventions (test_*.py, *_test.py|rs|go, "
-                   "*.test|spec.[jt]s[x], source under tests/ test/ __tests__/ spec/); this is not a clean result. "
+                   "*.test|spec.[jt]s[x], source under tests/ test/ __tests__/ spec/). This is not a clean result. "
                    "A repo with other conventions lists them in <home>/test-audit.json.")
     else:
         rows = [("area", "files", "lines", f"over {line_limit}", f"fixtures >{fixture_bytes // (1024 * 1024) or 1} MB")]
@@ -248,8 +248,8 @@ def render(result: dict, line_limit: int, fixture_bytes: int) -> str:
         lines = sum(s["lines"] for s in areas.values())
         over = sorted((o for s in areas.values() for o in s["over"]), key=lambda t: -t[1])
         fix = sorted((o for s in areas.values() for o in s["fixtures"]), key=lambda t: -t[1])
-        out.append(f"total: {files} test file(s), {lines} line(s) in {len(areas)} area(s); "
-                   f"{len(over)} over the limit; {len(fix)} large fixture(s)")
+        out.append(f"total: {files} test file(s), {lines} line(s) in {len(areas)} area(s). "
+                   f"{len(over)} over the limit. {len(fix)} large fixture(s)")
         for rel, n in over:
             out.append(f"OVER {n} lines (limit {line_limit}): {rel}")
         for rel, n in fix:
@@ -263,23 +263,23 @@ def render(result: dict, line_limit: int, fixture_bytes: int) -> str:
 def render_runners(rn: dict) -> list:
     if not (rn["read"] or rn["undecided"] or rn["unreadable"]):
         return ["runners: none found by the built-in names (selftest*.py, run_tests*.py, run_all*.py, test_runner*.py, "
-                "*_runner.py, run_tests.sh|ps1, a package.json test script); this is not a clean result. A repo with "
+                "*_runner.py, run_tests.sh|ps1, a package.json test script). This is not a clean result. A repo with "
                 'other names lists them under "runners" in <home>/test-audit.json.']
     out: list = []
     findings = 0
     for rel, r in rn["read"]:
         if r["noisy"]:
             findings += 1
-            out.append(f"RUNNER NOISY: {rel} prints a pass line per test (line {', '.join(map(str, r['noisy'][:5]))}); "
-                       "a passing run should print only its closing line")
+            out.append(f"RUNNER NOISY: {rel} prints a pass line per test (line {', '.join(map(str, r['noisy'][:5]))}). "
+                       "A passing run should print only its closing line")
         if not r["exits"]:
             findings += 1
-            out.append(f"RUNNER EXIT: {rel} has no non-zero exit; it can exit 0 on a failure")
+            out.append(f"RUNNER EXIT: {rel} has no non-zero exit, so it can exit 0 on a failure")
         if not r["noisy"] and r["exits"]:
             out.append(f"runner ok (read statically, not run): {rel}")
     for rel, why in rn["undecided"]:
-        out.append(f"RUNNER NOT DECIDABLE: {rel} ({why}); run it once with its output saved to a file, search that for "
-                   "failures and read its exit code")
+        out.append(f"RUNNER NOT DECIDABLE: {rel} ({why}). Run it once with its output saved to a file. Then search that file for "
+                   "failures, and read its exit code")
     for rel in rn["unreadable"]:
         out.append(f"UNREAD runner (not decided): {rel}")
     out.append(f"runners: {len(rn['read'])} read, {len(rn['undecided'])} not decidable, {findings} finding(s)")

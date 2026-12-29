@@ -428,7 +428,7 @@ class GbDrawer extends HTMLElement {
   get isOpen() { return this.hasAttribute("open"); }
   open(label) {
     if (label) this.sheet.setAttribute("aria-label", label);
-    if (!this.isOpen) { this.restore = document.activeElement; this.setAttribute("open", ""); setTimeout(() => (this.sheet.querySelector("[data-autofocus]") || this.sheet).focus({ preventScroll: true }), 30); }
+    if (!this.isOpen) { this.restore = document.activeElement; this.setAttribute("open", ""); setTimeout(() => this.isOpen && (this.sheet.querySelector("[data-autofocus]") || this.sheet).focus({ preventScroll: true }), 30); }
   }
   close(user) {
     if (!this.isOpen) return;

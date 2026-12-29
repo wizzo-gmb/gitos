@@ -35,7 +35,7 @@ DEFAULT_PRICES = {
     "fable": {"input": 2.0, "cache_read": 0.2, "cache_write": 15.5, "output": 37.0},
 }
 BRIEF_CHARS = 70
-NOTE = ("Dollars are approximate (price table, not a bill); shares between orchestrator, workers and models are "
+NOTE = ("Dollars are approximate (price table, not a bill). Shares between orchestrator, workers and models are "
         "the reliable figures.")
 
 
@@ -260,10 +260,10 @@ def render(r: dict) -> str:
         out.append(f"  workers on {m}: {v['count']} {money(v['usd'], v['priced'], v['tokens'])}")
     if any(not v["priced"] for s in r["sessions"] for v in list(s["orchestrator"]["models"].values())
            + list(s["workers_by_model"].values())):
-        out.append("  Unpriced models are left out of the dollar totals; add them with --prices.")
+        out.append("  Unpriced models are left out of the dollar totals. Add them with --prices.")
     out += ["", "Costliest workers:"]
     if any(not w["priced"] for w in r["costliest_workers"]):
-        out.append("  (unpriced workers are listed first, by tokens; the rest by dollars)")
+        out.append("  (unpriced workers are listed first, by tokens, and the rest by dollars)")
     for w in r["costliest_workers"]:
         out.append(f"  {money(w['usd'], w['priced'], w['tokens'])}  {w['turns']} turns  ctx {w['median_ctx']:,}  {w['model']}  {w['brief']}")
     out += ["", "Dispatches by (model, effort):"]
@@ -284,7 +284,7 @@ def run_report(argv: list) -> int:
     ap = argparse.ArgumentParser(prog="cost_report.py", description=__doc__.split("\n")[0])
     g = ap.add_mutually_exclusive_group(required=True)
     g.add_argument("--project", help="a project log folder (~/.claude/projects/<dir>)")
-    g.add_argument("--repo", help="a repo path; its project folder is found under ~/.claude/projects")
+    g.add_argument("--repo", help="a repo path. Its project folder is found under ~/.claude/projects")
     ap.add_argument("--since", help="only sessions starting on or after YYYY-MM-DD")
     ap.add_argument("--top", type=int, default=10)
     ap.add_argument("--prices", help="JSON file: {family: {input, cache_read, cache_write, output}} in $/Mtok")
@@ -354,7 +354,7 @@ def run_ccusage(argv: list, which=shutil.which) -> int:
             print(ccusage_state(home, which))
             return 0
         if a.answer == "installed" and not which("ccusage"):
-            print("cost_report: ccusage is not on PATH; install it first, then record it", file=sys.stderr)
+            print("cost_report: ccusage is not on PATH. Install it first. Then record it", file=sys.stderr)
             return 1
         home.mkdir(parents=True, exist_ok=True)
         (home / STORE_NAME).write_text(json.dumps({"preference": a.answer}) + chr(10), encoding="utf-8")
