@@ -257,6 +257,7 @@ applies.
 ## Reference index (read on demand)
 
 - `references/work-order-template.md` — both work-order forms (bug / forward), the file convention and *Severity calibration*.
+- `references/flow.md` — `scripts/flow.py`: where each order stands (states from facts), the read verdict, and `next` (the act now, how many orders to start).
 - `references/anomaly-families.md` — the nine anomaly families + per-domain adaptations.
 - `references/acceptance-criteria.md` — generic promotion/acceptance gates (project-defined).
 - `references/production-handoff-contract.md` — generic production-handoff contract skeleton.

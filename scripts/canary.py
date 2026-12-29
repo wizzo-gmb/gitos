@@ -2243,7 +2243,8 @@ def landed_unresolved(home: Path, skill_dir: "Path | None" = None) -> list[dict]
                                f"work-orders/{name} is still open -> resolve it: move it to "
                                f"resolved/, run ledger_index.py, update RESUME.md in place, "
                                f"then re-run the canary (if it is landed in part and stays open, set "
-                               f"`pending: <what it waits on>` in its front matter)"})
+                               f"`pending: <what it waits on>` in its front matter, or `proof: <what to check>` for a "
+                               f"live proof still owed)"})
     return out
 
 
@@ -4004,11 +4005,17 @@ def _commit_age_days(home: Path, rev: str, today: date) -> "int | None":
 
 
 def _pending_text(meta: dict) -> str:
-    """The order's `pending:` front-matter value as one line ("" when absent); read here so an older ledger_index copy works."""
-    v = meta.get("pending")
-    if isinstance(v, list):
-        v = ", ".join(v)
-    return " ".join(str(v or "").split())
+    """What holds an order open, one line: its `pending:` value and, as `proof: <what>`, its `proof:` value ("" when
+    neither); read here so an older ledger_index copy works."""
+    found = []
+    for key in ("pending", "proof"):
+        v = meta.get(key)
+        if isinstance(v, list):
+            v = ", ".join(v)
+        v = " ".join(str(v or "").split())
+        if v:
+            found.append(v if key == "pending" else f"proof: {v}")
+    return "; ".join(found)
 
 
 def check_slices(home: Path, skill_dir: "Path | None", today: "date | None" = None) -> list[dict]:
@@ -4094,8 +4101,8 @@ def check_slices(home: Path, skill_dir: "Path | None", today: "date | None" = No
             pending[nnn] = text
             items.append({"kind": "order-pending", "advisory": True, "wo": f"WO-{nnn}",
                           "file": f.relative_to(home).as_posix(), "pending": text,
-                          "finding": f"WO-{nnn} is waiting on: {text} -> remove `pending:` from its front matter when "
-                                     "that lands (until then it is not advised as closable)"})
+                          "finding": f"WO-{nnn} is waiting on: {text} -> remove `pending:` (or `proof:`) from its front matter "
+                                     "when that lands (until then it is not advised as closable)"})
     for nnn, f in li._orders(home / "work-orders"):          # awaiting the owner's accept: landed (a stamp, or every slice landed), owed nothing
         meta = li.parse_front_matter(_read(f) or "")[0]
         if li.is_parked(meta) or pending.get(nnn):

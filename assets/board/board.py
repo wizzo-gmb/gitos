@@ -147,7 +147,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import NamedTuple
 
-BOARD_VERSION = 65
+BOARD_VERSION = 66
 DEFAULT_HOST = "127.0.0.1"
 PORT_LO, PORT_HI = 8800, 8999
 BASE_TABS = ("decisions",)
@@ -1340,6 +1340,16 @@ PROVIDER_MAX_OUT = 256 * 1024   # bytes of JSON a provider may print
 PROVIDER_EVERY = 5       # seconds between two sets of provider runs, whatever the watcher sees
 PROVIDERS = {"ext": {}, "errors": [], "n": 0}   # the last provider runs, replaced whole by the provider thread
 ENGINE_SCRIPTS = None    # the engine's scripts folder, when a caller (a test) names it; else found by engine_scripts()
+# CI Flow: the engine's flow.py says where each order stands; the board runs it and passes its two JSON values on, unchanged.
+FLOW_SCHEMAS = (("status", "gitos.flow.v1"), ("next", "gitos.flow-next.v1"))     # the commands, and the schema each must print
+FLOW_LIMIT = 150         # seconds one of them may run: a repo's own report command, run inside it, may take up to two minutes
+FLOW_MAX_OUT = 4 * 1024 * 1024      # bytes of JSON it may print
+FLOW_GAP = 2.0           # least seconds between two runs for one repo (three times what the last run took, when that is more)
+FLOW_EVERY = 60          # seconds after which a looked-at repo is computed again though nothing watched moved (time passes: ages, expiry)
+FLOW_LOOKED = 30         # seconds a repo stays looked at after its last state request or stream turn; with none, nothing runs
+FLOWS: dict = {}         # home folder -> its last picture {n, state, why, status, next}, replaced whole by that repo's flow thread
+FLOW_FILE = "flow.json"  # in the home: the two settings flow.py reads; absent is the defaults
+FLOW_SETTINGS = {"done_days": (5, 1, 3650), "workers": (1, 1, 50)}      # key -> (default, least, most), as flow.py bounds them
 _ENGINE_MODS: dict = {}
 
 
@@ -1496,17 +1506,20 @@ def stop_providers() -> None:
         kill_provider_tree(p, job)
 
 
-def run_provider(path: Path, home: Path, halt: "threading.Event | None" = None) -> tuple:
+def run_provider(path: Path, home: Path, halt: "threading.Event | None" = None, args: "list | None" = None,
+                 limit: "float | None" = None, cap: "int | None" = None, cwd: "Path | None" = None) -> tuple:
     """One provider in its own `python -I -B -X utf8` process (argument 1 the home, working directory the home, no stdin; its own
     process group or job) with a time limit and a cap on what it may print. A timeout, a flood and the board's stop (`halt`
     set, `stop_providers`) end its whole tree, and so does a provider that exits and leaves a child holding its pipes. A pump
     thread owns its stream: the runner never closes one. -> (value, None) or (None, why). A provider is repo code run with
-    the user's rights, like any tool in the home; this keeps its crash, hang, flood or garbage out of the board, it is not a sandbox."""
+    the user's rights, like any tool in the home; this keeps its crash, hang, flood or garbage out of the board, it is not a sandbox.
+    The engine's flow script runs the same way, with its own `args`, time `limit`, output `cap` and working directory."""
+    limit, cap = limit or PROVIDER_LIMIT, cap or PROVIDER_MAX_OUT
     if halt is not None and halt.is_set():
         return None, "the board is stopping"
     own = {"creationflags": 0x200} if sys.platform == "win32" else {"start_new_session": True}   # CREATE_NEW_PROCESS_GROUP
     try:
-        p = subprocess.Popen([sys.executable, "-I", "-B", "-X", "utf8", str(path), str(home)], cwd=str(home),
+        p = subprocess.Popen([sys.executable, "-I", "-B", "-X", "utf8", str(path), *(args or [str(home)])], cwd=str(cwd or home),
                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **no_window(own))
     except OSError as e:
         return None, f"could not start: {e}"
@@ -1524,7 +1537,7 @@ def run_provider(path: Path, home: Path, halt: "threading.Event | None" = None) 
                 b = stream.read1(65536)
                 if not b:
                     return
-                if len(out) + len(b) > PROVIDER_MAX_OUT:
+                if len(out) + len(b) > cap:
                     flood.append(True)
                     kill_provider_tree(p, job)
                     return
@@ -1555,7 +1568,7 @@ def run_provider(path: Path, home: Path, halt: "threading.Event | None" = None) 
         t.start()
     timed_out = False
     try:
-        p.wait(timeout=PROVIDER_LIMIT)
+        p.wait(timeout=limit)
     except subprocess.TimeoutExpired:
         timed_out = True
         kill_provider_tree(p, job)
@@ -1574,11 +1587,11 @@ def run_provider(path: Path, home: Path, halt: "threading.Event | None" = None) 
             with contextlib.suppress(OSError, ValueError):
                 _kernel32().CloseHandle(job)
     if timed_out:
-        return None, f"did not finish in {PROVIDER_LIMIT} s"
+        return None, f"did not finish in {limit} s"
     if halt is not None and halt.is_set():
         return None, "the board is stopping"
     if flood:
-        return None, f"printed more than {PROVIDER_MAX_OUT // 1024} KB"
+        return None, f"printed more than {cap // 1024} KB"
     if p.returncode != 0:
         return None, f"exited {p.returncode}: {clean(bytes(err).decode('utf-8', 'replace'))[-200:]}"
     try:
@@ -1606,6 +1619,149 @@ def run_providers(home: "Path | None" = None, halt: "threading.Event | None" = N
             ext[n] = prev[n]
         errors.append({"section": "provider", "ref": n, "error": clean(f"{why}" + ("; showing its last good output" if n in prev else ""))[:300]})
     PROVIDERS.update(ext=ext, errors=errors, n=PROVIDERS["n"] + 1)
+
+
+# ------------------------------------------------------------------ CI Flow
+def flow_script() -> "Path | None":
+    scripts = engine_scripts()
+    return scripts / "flow.py" if scripts is not None and (scripts / "flow.py").is_file() else None
+
+
+def flow_picture(state: str, why: str = "", status=None, nxt=None) -> dict:
+    """The `flow` key of the state: `absent` (no flow script or no home), `reading` (not computed yet), `ok`, or `failed` (`why`
+    says how; `status` and `next` then keep the last good picture, when there is one)."""
+    return {"state": state, "why": why, "status": status, "next": nxt}
+
+
+def flow_view(home: "Path | None") -> dict:
+    if home is None:
+        return flow_picture("absent", "there is no gitos home to read")
+    if flow_script() is None:
+        return flow_picture("absent", "this engine has no flow script (flow.py)")
+    got = FLOWS.get(str(home))
+    return flow_picture("reading") if got is None else flow_picture(got["state"], got["why"], got["status"], got["next"])
+
+
+def flow_count(home: "Path | None") -> int:
+    """How many times the picture of `home` has changed: part of a state's signature, so a new picture is built into the state."""
+    return FLOWS.get(str(home), {}).get("n", 0)
+
+
+def flow_clean(x):
+    """Every string of the script's value as clean() leaves it (the script cleans too; this is the board's own rule)."""
+    if isinstance(x, str):
+        return clean(x)
+    if isinstance(x, list):
+        return [flow_clean(v) for v in x]
+    if isinstance(x, dict):
+        return {clean(k): flow_clean(v) for k, v in x.items()}
+    return x
+
+
+def flow_problem(value, key: str, schema: str) -> str:
+    """Why `value` is not what the page can draw, or ""."""
+    if not isinstance(value, dict) or value.get("schema") != schema:
+        return f"flow.py {key} did not print {schema}"
+    rows = {"status": (("states", ("id",)), ("orders", ("id", "state")), ("unknown", ("id",))), "next": (("acts", ("act", "order")), ("owner", ("order",)))}[key]
+    for name, need in rows:
+        got = value.get(name)
+        if not isinstance(got, list) or not all(isinstance(r, dict) and all(isinstance(r.get(k), str) for k in need) for r in got):
+            return f"flow.py {key} printed no usable list of {name}"
+    for name in ("settings", "report", "counts") if key == "status" else ("start", "listed"):
+        if not isinstance(value.get(name), dict):
+            return f"flow.py {key} printed no {name}"
+    return ""
+
+
+def flow_core(picture: dict) -> str:
+    """A picture without the times it was taken at: two runs over the same facts are one picture, so no page is redrawn."""
+    out = {k: picture[k] for k in ("state", "why")}
+    for k in ("status", "next"):
+        v = picture[k]
+        if v is not None:
+            v = {a: b for a, b in v.items() if a != "at"}
+            if isinstance(v.get("report"), dict):
+                v["report"] = {a: b for a, b in v["report"].items() if a != "at"}
+        out[k] = v
+    return json.dumps(out, sort_keys=True, ensure_ascii=False)
+
+
+def flow_records(home: Path) -> tuple:
+    """(path, mtime, size) of flow.py's own records in the home (the read verdicts), which lie a folder below what the state's
+    signature watches."""
+    out: list = []
+    _entries(home / "flow-state", out)
+    return tuple(out)
+
+
+def run_flow(rp: "Repo", halt: "threading.Event | None" = None) -> None:
+    """Ask flow.py where the orders of `rp` stand and what is next, and keep the answer in FLOWS. The board computes no state of
+    its own. A run that fails keeps the last good answer and says why."""
+    script = flow_script()
+    if script is None:
+        return
+    got, why = {}, ""
+    for key, schema in FLOW_SCHEMAS:
+        value, why = run_provider(script, rp.home, halt, args=[key, str(rp.home), "--json"], limit=FLOW_LIMIT, cap=FLOW_MAX_OUT, cwd=rp.root)
+        if why is None:
+            try:
+                why = flow_problem(value, key, schema)
+                got[key] = None if why else flow_clean(value)
+            except RecursionError:
+                why = f"flow.py {key} printed a value nested too deeply"
+        else:
+            why = f"flow.py {key} {why}"
+        if why:
+            break
+    if halt is not None and halt.is_set():
+        return
+    prev = FLOWS.get(str(rp.home))
+    if why:
+        new = flow_picture("failed", clean(why)[:300], *((prev["status"], prev["next"]) if prev else (None, None)))
+    else:
+        new = flow_picture("ok", "", got["status"], got["next"])
+    if prev is None or flow_core(prev) != flow_core(new):
+        FLOWS[str(rp.home)] = dict(new, n=flow_count(rp.home) + 1)
+
+
+def git_dirs(root: Path) -> "tuple | None":
+    """(the git folder, the common git folder) of the checkout `root` is in, or None."""
+    for d in (root, *root.parents):
+        dot = d / ".git"
+        try:
+            if dot.is_dir():
+                git = dot
+            elif dot.is_file():
+                git = d / dot.read_text(encoding="utf-8").partition("gitdir:")[2].strip()
+            else:
+                continue
+            link = git / "commondir"
+            return git, (git / link.read_text(encoding="utf-8").strip() if link.is_file() else git)
+        except (OSError, ValueError):
+            return None
+    return None
+
+
+def refs_signature(root: Path) -> tuple:
+    """(path, mtime, size) of what moves when a branch or a worktree of the repo does: HEAD, the refs and each worktree's HEAD.
+    These lie outside the home, so the state's own signature does not see a new commit."""
+    dirs = git_dirs(root)
+    if dirs is None:
+        return ()
+    git, common = dirs
+    out: list = []
+    files = [git / "HEAD", common / "HEAD", common / "packed-refs", common / "reftable" / "tables.list"]
+    folders = [common / "refs"]
+    while folders:
+        folders.extend(_entries(folders.pop(), out))
+    files.extend(w / "HEAD" for w in _entries(common / "worktrees", out))
+    for f in files:
+        try:
+            st = f.stat()
+            out.append((str(f), st.st_mtime_ns, st.st_size))
+        except OSError:
+            pass
+    return tuple(out)
 
 
 def build_orders(home: Path, errors: list) -> dict:
@@ -1760,7 +1916,7 @@ def work_state(home: "Path | None", cards: list, tab: "str | None" = None, missi
     out = {"orders": [], "links": [], "resolved": [], "engine": "", "counts": {"open": 0, "parked": 0, "resolved": 0},
            "sprints": [], "looseEnds": {"count": 0, "rows": []}, "records": [], "errors": errors,
            "canary": {"total": CANARY["total"], "at": CANARY["at"], "unrouted": CANARY["unrouted"]}, "actions": [], "actionsDone": [], "held": [], "approved": [],
-           "actionProblems": []}
+           "actionProblems": [], "flow": flow_view(home)}      # its own key, never on the orders: order_hash covers each whole order
     if tab is None:
         out.update(views=repo_views(), theme=theme_version(), ext=dict(PROVIDERS["ext"]))
         errors.extend(PROVIDERS["errors"])
@@ -1957,7 +2113,7 @@ def tab_signature(tab: str) -> tuple:
     root = routes().get(tab)
     home = repo_home(root) if root is not None else None
     alive = _home_signature(home, out) if home is not None else ()
-    return tuple(out), alive, str(home or "")
+    return tuple(out), alive, str(home or ""), flow_count(home)
 
 
 def hub_signature(live: "Live") -> tuple:
@@ -1977,7 +2133,7 @@ def watch_signature() -> tuple:
     for d in (HERE, DATA, CARDS, HERE / "views", HERE / "providers", HERE / "inbox" / "rejected"):
         _entries(d, out)
     alive = _home_signature(home_dir(), out)
-    return tuple(out), alive, PROVIDERS["n"], tuple(CANARY.values())
+    return tuple(out), alive, PROVIDERS["n"], flow_count(home_dir()), tuple(CANARY.values())
 
 
 class Live:
@@ -1985,7 +2141,7 @@ class Live:
     `/api/state` request that finds the files changed since the last build). `version` is `<boot>.<n>`, bumped only when the
     state itself differs from the last build (its `now` aside), and never repeated by a restarted server."""
 
-    def __init__(self, build=None, signature=None, every: "float | None" = None, root: "Live | None" = None):
+    def __init__(self, build=None, signature=None, every: "float | None" = None, root: "Live | None" = None, tab: "str | None" = None):
         self.root = root or self                     # a hub's repo tab is a Live of its own under the hub's (see kid)
         self.build = build or (lambda: build_state(self))
         self.signature = signature or (lambda: hub_signature(self))
@@ -1994,6 +2150,7 @@ class Live:
         self.cur = ("", "")                          # (version, the state as JSON text): replaced whole, read without the lock
         self.boot, self.n = (root.boot if root else secrets.token_hex(3)), 0
         self.halt, self.thread, self.canary, self.provider = threading.Event(), None, None, None
+        self.tab, self.flow, self.looked = tab, None, 0.0    # looked: when a request last asked for this state (see look)
         self.slots, self.streams = threading.Lock(), 0
         self.kids, self.kids_lock = {}, threading.Lock()
 
@@ -2007,7 +2164,7 @@ class Live:
             k = self.kids.get(tab)
             if k is None:
                 k = self.kids[tab] = Live(build=lambda t=tab: build_tab_state(t), signature=lambda t=tab: tab_signature(t),
-                                          every=self.every, root=self)
+                                          every=self.every, root=self, tab=tab)
                 if not self.halt.is_set():
                     k.start()
             return k
@@ -2045,6 +2202,8 @@ class Live:
             if self.thread is None:
                 self.thread = threading.Thread(target=self._watch, name="board-watcher", daemon=True)
                 self.thread.start()
+                self.flow = threading.Thread(target=self._flow, name="board-flow", daemon=True)
+                self.flow.start()
                 if self.root is not self:
                     return                           # a repo tab has no canary and no providers: those are the board's own
                 if CANARY_ON:
@@ -2059,6 +2218,31 @@ class Live:
                 self.refresh()
             except Exception as e:                   # one bad look never ends the watcher; the log says why
                 print(f"watcher: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
+
+    def look(self) -> None:
+        """A request or a stream asked for this state: its CI Flow picture is wanted for the next FLOW_LOOKED seconds."""
+        self.looked = time.monotonic()
+
+    def _flow(self) -> None:
+        """This repo's flow.py, off the watcher's thread and only while the state is looked at: again when the files the state is
+        built from, flow.py's records or the repo's git refs have moved, else every FLOW_EVERY seconds; never within FLOW_GAP of the last run."""
+        seen, ran, due = None, 0.0, 0.0
+        while not self.halt.wait(self.every):
+            now = time.monotonic()
+            if now - self.looked > FLOW_LOOKED or now < due or flow_script() is None:
+                continue
+            try:
+                rp = settings_repo(self.tab)
+                sig = self.sig
+                key = (sig[:2] if isinstance(sig, tuple) else None, flow_records(rp.home), refs_signature(rp.root))
+                if key == seen and now - ran < FLOW_EVERY:
+                    continue
+                seen, ran = key, now
+                run_flow(rp, self.halt)
+                due = time.monotonic() + max(FLOW_GAP, 3 * (time.monotonic() - now))
+            except Exception as e:                   # one bad pass (a tab with no home) never ends the thread; the log says why
+                print(f"flow: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
+                due = time.monotonic() + FLOW_EVERY
 
     def _canary(self) -> None:
         """The canary, off the watcher's thread (a run takes seconds): after a short wait, then every CANARY_EVERY seconds."""
@@ -2181,7 +2365,7 @@ SETTINGS_LIMIT = 30      # seconds an owning script may run
 SETTINGS_MAX_OUT = 512 * 1024
 MEASURE_LIMIT = 90       # seconds `claude -p "/context"` may run
 CLAUDE_CMD = None        # the argv prefix that starts the client; None finds `claude` on PATH (a selftest sets a fake)
-SETTINGS_SECTIONS = ("lenses", "models", "local", "sessions", "windows", "managed", "federation", "harness", "cleanup", "readonly")
+SETTINGS_SECTIONS = ("lenses", "models", "local", "sessions", "windows", "managed", "federation", "harness", "cleanup", "flow", "readonly")
 GROUP_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,39}")
 SKILL_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}")
 LENS_KEY_RE = re.compile(r"(repo|global):([A-Za-z0-9][A-Za-z0-9._-]{0,79})")
@@ -2281,6 +2465,8 @@ def settings_raw_of(section: str, rp: "Repo") -> tuple:
         out = owner_run(rp, "model_optimization.py", ["status", root, "--json"])
     elif section == "readonly":
         return settings_raw_readonly(rp)
+    elif section == "flow":
+        return settings_raw_flow(rp)
     elif section in ("local", "sessions", "windows", "managed", "federation", "harness", "cleanup"):
         try:
             return {"local": settings_raw_local, "sessions": settings_raw_sessions, "windows": settings_raw_windows, "managed": settings_raw_managed, "federation": settings_raw_federation,
@@ -2314,6 +2500,35 @@ def _json_of(out: str, what: str) -> dict:
 
 def _digest(x) -> str:
     return hashlib.sha256(json.dumps(x, sort_keys=True, ensure_ascii=True, separators=(",", ":")).encode("ascii")).hexdigest()[:16]
+
+
+def flow_file(rp: "Repo") -> dict:
+    """The home's flow.json as an object, {} when there is none. A link, or a file that is not a JSON object, is refused: it is
+    shown, and nothing is saved over it."""
+    path = rp.home / FLOW_FILE
+    if not os.path.lexists(path):
+        return {}
+    if inside(path, rp.home.resolve()) is None:
+        raise SettingsRefused(503, f"{FLOW_FILE} is a link, or leads outside this repo's home")
+    try:
+        data = json.loads(path.read_bytes().decode("utf-8"))
+    except (OSError, ValueError, RecursionError) as e:
+        raise SettingsRefused(503, clean(f"{FLOW_FILE} cannot be read: {type(e).__name__}: {e}")[:300])
+    if not isinstance(data, dict):
+        raise SettingsRefused(503, f"{FLOW_FILE} is not a JSON object")
+    return data
+
+
+def settings_raw_flow(rp: "Repo") -> tuple:
+    """CI Flow: the two numbers in the home's flow.json. An engine with no flow script has nothing to read them."""
+    if flow_script() is None:
+        raise SettingsRefused(503, "this engine has no flow script (flow.py), so it has no CI Flow")
+    have = flow_file(rp)
+    data = {}
+    for k, (default, lo, hi) in FLOW_SETTINGS.items():
+        v = have.get(k, default)
+        data[k] = min(hi, max(lo, v)) if type(v) is int else default     # the form shows what flow.py uses for a hand-edited value
+    return dict(data, file=FLOW_FILE), _digest(have)
 
 
 def settings_raw_readonly(rp: "Repo") -> tuple:
@@ -3303,6 +3518,25 @@ def settings_save_federation(body: dict, client: dict, rp: "Repo") -> dict:
     return new
 
 
+def settings_save_flow(body: dict, client: dict, rp: "Repo") -> dict:
+    cur, version = settings_raw("flow", rp)
+    if body.get("expect") != version:
+        raise SettingsRefused(409, "the CI Flow settings changed since you opened them; nothing was saved", current=settings_read("flow", rp))
+    ch = {k: v for k, v in body.items() if k != "expect"}
+    if set(ch) - set(FLOW_SETTINGS):
+        raise SettingsRefused(400, "a change names done_days or workers")
+    for k, v in ch.items():
+        _default, lo, hi = FLOW_SETTINGS[k]
+        if not isinstance(v, int) or isinstance(v, bool) or not lo <= v <= hi:
+            raise SettingsRefused(400, f"{k} is a whole number from {lo} to {hi}")
+    if not ch:
+        raise SettingsRefused(400, "nothing changed")
+    write_json(rp.home / FLOW_FILE, dict(flow_file(rp), **ch))      # a key this board does not know stays
+    for k, v in sorted(ch.items()):
+        settings_audit(f"flow.{k}", cur[k], v, client)
+    return settings_read("flow", rp)
+
+
 def settings_save_harness(body: dict, client: dict, rp: "Repo") -> dict:
     cur, version = settings_raw("harness", rp)
     if body.get("expect") != version:
@@ -3986,6 +4220,7 @@ class Handler(BaseHTTPRequestHandler):
             if live is None:
                 return None
             live.ready()                                 # the first states, bounded; then the answer is the state as of now
+            live.look()
             return self._send(200, live.refresh()[1])
         if path == "/api/events":
             return self._events()
@@ -4087,6 +4322,7 @@ class Handler(BaseHTTPRequestHandler):
             self.connection.settimeout(STREAM_TICK)
             self.wfile.write(b"retry: 3000\n\n")
             while not live.halt.is_set():
+                live.look()
                 version, text = live.cur
                 if version != sent:
                     self.wfile.write(f"id: {version}\nevent: state\ndata: {text}\n\n".encode("utf-8"))
@@ -4166,7 +4402,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, '{"ok":true}')
         if path.startswith("/api/settings/"):
             saver = {"lenses": settings_save_lenses, "models": settings_save_models, "local": settings_save_local, "federation": settings_save_federation,
-                                                       "harness": settings_save_harness, "cleanup": settings_save_cleanup,
+                                                       "harness": settings_save_harness, "cleanup": settings_save_cleanup, "flow": settings_save_flow,
                                                        "sessions": settings_save_sessions, "windows": settings_save_windows, "managed": settings_save_managed}.get(path[len("/api/settings/"):])
             if saver is None:
                 return self._err(404, "no such settings section")
@@ -4221,7 +4457,7 @@ class Handler(BaseHTTPRequestHandler):
         if kind in ("accept", "send-back") and order not in {x["id"] for x in awaiting_orders(st)}:
             return self._err(409, "the order is not awaiting accept")
         if kind == "accept" and o.get("pending"):
-            return self._err(409, "the order is owed something first (its pending: line); it cannot be accepted yet")
+            return self._err(409, "the order is owed something first (its pending: or proof: line); it cannot be accepted yet")
         version, seen = body.get("version"), body.get("order_hash")
         if not isinstance(version, str) or not VERSION_RE.fullmatch(version) or not isinstance(seen, str) or not HASH16_RE.fullmatch(seen):
             return self._err(400, "the action must name the state the owner saw")

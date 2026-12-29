@@ -81,13 +81,14 @@ Read this when a landing is verified and you adjudicate its notes (work-loop ste
    leaves the board at that regeneration and nothing is copied anywhere. The order file in `resolved/` is the record,
    `ls work-orders/resolved` the list and `git log` the timeline; a landing's footprint is `git show --name-only <sha>`,
    so there is no footprint log to write. The canary's `index-drift` check gates a board that differs from the files.
-   An order held open for a live proof carries `pending: <what>` in its front matter; remove it when the proof lands.
+   An order held open for a live proof carries `proof: <what>` in its front matter, and one that waits on anything else
+   `pending: <what>`; remove the line when what it names is in.
    **The owner's accept on the board.** An order whose work has landed waits on the board's Awaiting accept column, where
    the owner can press Accept or Send back (`board.py actions` lists it as `accept`, or `send-back: <what to change>`). An
    `accept` is the operator's acceptance for step 4's gate, bound to the order state the owner saw (read its `stale`
    flag): resolve the order as above, then `board.py action-done ID`. A `send-back` is a `## Revisions` entry holding the
    owner's text, then a re-dispatch of the implementer, then `action-done ID`. Close one you will not honour with
-   `action-done ID --rejected "<reason>"`; the owner reads the reason. An order with `pending:` has no Accept (it shows
+   `action-done ID --rejected "<reason>"`; the owner reads the reason. An order with `pending:` or `proof:` has no Accept (it shows
    what it is owed); the canary names one awaiting more than 3 days (`awaiting-stale`, advisory).
    **Sort three things together, at close** (judgment, one sentence each in the adjudication): each `### Durable facts`
    item, the owner rulings that bind later work, and the RESUME notes tied to the order. Ask which page the order

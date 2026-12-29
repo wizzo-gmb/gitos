@@ -160,6 +160,10 @@ sprint worktrees*).
 `upkeep.py merge-check`, `ledger_index.py <home>` and `brain_lint.py <brain> --write-index` keep their command lines and exit
 codes: a lander may still call them itself, and `settle` only calls them for it.
 
+**Showing where a land stands.** A lander with its own queue and gate records can name a read-only report command, so
+that `flow.py status` and `next` show which branch is queued, gating, red or gated, and which land together:
+`references/flow-report.md`.
+
 ## 7. Worked example
 
 One repo's own lander is the example this page describes: a plain-git, repo-side lander that imports

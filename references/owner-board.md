@@ -156,7 +156,7 @@ changed after your answer", `approved()` refuses it and Copy skips it.
 The board page is an app under `<home>/board/ui/`: a sidebar (the engine's views, then the repo's own), the order detail
 as a drawer over the whole window (while it is open the sidebar and the top bar are behind it, and a click outside closes
 it), a command palette (Ctrl or Cmd-K) and shortcuts (`?` lists them). Addresses are
-hashes, so a link and the back button work: `#/dashboard`, `#/work/list`, `#/work/board`, `#/work/graph`, `#/sprints`, `#/decisions`,
+hashes, so a link and the back button work: `#/dashboard`, `#/work/list`, `#/work/board`, `#/work/graph`, `#/work/flow`, `#/sprints`, `#/decisions`,
 `#/loose-ends`, `#/order/153` (the drawer; it opens any resolved order, also one older than the newest 20 the lists keep, with
 its files as written and no actions) and `#/repo/<name>` (a repo's view). It runs in light and dark, down to a phone
 width, and everything is reachable from the keyboard.
@@ -189,6 +189,19 @@ shown whole, the file's path and its copy button sit under both views, and a fil
   **graph** (every open and parked order with its slices and their `depends_on` edges; pan, zoom, focus an order to
   light what it waits on and what waits on it). An order with `landed:` in its front matter, or with every slice landed, is
   *awaiting accept*, never *can start*.
+- **CI Flow** (`#/work/flow`, under *Work*, keys `g f`): where each order stands between its first commit and its close. The
+  page only shows: it runs no gate and no land and changes no order. From the top: **Next up** (the orchestrator's acts in order,
+  how many orders to start, what is listed but not ordered, what waits on you), a tile per state in three bands (Build, Gate, After
+  the merge) with its count of orders and of parts, the opened state's orders (*Merged, still open* filters by what is owed and
+  never expires), and the picked order's track (its current step marked, the steps the repo has no facts for dashed), parts and
+  history. An age is coloured when `flow.py` marks the order as waiting long (`orders[].old`). A state with no facts reads
+  *not reported*, never 0. Done work leaves the page after `done_days`.
+  **Every figure is `flow.py`'s**: the board runs `flow.py status <home> --json` and `flow.py next <home> --json` from the engine's
+  scripts and sends both on as the state's `flow` key, its text cleaned; it computes no state of its own, and the key is beside
+  `orders`, never inside an order, so it makes no owner action stale. It runs on a thread of its own, only while a page is looking
+  (an open stream or a state request in the last 30 s): again when the home's watched files or the repo's git refs move, else once
+  a minute, never twice within 2 s (longer after a slow run), each run limited to 150 s. A failed run keeps the last picture and
+  says why; an engine with no `flow.py` shows *not available* and the rest of the board is unaffected. A hub runs it per repo tab.
 - **Sprints**: each sprint's state, orders, last activity and its Stop card.
 - **Decisions**: open cards first, answerable in place; then answered cards with their answer and outcome; then the brain's
   decision records (title, description, date, status, superseded-by, from the page's front matter, never its body). An address that
@@ -199,10 +212,11 @@ shown whole, the file's path and its copy button sit under both views, and a fil
   intake (a pending one has Accept and Decline; one its sender superseded or withdrew is listed as not live, with neither) and
   *Outgoing* the ones this repo filed out (read only; whether the target has run gitos since). The sidebar item counts the
   incoming ones waiting on the owner. Metadata only, as `federation.py intake` prints it; reading a body stays `intake --show`.
-- **Settings** (`#/settings`, key `t`): the repo's settings in one place; the board never writes a settings file, each save
+- **Settings** (`#/settings`, key `t`): the repo's settings in one place; the board writes no settings file but `flow.json`
+  (below), every other save
   calls the owning script (`lenses.py`, `model_optimization.py configure`, `federation.py`, `harness.py update`,
   `gitos_supervisor.py defaults set`) and a refusal shows that script's own sentence. Each section is a tab with its own
-  address, `#/settings/<tab>` (`lenses`, `models`, `sessions`, `cleanup`, `federation`, `harness`, `readonly`; an
+  address, `#/settings/<tab>` (`lenses`, `models`, `sessions`, `cleanup`, `federation`, `harness`, `flow`, `readonly`; an
   unknown name is the first tab), so a link opens it. Sections: Lenses (a global lens saves
   through `select`/`deselect`, a repo lens through `repo-on`/`repo-off`, and a global lens's **Use in this repo** copies it
   into the repo's agents folder as `lenses.py import` does, never over a repo lens of that name), Model optimization (the lead row
@@ -211,6 +225,11 @@ shown whole, the file's path and its copy button sit under both views, and a fil
   the reason), Managed sessions (sprint,
   orchestrator and assessor rows of autocompact, effort and model, checked by the drivers' preflight; the row is
   `<home>/managed-defaults.json`, a flag still wins and a run reads it once), Context cleanup, Federation, Harness.
+  **CI Flow** (the `flow` tab) holds the two numbers `flow.py` reads from `<home>/flow.json`: `done_days` (how long a closed order
+  stays on the page; default 5, 1 to 3650) and `workers` (workers at once, which bounds how many orders *Next up* says to start;
+  default 1, 1 to 50). `flow.py` has no command that saves them, so the board writes `<home>/flow.json` itself: it refuses a value
+  outside those bounds, keeps keys it does not know, and a saved value shows on the page without a restart. A hand-edited value
+  outside the bounds is shown as `flow.py` uses it (the nearest bound).
   The **Read-only** tab shows what is edited elsewhere: the model catalog, the federation `id`, the board host and port, the
   session record. Harness saves only a library skill's Accept (`harness.py update --approve`) or Decline; the declared
   switches (`adopted`, claude.ai sync) are set with `harness.py set`, never from the board. Saves of lenses, model optimization and
@@ -296,8 +315,8 @@ is still served. One watcher thread notices changes by file times and builds the
 From an order's drawer, the menu or the palette the owner can: reprioritize (severity), park with a trigger, unpark, hold,
 release, approve for dispatch and add a note. On an order whose work has landed (the Work board's Awaiting accept column, on
 its card and in its drawer) there are two more: **accept** (no value) and **send back** (a note saying what to change is
-required). Both are refused unless the order is awaiting, an order owed something (`pending:` in its front matter) cannot be
-accepted (the page shows "Owed: <what>" in place of Accept), and only one accept or send-back is open on an order at a time.
+required). Both are refused unless the order is awaiting, an order owed something (`pending:` or `proof:` in its front matter)
+cannot be accepted (the page shows "Owed: <what>" in place of Accept), and only one accept or send-back is open on an order at a time.
 Each opens the board's own confirm, which shows the action and the state the
 owner saw. **An action is a request.** `POST /api/action` records one line in `data/actions.jsonl` (id, order, kind, value,
 the state version and the order's `hash` the owner saw, the time); a record whose order hash no longer matches is marked
@@ -307,7 +326,7 @@ action as pending until the orchestrator closes it; then the page says "applied"
 The orchestrator's side is one rule, three commands:
 
 1. `board.py ensure` and `summary` count new actions (`new_actions`: open and not yet read), and the waiting view lists them.
-   `ensure` also says `· W awaiting your accept` when W orders wait on the owner (landed, no `pending:`, no accept or
+   `ensure` also says `· W awaiting your accept` when W orders wait on the owner (landed, no `pending:` or `proof:`, no accept or
    send-back already asked); the sidebar's Board item carries the same count.
 2. `board.py actions [--json]` lists the open actions, each with the order, the kind, the value and whether it is stale, and
    marks them read.

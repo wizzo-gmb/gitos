@@ -310,6 +310,16 @@ The orchestrator's written ruling on each note, one of three verdicts: ACCEPT (`
 (`→ rejected: <why>`; a deferral with no out-of-scope reason is rejected and goes back into the order as a revision). The same arrows are the one
 routing grammar of `loose_ends.py drop --to` and `drain decline --route` (`closed: <reason>` in place of a verdict).
 
+**Flow state**
+Where an order stands, computed by `flow.py` from facts: building, awaiting read, awaiting decision, ready, queued,
+gating, red, gated, merged-still-open, done. A position, not a rule about moves (`references/flow.md`). The four gate
+states come only from a repo's report; without one they read "not reported".
+
+**Read verdict**
+What the orchestrator records when it finishes reading a hand-back (`flow.py read`): clean or sent back, for one branch at
+one head. A later commit voids a `clean` verdict; a `sent back` one holds until the worker commits new notes. Untracked
+state under `<home>/flow-state/`.
+
 **Worktree**
 The implementer's own git checkout, `<parent>/<repo>.worktrees/wo-NNN` on branch `wo-NNN` (`wo-NNN-sN` for a slice), reaped once merged and
 clean. A reap keeps a branch no holder has (the main branch, or the sprint branch for a reap run in that sprint's tree) and says
@@ -403,9 +413,10 @@ whose trigger fired are opened. The loose-end state `parked:` (v57) and the hand
 `ledger_migrate.py` turns both into parked orders.
 
 **Pending work-order**
-An open order that waits on a live proof or a run: front matter `pending: <what it waits on>`. The board marks its title
-`[pending: ...]`, the canary lists it once as the advisory `order-pending` and does not advise closing it; the orchestrator
-removes the key when the proof lands. Not parked (parked is deferred work with a trigger).
+An open order that waits on a run or an outside answer (`pending: <what it waits on>`) or still owes a proof
+(`proof: <what>`), both in its front matter. The board marks its title `[pending: ...]` / `[proof: ...]`, the canary lists
+it once as the advisory `order-pending` and does not advise closing it; the orchestrator removes the key when the wait is
+over. Not parked (parked is deferred work with a trigger).
 
 **Carried box** (retired)
 A `- [ ] L<n> (slice: <name>)` row in an order's `## Carried loose ends`, retired in v57: a follow-up into an order is a

@@ -134,7 +134,7 @@ An order that the *Independent review* rule of `dispatch.md` covers is not accep
 
 A sprint works only **sprint-eligible** orders. Check an order before you take it; it is eligible only when all six hold:
 
-1. It is open: not parked, and no `pending:` key.
+1. It is open: not parked, and no `pending:` or `proof:` key.
 2. It is a candidate: your start prompt lists the candidate orders (the operator's `--orders` list, else the open orders marked
    `sprint: ready`). An order not on that list is never taken.
 3. Its Part-0 probe is done with GO recorded, or the probe is read-only and a worker can run it without the operator.

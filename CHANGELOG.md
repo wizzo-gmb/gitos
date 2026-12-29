@@ -22,6 +22,15 @@ version exists in the range `(min_compatible_engine, target_version]`.
 
 ---
 
+## v1.15 — 2026-12-28
+breaking: no
+
+- Where each order stands and what to do next, computed from facts by `scripts/flow.py`; a proof still owed has its own key, `proof:` (WO-304, WO-308)
+- A repo may declare one read-only report command for its gate and land states (WO-305)
+- Owner board: a CI Flow page and its two settings, `done_days` and `workers` (BOARD_VERSION 66) (WO-306)
+
+---
+
 ## v1.14 — 2026-12-25
 breaking: no
 
@@ -295,9 +304,7 @@ breaking: no
 ## v84 — 2026-12-04
 breaking: no
 
-- Owner board: Local model runs show their mode (visible / headless); a managed window shows `rotation deferred`; an empty Context window reads from the server (BOARD_VERSION 35) (WO-201/S1, L41, L43, L45)
-- RESUME template and the sprint state file carry an empty `## Background inventory` table; `local-model.md`: a run started from a session needs `--detach` or a window (WO-201/S2, L42, L44)
-- Selftest: the WO-199/R7 close gate waits for the "closed by" log note; steady under load (L46)
+- Local-model run mode and rotation notices on the board, a Background inventory table, a steadier close gate (WO-199, WO-201)
 
 ## v83 — 2026-12-03
 breaking: no

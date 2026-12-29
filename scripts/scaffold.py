@@ -417,6 +417,7 @@ BOARD_VERSION_RE = re.compile(rb"(?m)^BOARD_VERSION = (\d+)\s*$")
 BOARD_IGNORE_COMMENT = "# The owner board's data (answers, notes, cards) stays on this machine; board.py and board.json are tracked."
 ARCHIVE_IGNORE_COMMENT = "# A worktree's kept files (worktree-archive/) stay on this machine: copies of work that never reached the repo."
 CONTEXT_IGNORE_COMMENT = "# The /context measurement (context-measure.json) is this machine's: the client, model and window it recorded."
+FLOW_IGNORE_COMMENT = "# The orchestrator's read verdicts (flow-state/) are this machine's: each holds for one branch head."
 
 
 def board_module():
@@ -740,6 +741,11 @@ def starter_gitignore(home_label: str, brain_on: bool) -> str:
         "",
         CONTEXT_IGNORE_COMMENT,
         f"{home_label}/context-measure.json",
+    ]
+    lines += [
+        "",
+        FLOW_IGNORE_COMMENT,
+        f"{home_label}/flow-state/",
     ]
     return "\n".join(lines) + "\n"
 
@@ -1181,6 +1187,7 @@ def main() -> int:
         subs = [] if hub_mode else [("board/data/", BOARD_IGNORE_COMMENT)]
         subs.append(("worktree-archive/", ARCHIVE_IGNORE_COMMENT))
         subs.append(("context-measure.json", CONTEXT_IGNORE_COMMENT))
+        subs.append(("flow-state/", FLOW_IGNORE_COMMENT))
         for line, appended in ensure_home_ignored(root, home_label, subs):
             print(f"OK   appended `{line}` to .gitignore" if appended else f"SKIP .gitignore already ignores {line}")
 

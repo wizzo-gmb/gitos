@@ -86,6 +86,9 @@ nothing means say nothing); none of these blocks starting work, except where a l
    once (`reap --merged`) and reported, an abandoned one is raised to the operator.
    Then `worktree.py sprints`: report how many sprint trees are left (its last line). Before asking about one, show the owner the
    output of its preview (`sprints <id>`); run `sprints remove` only for ids the owner named after seeing it, and record their word.
+6a. **Next**: run `python ~/.claude/skills/gitos/scripts/flow.py next <home>` and report its `now:` and `start` lines; the
+   answer to "what is next" is this command, not a search. A `gate:` or `board:` line that says something is not reported is
+   not a finding. Run it again when an act is done (`references/flow.md`).
 7. **Loose ends and what waits on the operator**: run `python ~/.claude/skills/gitos/scripts/loose_ends.py status
    <repo-root>` and report what it prints: the one-line count, then the waiting view when something waits (nothing
    waits and no list file: it prints nothing, say nothing). If the canary reported

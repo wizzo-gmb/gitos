@@ -2,7 +2,7 @@
    indicator and the toasts for live events. It mounts each view as a custom element; a view is one row of ENGINE. */
 import { h, icon, setText, viewTransition, toast, fuzzy, LABELS } from "./ui.js";
 import "./graph.js";
-import { store, acceptCount, proposalCount } from "./store.js";
+import { store, acceptCount, proposalCount, flowCount } from "./store.js";
 import { route, go, openOrder, viewHash, hashOf } from "./shared.js";
 import { createOrderPanel, oldOrder } from "./drawer.js";
 import { actionLabel, orderActionItems } from "./actions.js";
@@ -15,6 +15,7 @@ const ENGINE = [
   { path: "work/list", tag: "gb-view-list", load: () => import("./views/work-list.js"), label: "List", icon: "list", group: "Work", crumb: ["Work", "List"], key: "l", count: openCount },
   { path: "work/board", tag: "gb-view-board", load: () => import("./views/work-board.js"), label: "Board", icon: "board", group: "Work", crumb: ["Work", "Board"], key: "b", count: acceptCount, hot: true },
   { path: "work/graph", tag: "gb-view-graph", load: () => import("./views/work-graph.js"), label: "Graph", icon: "graph", group: "Work", crumb: ["Work", "Graph"], key: "g" },
+  { path: "work/flow", tag: "gb-view-flow", load: () => import("./views/flow.js"), label: "CI Flow", icon: "zap", group: "Work", crumb: ["Work", "CI Flow"], key: "f", count: flowCount },
   { path: "sprints", tag: "gb-view-sprints", load: () => import("./views/sprints.js"), label: "Sprints", icon: "sprint", crumb: ["Sprints"], key: "s", count: () => store.state.sprints.filter((s) => s.state === "running" || s.state === "closing").length },
   { path: "decisions", tag: "gb-view-decisions", load: () => import("./views/decisions.js"), label: "Decisions", icon: "decision", crumb: ["Decisions"], key: "d", tabs: true },
   { path: "loose-ends", tag: "gb-view-loose-ends", load: () => import("./views/loose-ends.js"), label: "Loose ends", icon: "inbox", crumb: ["Loose ends"], key: "e", count: () => store.state.looseEnds.count },

@@ -74,7 +74,9 @@ read the notes and treat the note as the answer.
    targeted reads; the worker's report is a claim, not evidence). Run the order's `## Acceptance` or `## Verification`
    lines yourself against the branch (through git, a scratch checkout, or the worktree's path as an argument; your cwd
    still never enters the worktree) and set each against the worker's report of it; a line you cannot run goes to the
-   operator as unchecked. Then hand the landing to the operator. If the operator wants changes, **write them into the
+   operator as unchecked. When you have read it, record the verdict with the head you read, `flow.py read <home> WO-NNN[/SN]
+   clean|sent-back --head <sha>`: `clean` is what makes it ready, and a later commit voids it (`references/flow.md`).
+   Then hand the landing to the operator. If the operator wants changes, **write them into the
    WO's `## Revisions` section** (scoped, the way you author Proposed fix scope) and **re-dispatch** the implementer to
    that one WO — repeat until the operator is satisfied; only then resolve it. A genuinely *new* direction is a
    follow-up work-order, not a revision. → *Dispatch + verify.*

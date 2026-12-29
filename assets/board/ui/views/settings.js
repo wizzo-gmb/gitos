@@ -7,7 +7,7 @@ import { store } from "../store.js";
 import { pageHead, go, hashOf, route, settingsUrl, scopeLabel, statStrip, percent } from "../shared.js";
 
 const SECTIONS = [{ value: "lenses", label: "Lenses" }, { value: "models", label: "Models" }, { value: "sessions", label: "Sessions" },
-  { value: "cleanup", label: "Cleanup" }, { value: "federation", label: "Federation" }, { value: "harness", label: "Harness" }, { value: "readonly", label: "Read-only" }];
+  { value: "cleanup", label: "Cleanup" }, { value: "federation", label: "Federation" }, { value: "harness", label: "Harness" }, { value: "flow", label: "CI Flow" }, { value: "readonly", label: "Read-only" }];
 
 async function api(method, section, body, scope) {
   const init = method === "GET" ? { cache: "no-store" } : { method, headers: { "Content-Type": "application/json", "X-Board-Token": store.token }, body: JSON.stringify(body) };
@@ -938,6 +938,26 @@ class Cleanup extends Section {
   }
 }
 
+/* CI Flow: the two numbers flow.py reads from the home's flow.json. The board checks the range and writes the file. */
+const FLOW_ROWS = [["done_days", "Done leaves the page after (days)", "1 to 3650. A closed order older than this is not drawn. A merged order that is still open stays at any age.", 3650],
+  ["workers", "Workers at once", "1 to 50. Next up says to start new orders until this many are building, awaiting a read or red.", 50]];
+class Flow extends Section {
+  constructor() { super("flow", { title: "CI Flow", hint: "Read by the CI Flow page and by the flow command. A saved change shows on the page without a restart.", note: "Kept in flow.json in the repo's home." }); }
+  fresh() { return Object.fromEntries(FLOW_ROWS.map(([k]) => [k, String(this.data[k])])); }
+  diff() {
+    const base = this.fresh(), out = {};
+    for (const [k] of FLOW_ROWS) if (this.draft[k] !== base[k]) out[k] = num(this.draft[k]);
+    return Object.keys(out).length ? out : null;
+  }
+  view() {
+    return h("div", null, FLOW_ROWS.map(([k, label, sub, max]) => {
+      const i = h("input", { class: "input st-num", type: "number", min: 1, max, step: 1, "aria-label": label, value: this.draft[k],
+        oninput: () => { this.draft[k] = i.value; const dirty = !!this.diff(); this.save.disabled = !dirty || this.busy; this.revert.disabled = !dirty || this.busy; } });
+      return row(label, sub, i);
+    }));
+  }
+}
+
 /* Board & read-only: what the board and the repo report for reference. Nothing here is edited from this page. */
 class Readonly extends Section {
   constructor() {
@@ -969,7 +989,7 @@ class ViewSettings extends HTMLElement {
     this.seg.options = SECTIONS; this.seg.value = SECTIONS[0].value;
     this.seg.addEventListener("change", (e) => this.open(e.detail));
     this.local = new Local(); this.local.onData = (d) => this.sections.models.setLocal(d);
-    this.sections = { lenses: new Lenses(), models: new Models(), sessions: new Sessions(), cleanup: new Cleanup(), federation: new Federation(), harness: new Harness(), readonly: new Readonly() };
+    this.sections = { lenses: new Lenses(), models: new Models(), sessions: new Sessions(), cleanup: new Cleanup(), federation: new Federation(), harness: new Harness(), flow: new Flow(), readonly: new Readonly() };
     this.holder = h("div");
     this.append(this.head.el, h("div", { class: "page-body narrow" }, this.sections.sessions.stats.el, this.seg, this.holder));
     this.strip = this.sections.sessions.stats.el;

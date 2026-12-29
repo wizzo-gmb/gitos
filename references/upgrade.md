@@ -397,7 +397,7 @@ order must already name the items (`origin: L3, L5`). No order has a whole-order
 per-file limits (200 lines for `order.md`, 150 for a slice; `order.md` over its limit refuses new slices). The canary
 gates `slice-landed-no-commit` and a dangling or cyclic `depends_on`, and reports `order-ready-to-close`,
 `slice-stale`, `order-oversized` and `slice-oversized` and split advice at eight slices (`order-ready-to-close` is withheld from an
-order whose front matter says `pending: <what it waits on>`, which the canary lists once as `order-pending`); it reads `ledger_index.py`
+order whose front matter says `pending: <what it waits on>` or `proof: <what>`, which the canary lists once as `order-pending`); it reads `ledger_index.py`
 from beside itself, the home `tools/` or `<SKILL_DIR>/scripts/`.
 
 **4m, the not-now lines (v57; parked orders v58).**
