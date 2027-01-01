@@ -45,7 +45,7 @@ class ViewGraph extends HTMLElement {
     const orders = store.orders().filter((o) => this.opts.parked || !o.parked);
     for (const o of orders) {
       nodes.push({ id: "o" + o.id, kind: "order", code: "WO-" + o.id, label: o.short, state: o.status, orderId: o.id, dashed: o.parked, pending: !!o.pending,
-        strip: o.total ? o.slices.map((s) => s.state) : null, foot: `${SEV_LABEL[o.sev]} severity` });
+        strip: o.total ? o.strip : null, foot: `${SEV_LABEL[o.sev]} severity` });
       if (this.opts.slices) for (const s of o.slices) {
         nodes.push({ id: s.key, kind: "slice", code: s.id, label: s.title, state: s.state, orderId: o.id });
         if (!s.dependsOn.length) edges.push({ from: "o" + o.id, to: s.key, kind: "has" });

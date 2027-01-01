@@ -89,7 +89,7 @@ function patchSprint(el, sp) {
       const { o } = x, f = li.refs;
       setText(f.id, "WO-" + x.id); setText(f.t, o ? o.short : "Not in the ledger's open list"); setAttr(f.t, "title", o ? o.title : null);
       li.dataset.cur = x.cur ? "1" : "";
-      f.strip.hidden = !(o && o.total); if (o && o.total) f.strip.set(o.slices.map((s) => s.state), `${o.done}/${o.total}`, `${o.done} of ${o.total} slices landed`);
+      f.strip.hidden = !(o && o.total); if (o && o.total) f.strip.set(o.strip, `${o.done}/${o.total}`, `${o.done} of ${o.total} slices landed`);
       f.pill.hidden = !o;
       if (o) { setAttr(f.pill, "state", x.cur ? "active" : o.status); if (x.cur) f.pill.setAttribute("label", "Working"); else f.pill.removeAttribute("label"); f.pill.render?.(); }
     },

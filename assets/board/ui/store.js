@@ -70,31 +70,36 @@ function derive(st) {
 
   const out = new Map();
   for (const [id, { o, svms }] of orders) {
-    const done = svms.filter((s) => s.state === "landed").length;
-    const total = svms.length;
+    // a dropped slice leaves the counts and the strip; an order with nothing but dropped slices is counted as written, so it shows as
+    // it did. So `done === total` is the board's `work_landed`: a slice landed and every other one landed or dropped.
+    const live = svms.filter((s) => s.state !== "dropped"), counted = live.length ? live : svms;
+    const done = counted.filter((s) => s.state === "landed").length;
+    const total = counted.length;
     const waitsOn = st.links.filter((l) => l.to === id && orders.has(l.from)).map((l) => l.from);
     for (const w of waitsOn) add(w, id);
     let status;
     if (o.status === "parked") status = "parked";
     else if (st.held[id]) status = "held";
-    else if (o.landed || (total && done === total)) status = "awaiting";
+    else if (o.landed || (total && done === total)) status = o.accepted ? "accepted" : "awaiting";
     else if (total) {
       if (svms.some((s) => s.state === "in-progress" || s.state === "implemented")) status = "active";
       else if (svms.some((s) => s.state === "ready")) status = "ready";
       else status = "waiting";
     } else status = waitsOn.length ? "waiting" : st.approved[id] === "started" ? "active" : "ready";
+    // the sentence a card and the drawer show for an accepted order, or for one the owner cannot accept yet
+    const says = status === "accepted" ? acceptedSays(o.accepted, o.pending) : status === "awaiting" && o.pending ? "You cannot accept this yet. It still needs: " + o.pending : null;
     const asked = st.pending.some((p) => p.orderId === id && (p.kind === "accept" || p.kind === "send-back"));
     out.set(id, {
       id, title: o.title, short: o.short || o.title, sev: o.sev, hash: o.hash || "", status, parked: o.status === "parked", trigger: o.trigger || null,
-      held: !!st.held[id], approved: !!st.approved[id], slices: svms, done, total,
+      held: !!st.held[id], approved: !!st.approved[id], slices: svms, strip: counted.map((s) => s.state), done, total,
       awaiting: status === "awaiting", waitsOn, evidence: o.evidence, origin: o.origin, path: o.path,
-      ledgerPending: o.pending || null, notes: 0,
+      ledgerPending: o.pending || null, accepted: o.accepted || null, says, notes: 0,
       pending: st.pending.filter((p) => p.orderId === id).length,
       asked, acceptable: status === "awaiting" && !o.pending && !asked, sendable: status === "awaiting" && !asked,
     });
   }
   for (const r of st.resolved) {
-    out.set(r.id, { id: r.id, title: r.title, short: r.title, sev: r.sev, status: "landed", resolved: true, released: r.released, parked: false, trigger: null, held: false, approved: false, slices: [], done: 0, total: 0, awaiting: false, waitsOn: [], blocks: [], evidence: "", origin: "", path: r.path, ledgerPending: null, notes: 0, pending: 0, asked: false, acceptable: false, sendable: false });
+    out.set(r.id, { id: r.id, title: r.title, short: r.title, sev: r.sev, status: "landed", resolved: true, released: r.released, parked: false, trigger: null, held: false, approved: false, slices: [], strip: [], done: 0, total: 0, awaiting: false, waitsOn: [], blocks: [], evidence: "", origin: "", path: r.path, ledgerPending: null, accepted: null, says: null, notes: 0, pending: 0, asked: false, acceptable: false, sendable: false });
   }
   for (const o of out.values()) if (!o.resolved) o.blocks = blocks.get(o.id) || [];
   for (const s of slices.values()) s.blocks = blocks.get(s.key) || [];
@@ -127,6 +132,14 @@ function signatures(v, st) {
 let es = null, retry = 0, booted = "", started = null, seen = false;
 const tokenMeta = () => document.querySelector('meta[name="board-token"]');
 const bootOf = (v) => String(v || "").split(".")[0];
+
+/* When and where the owner accepted an order, and what it still waits on. `accepted:` reads "<date> chat" or
+   "<date> board <action id>". Any other text is shown as written. */
+function acceptedSays(accepted, owed) {
+  const m = /^(\d{4}-\d{2}-\d{2})\s+(chat|board)\b/.exec(accepted);
+  const said = m ? `Accepted on ${m[1]} ${m[2] === "chat" ? "in chat" : "on the board"}.` : `Accepted: ${accepted}.`;
+  return `${said} Waiting to be closed` + (owed ? `: ${owed}` : ".");
+}
 
 export class ApiError extends Error { constructor(message, status) { super(message); this.status = status; } }
 
@@ -251,7 +264,7 @@ export const store = {
 };
 
 /* ---- selectors the views share ------------------------------------------------------------------------- */
-export const STATUS_ORDER = ["active", "awaiting", "ready", "waiting", "held", "parked"];
+export const STATUS_ORDER = ["active", "awaiting", "accepted", "ready", "waiting", "held", "parked"];
 export const SEV_RANK = { critical: -1, high: 0, medium: 1, low: 2, unconfirmed: 3 };
 export const SEV_LABEL = { critical: "Critical", high: "High", medium: "Medium", low: "Low", unconfirmed: "Unconfirmed" };
 export const SPRINT_LABEL = { running: "Running", closing: "Stopping", gate: "Needs you", stopped: "Stopped", stale: "No driver" };
@@ -270,6 +283,7 @@ export const flowCount = () => { const s = store.state.flow?.status; return s ? 
 
 export function completionText(o) {
   if (!o.total) return "";
+  if (o.status === "accepted") return "slices done, accepted";
   if (o.awaiting) return "slices done, acceptance open";
   return `${o.done}/${o.total} slices`;
 }

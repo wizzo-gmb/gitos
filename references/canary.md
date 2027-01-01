@@ -90,7 +90,8 @@ folder, plus sessions started in a parent or child folder. Such a session counts
 not load the repo's dispatch-guard hook, and is silent when there are none. The owner board's canary line shows the count beside the
 finding total.
 
-**`awaiting-stale` (advisory).** An open order that has landed (a `landed:` stamp, or every slice landed) and owes nothing.
+**`awaiting-stale` (advisory).** An open order that has landed, owes nothing and has no `accepted:`.
+Landed means a `landed:` stamp, or a slice landed and every other slice landed or dropped.
 The order has also waited more than 3 days for the owner's accept. Counted from the `landed:` commit date or the newest commit on its
 slice files. Names the order and the days and points at the board's *Awaiting accept* list. Informational.
 
@@ -272,7 +273,8 @@ The `board` category adds the advisory `owner-action-open` for an owner action l
 A `Stop` entry of the same hook asks once, and only after an orchestrator-marked reply, when one of these holds:
 
 - A work-order has landed unresolved: merged, still open and with no `landed:` stamp naming a real commit. In a sprint's session any
-  merged one counts. A stamped order awaits the owner's accept, and `awaiting-stale` reminds.
+  merged one counts. A stamped order awaits the owner's accept, and `awaiting-stale` reminds. A stamped order with
+  `accepted:` waits for the orchestrator to close it. Outside a sprint's session, neither check names it.
 - An implementer's notes wait for adjudication.
 - An answered board card is still open, or an owner action is still open (the board's read-only `summary` and `open_owner_actions`,
   hub-routed homes by their tab). The same one line rides every `UserPromptSubmit` until the card is closed with `board.py close` and

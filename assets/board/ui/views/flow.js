@@ -22,7 +22,7 @@ const INFO = Object.fromEntries(STATES.map((s) => [s.id, s]));
 const BANDS = [["build", "Build", "from the first commit to a clean read"], ["gate", "Gate", "reported by the repo's own gate and land tools"], ["after", "After the merge", "merged is not done"]];
 const TRACK = STATES.map((s) => s.id).filter((id) => id !== "red");     // a red order is drawn on the gating step
 const REPORTED_BY_REPO = ["queued", "gating", "red", "gated"];
-const KINDS = { adjudicate: "notes to adjudicate", proof: "a proof", accept: "your accept", other: "other" };
+const KINDS = { adjudicate: "notes to adjudicate", proof: "a proof", accept: "your accept", resolve: "to resolve", other: "other" };
 const WHO = { orchestrator: "orchestrator", owner: "you", worker: "worker", repo: "repo" };
 const ROWS = 12, ACTS = 5;
 
@@ -174,7 +174,7 @@ class ViewFlow extends HTMLElement {
         h("h2", null, "Next up ", h("span", null, "the same answer the orchestrator's command prints")),
         h("div", { class: "fl-two" },
           h("div", null, h("h3", null, "The orchestrator's act now ", h("span", null, "one at a time, nearest done first")),
-            n.acts.length ? acts : h("p", { class: "muted fl-noact" }, "Nothing to land, gate, read or adjudicate."),
+            n.acts.length ? acts : h("p", { class: "muted fl-noact" }, "Nothing to resolve, land, gate, read or adjudicate."),
             n.acts.length > ACTS ? h("button", { class: "btn sm fl-more", type: "button", dataset: { key: "acts" }, onclick: () => { this.allActs = !this.allActs; this.drawNext(); } }, more ? `then ${more} more` : "show fewer") : null),
           h("div", null, h("h3", null, "Worker slots ", h("span", null, "beside those acts")),
             h("p", { class: "fl-start" }, h("b", null, start), ids.length && st.k ? ": " + ids.map((i) => "WO-" + i).join(", ") : "",

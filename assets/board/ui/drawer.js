@@ -149,16 +149,17 @@ r.acts.addEventListener("click", () => { const o = store.order(id); if (o) actio
     setText(r.title, o.title);
 
     r.strip.hidden = !o.total; r.prog.hidden = !o.total;
-    if (o.total) { r.strip.set(o.slices.map((s) => s.state), "", `${o.done} of ${o.total} slices landed`); setText(r.prog, o.resolved ? `All ${o.total} slices landed` : o.awaiting ? "All slices landed, acceptance open" : `${o.done} of ${o.total} slices landed`); }
+    if (o.total) { r.strip.set(o.strip, "", `${o.done} of ${o.total} slices landed`); setText(r.prog, o.resolved ? `All ${o.total} slices landed` : o.awaiting ? "All slices landed, acceptance open" : o.status === "accepted" ? "All slices landed, accepted" : `${o.done} of ${o.total} slices landed`); }
 
     const of = (key, label, count) => [key, label, `${count} / ${o.total}`, percent(count, o.total)];
     r.stats.set(o.total ? [of("landed", "Slices landed", o.done), of("progress", "In progress", o.slices.filter((s) => s.state === "in-progress" || s.state === "implemented").length),
       of("waiting", "Waiting", o.slices.filter((s) => s.state === "waiting").length)] : []);
     setText(r.landed, `${o.done} / ${o.total} landed`);
 
-    // acceptance: the owner's accept or send-back on an order whose work has landed; an order owed something shows what, and has no Accept
-    r.accSec.hidden = !o.awaiting || !!o.resolved;
-    setText(r.accText, o.ledgerPending ? "Owed: " + o.ledgerPending : o.asked ? "Your request is waiting for the orchestrator." : "The work has landed. Accept it, or send it back with what to change.");
+    // acceptance: the owner's accept or send-back on an order whose work has landed; an order owed something says what, and has no
+    // Accept; an accepted order says when and where, and has neither button
+    r.accSec.hidden = !(o.awaiting || o.status === "accepted") || !!o.resolved;
+    setText(r.accText, o.says || (o.asked ? "Your request is waiting for the orchestrator." : "The work has landed. Accept it, or send it back with what to change."));
     const asig = (o.acceptable ? "a" : "") + (o.sendable ? "s" : "");
     if (r.accBtns.dataset.sig !== asig) {
       r.accBtns.dataset.sig = asig;

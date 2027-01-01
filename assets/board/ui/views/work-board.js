@@ -8,6 +8,7 @@ import { requestAction } from "../actions.js";
 const COLUMNS = [
   { id: "active", title: "In progress", empty: ["Nothing in progress", "Orders appear here the moment a worker starts one."] },
   { id: "awaiting", title: "Awaiting accept", empty: ["Nothing to accept", "An order whose work has landed waits here for you to accept it or send it back."] },
+  { id: "accepted", title: "Accepted, waiting to be closed", strip: "Accepted", empty: ["Nothing waiting to be closed", "An order you accepted waits here until the orchestrator closes it."] },
   { id: "ready", title: "Can start", empty: ["Nothing waiting to start", "Every open order is moving or blocked."] },
   { id: "waiting", title: "Waiting", empty: ["Nothing is blocked", "Orders that wait on another show up here."] },
   { id: "held", title: "Held", empty: ["Nothing held", "Hold an order from its drawer and it moves here."] },
@@ -108,7 +109,7 @@ class ViewBoard extends HTMLElement {
     const all = store.orders(), n = all.length, open = all.filter((o) => !o.parked).length, loose = store.state.looseEnds.count;
     const of = (k, label, count) => [k, label, count, share(count, n)];
     this.stats.set([of("open", "Open", open),
-      ...COLUMNS.map((c) => of(c.id, c.title, all.filter((o) => o.status === c.id).length)),
+      ...COLUMNS.map((c) => of(c.id, c.strip || c.title, all.filter((o) => o.status === c.id).length)),
       ["loose", "Loose ends", loose, loose ? "open" : "none"]]);
   }
 

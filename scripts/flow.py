@@ -38,7 +38,8 @@ DEFAULTS = {"done_days": 5, "workers": 1}
 OLD_AFTER_DAYS = {"building": 1, "read": 1, "decision": 1, "ready": 1, "queued": 1, "gating": 1, "red": 1, "gated": 1, "merged": 14}
 HISTORY_MAX = 20
 TITLE_MAX, TEXT_MAX = 200, 200
-ACT_ORDER = ("land", "gate", "fix", "carry-on", "read", "adjudicate")
+ACCEPTED_RE = re.compile(r"\d{4}-\d{2}-\d{2}(?!\d)")    # `accepted:` counts only when it starts with a date (board.py and canary.py hold the same rule)
+ACT_ORDER = ("resolve", "land", "gate", "fix", "carry-on", "read", "adjudicate")
 NO_PASS = ("gated", "no-code")          # the report states of a branch that can land as part of a set
 LIMITS = {"done_days": (1, 3650), "workers": (1, 50)}
 # a branch reflog line that records a commit made on the branch itself
@@ -451,7 +452,7 @@ def _order_of(nnn: str, f: Path) -> dict:
     meta = info["meta"]
     order = {"id": nnn, "path": f, "meta": meta, "title": clean(info["title"], TITLE_MAX), "sev": clean(info["severity"], 20),
              "parked": li.is_parked(meta), "pending": clean(_joined(meta.get("pending"))),
-             "proof": clean(_joined(meta.get("proof"))), "landed": str(meta.get("landed", "") or "").strip(), "slices": {}}
+             "proof": clean(_joined(meta.get("proof"))), "accepted": bool(ACCEPTED_RE.match(str(meta.get("accepted", "")))), "landed": str(meta.get("landed", "") or "").strip(), "slices": {}}
     if f.name == "order.md":
         for sf in sorted((f.parent / "slices").glob("*.md")):
             m = re.match(r"^S(\d+[a-z]?)(?:-([^/]*))?\.md$", sf.name)
@@ -781,6 +782,8 @@ class Picture:
             entry["kind"], entry["owed"] = "adjudicate", "the worker's notes, not adjudicated"
         elif order["proof"]:
             entry["kind"], entry["owed"] = "proof", order["proof"]
+        elif landed and not order["pending"] and not unbuilt and order["accepted"]:
+            entry["kind"], entry["owed"] = "resolve", "accepted, not resolved"
         elif landed and not order["pending"] and not unbuilt:
             entry["kind"], entry["owed"] = "accept", "your accept"
         else:
@@ -906,7 +909,7 @@ class Picture:
             who, what = ("repo", f"wait: {held_up}") if held_up else ("orchestrator", clean("land it" + together(here)))
         elif state == "merged":
             who, what = {"adjudicate": ("orchestrator", "adjudicate the notes"), "proof": ("orchestrator", "take the proof"),
-                         "accept": ("owner", "accept it")}.get(entry["kind"], ("orchestrator", "settle what is owed"))
+                         "accept": ("owner", "accept it"), "resolve": ("orchestrator", "resolve it")}.get(entry["kind"], ("orchestrator", "settle what is owed"))
         else:
             who, what = "orchestrator", "nothing: closed"
         return {"who": who, "what": what}
@@ -997,6 +1000,8 @@ class Picture:
                     text = (f"Carry on with {name}: the decision is answered" if d["word"] == "card"
                             else f"Apply the owner's {d['word']} on {name}")
                     add("carry-on", nnn, d["sid"], text, (nnn, d["sid"], text))
+            if self.entries.get(nnn, {}).get("kind") == "resolve":
+                add("resolve", nnn, "", f"Resolve WO-{nnn}: the owner accepted it", (nnn, "resolve"))
             for sid in self.adjudicate(nnn):
                 name = f"WO-{nnn}/{sid}" if sid else f"WO-{nnn}"
                 add("adjudicate", nnn, sid, f"Adjudicate the notes of {name}", (nnn, sid))
@@ -1109,7 +1114,7 @@ def status_text(picture: Picture) -> str:
 def next_text(picture: Picture) -> str:
     data = picture.nexts()
     acts, start = data["acts"], data["start"]
-    lines = [f"now: {acts[0]['text']}" if acts else "now: nothing to land, gate, fix, read or adjudicate"]
+    lines = [f"now: {acts[0]['text']}" if acts else "now: nothing to resolve, land, gate, fix, read or adjudicate"]
     lines += [f"then: {a['text']}" for a in acts[1:]]
     chosen = f": {', '.join('WO-' + n for n in start['orders'])}" if start["orders"] else ""
     lines.append(f"start {len(start['orders'])}{chosen} (workers {start['workers']}, busy {start['busy']})")

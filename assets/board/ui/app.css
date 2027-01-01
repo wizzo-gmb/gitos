@@ -249,14 +249,16 @@
 
   /* ---------------------------------------------------------------- board */
   /* one bordered panel, its columns split by rules */
-  .board { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(146px, 1fr); min-width: min-content; border: 1px solid var(--line); background: var(--surface); }
+  .board { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(143px, 1fr); min-width: min-content; border: 1px solid var(--line); background: var(--surface); }
   .col { display: flex; flex-direction: column; min-height: 168px; min-width: 0; }
   .col + .col { border-left: 1px solid var(--line); }
-  .col-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s-1); flex-wrap: wrap; min-height: 32px; padding: 0 6px; border-bottom: 1px solid var(--line); }
+  .col-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s-1); min-height: 48px; padding: 0 6px; border-bottom: 1px solid var(--line); }
+  .col-head gb-badge { min-width: 0; height: auto; white-space: normal; line-height: 1.2; }   /* a title wider than its column wraps inside it, to three lines in a 143px column; min-height holds three, so every head is one height */
   .col-body { display: flex; flex-direction: column; }
   @media (min-width: 761px) { .board-body .toolbar .grow { flex: 0 1 320px; } }
   .col-body:empty { display: none; }
   .board gb-order-card .oc-top { flex-wrap: wrap; }   /* a long severity word moves down instead of leaving a narrow card */
+  .board gb-order-card .oc-acts { gap: var(--s-1); } .board gb-order-card .oc-acts .btn { padding: 0 6px; }   /* Accept and Send back share a line in a 143px column: seven fit a 1250px window */
   .board gb-strip .segs[data-bar] .seg { min-width: 2px; }   /* a narrow column keeps a short run of a long strip visible */
   .col gb-empty { place-items: start; text-align: left; padding: var(--s-2); gap: var(--s-1); }
   .col gb-empty .e-d { font-size: var(--t-2xs); }

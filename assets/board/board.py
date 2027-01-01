@@ -147,10 +147,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import NamedTuple
 
-BOARD_VERSION = 68
+BOARD_VERSION = 69
 DEFAULT_HOST = "127.0.0.1"
 PORT_LO, PORT_HI = 8800, 8999
 BASE_TABS = ("decisions",)
+ACCEPTED_RE = re.compile(r"\d{4}-\d{2}-\d{2}(?!\d)")    # `accepted:` counts only when it starts with a date (flow.py and canary.py hold the same rule)
 CONTROL_TAB = "sprint"     # the tab a sprint driver posts its Stop card to
 GROUPS = ("close", "decision", "action", "parked")
 KINDS = ("decision", "plan", "send")
@@ -832,19 +833,34 @@ def action_flags(acts: list, order_ids: set) -> tuple:
     return sorted(held & order_ids), sorted(approved & order_ids)
 
 
-def awaiting_orders(st: dict) -> list:
-    """The orders waiting on the owner's acceptance, as the page derives them (store.js): open, not held, and landed (a `landed`
-    stamp, or at least one slice and every slice landed). One that is also owed something (`pending`) is still in the list: the
-    caller decides whether the owner can accept it."""
+def work_landed(o: dict) -> bool:
+    """Whether an order's work has landed, the rule the page has too (store.js): a `landed` stamp, or at least one slice landed and
+    every other slice landed or dropped."""
+    live = [x for x in o.get("slices", []) if x["state"] != "dropped"]
+    return bool(o.get("landed") or (live and all(x["state"] == "landed" for x in live)))
+
+
+def landed_orders(st: dict) -> list:
+    """The open orders, not held, whose work has landed (`work_landed`)."""
     held = set(st.get("held", []))
     out = []
     for o in st.get("orders", []):
-        sl = o.get("slices", [])
         if o.get("status") == "parked" or o["id"] in held:
             continue
-        if o.get("landed") or (sl and all(x["state"] == "landed" for x in sl)):
+        if work_landed(o):
             out.append(o)
     return out
+
+
+def awaiting_orders(st: dict) -> list:
+    """The orders waiting on the owner's acceptance: landed and not yet accepted (`accepted` in the front matter). One that is also
+    owed something (`pending`) is still in the list: the caller decides whether the owner can accept it."""
+    return [o for o in landed_orders(st) if not o.get("accepted")]
+
+
+def accepted_orders(st: dict) -> list:
+    """The orders the owner has accepted that are not resolved yet: they wait on the orchestrator, not on the owner."""
+    return [o for o in landed_orders(st) if o.get("accepted")]
 
 
 def awaiting_accept(tab: "str | None" = None) -> "int | None":
@@ -1778,6 +1794,9 @@ def build_orders(home: Path, errors: list) -> dict:
                  "evidence": clean(meta.get("evidence", "")), "origin": clean(meta.get("origin", "")),
                  "pending": li.pending_text(meta) or None,
                  "landed": clean(meta.get("landed", "")) or None, "path": f.relative_to(home.parent).as_posix(), "slices": []}
+            accepted = str(meta.get("accepted", ""))
+            if ACCEPTED_RE.match(accepted):   # only when it counts, so the hash of an order without the key does not change
+                o["accepted"] = clean(accepted)
             for d in _listed(meta.get("depends_on")):
                 m = re.search(r"\d{3}", str(d))
                 if m:
@@ -1952,9 +1971,9 @@ def work_state(home: "Path | None", cards: list, tab: "str | None" = None, missi
 
 def repo_counts(st: dict, tab: str) -> dict:
     """What the hub's `all` view shows of one repo, from that repo's own state: counts only. The statuses are the page's (store.js
-    derive): an order is parked, held, awaiting acceptance (landed, or every slice landed), or by its slices in progress, ready
+    derive): an order is parked, held, awaiting acceptance (`work_landed`), or by its slices in progress, ready
     (a slice can start) or waiting; one with no slice waits on an open order it depends on, else it is ready. `awaiting` counts
-    those awaiting acceptance that are not held (L32): open, not parked, not held, landed or every slice landed."""
+    those awaiting acceptance that are not held (L32): open, not parked, not held, work landed, and not accepted."""
     orders = {o["id"]: o for o in st.get("orders", [])}
     held = set(st.get("held", []))
     n = {"open": 0, "active": 0, "ready": 0, "waiting": 0, "parked": 0, "awaiting": 0}
@@ -1964,9 +1983,9 @@ def repo_counts(st: dict, tab: str) -> dict:
             continue
         n["open"] += 1
         sl = {x["id"]: x for x in o["slices"]}
-        if o.get("landed") or (sl and all(x["state"] == "landed" for x in sl.values())):
-            if oid not in held:
-                n["awaiting"] += 1       # L32 (WO-195): the page's `awaiting` (store.js derive): open, not held, landed or every slice landed
+        if work_landed(o):
+            if oid not in held and not o.get("accepted"):
+                n["awaiting"] += 1      # L32 (WO-195): the page's `awaiting` (store.js derive): landed, not held, not accepted
             continue
         if oid in held:
             continue
@@ -4454,6 +4473,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._err(409, "the order is not open")
         if kind == "unpark" and o.get("status") != "parked":
             return self._err(409, "the order is not parked")
+        if kind in ("accept", "send-back") and order in {x["id"] for x in accepted_orders(st)}:
+            return self._err(409, "the order is already accepted. It waits for the orchestrator to close it")
         if kind in ("accept", "send-back") and order not in {x["id"] for x in awaiting_orders(st)}:
             return self._err(409, "the order is not awaiting accept")
         if kind == "accept" and o.get("pending"):

@@ -52,7 +52,8 @@ The same ten in every repo, in this order. A state is a position worked out from
 
 - `adjudicate` (notes filled, no `### Adjudication`)
 - `proof` (front matter `proof: <what>`)
-- `accept` (landed, nothing pending, no slice left)
+- `resolve` (the `accept` case, with `accepted:` in the front matter): the orchestrator resolves it
+- `accept` (landed, nothing pending, no slice left, not accepted)
 - `other` (`pending:`, slices not landed, or no merge on record).
 
 **A hand-back is a commit.** Notes not yet committed on the branch read as a worker still writing. Notes committed before
@@ -78,6 +79,7 @@ When you have read a hand-back, record what you found, with the head you read:
 Two answers, side by side.
 
 1. **The acts of the orchestrator**, nearest done first:
+   - `resolve` what the owner has accepted and owes nothing
    - `land` what is gated
    - `gate` what is ready
    - `fix` what is red

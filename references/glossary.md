@@ -302,6 +302,10 @@ order's front matter holds `severity`, `title` and `evidence`, and at resolution
 version). Lifecycle: open (confirmed by the operator) → implemented → verified → accepted → resolved, or DISPROVED.
 Legacy `bug_NNN_<slug>.md` and `wo_NNN` names still read.
 
+**Accepted order**
+An open order that has landed and carries `accepted: <date> <where>`. The operator has accepted it, and the orchestrator
+has still to resolve it. The key records the accept and authorizes nothing (`orchestrator/resolve.md`).
+
 **Bug work-order** / **forward work-order**
 Two forms, chosen by the occasion. Something broke: bug form, led by `## Evidence` (usually from the diagnostic).
 Something is wanted: forward form, led by `## Objective` (from the orchestrator). Both carry the same

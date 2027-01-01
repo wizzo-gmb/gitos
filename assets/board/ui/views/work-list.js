@@ -4,7 +4,7 @@ import { store, STATUS_ORDER, SEV_RANK, completionText } from "../store.js";
 import { pageHead, WORK_TABS, workSummary, openOrder, queryParams, setQuery, route } from "../shared.js";
 
 const SEVS = ["high", "medium", "low"];
-const STATUSES = ["active", "awaiting", "ready", "waiting", "held", "parked"];
+const STATUSES = ["active", "awaiting", "accepted", "ready", "waiting", "held", "parked"];
 const SORTS = { sev: "Severity", id: "Order number", status: "Status", progress: "Completion", title: "Title" };
 
 function readFilters() {
@@ -22,7 +22,7 @@ function writeFilters(f) {
   setQuery(p);
 }
 
-const progressValue = (o) => (o.total ? (o.done + (o.awaiting ? 0.5 : 0)) / o.total : -1);
+const progressValue = (o) => (o.total ? (o.done + (o.awaiting ? 0.5 : o.status === "accepted" ? 0.75 : 0)) / o.total : -1);
 const SORTERS = {
   sev: (a, b) => SEV_RANK[a.sev] - SEV_RANK[b.sev] || Number(a.id) - Number(b.id),
   id: (a, b) => Number(a.id) - Number(b.id),
@@ -127,7 +127,7 @@ function columns() {
         if (!o.total) { r.s.hidden = true; const c = setText(r.n, o.resolved ? "Done" : "No slices"); r.n.hidden = false; return c; }
         r.n.hidden = true; r.s.hidden = false;
         const before = r.s.querySelector(".num")?.textContent;
-        r.s.set(o.slices.map((s) => s.state), o.awaiting ? "acceptance open" : `${o.done}/${o.total}`, completionText(o));
+        r.s.set(o.strip, o.awaiting ? "acceptance open" : o.status === "accepted" ? "accepted" : `${o.done}/${o.total}`, completionText(o));
         return before !== undefined && before !== r.s.querySelector(".num").textContent;
       } } },
   ];

@@ -538,29 +538,71 @@ def board_tokens(root: Path, home: Path, label: str) -> "tuple[dict, bool]":
             "BOARD_URL": f"http://{board.host_of(cfg)}:{cfg['port']}/#{tab}"}, True
 
 
-def ensure_resume_board(resume: Path, section: str, replace: bool = False) -> bool:
+# The two lines of the Owner board section that name the board. Each matches the engine's own wording and nothing after it.
+# A `Start or find it` line is the board line only when its command runs a `board.py` with `ensure`.
+RESUME_BOARD_WHERE = re.compile(r"(?m)^Location (?:the hub )?`[^`\r\n]*` · (?:port \d+|tab `[^`\r\n]*`) · https?://\S*[^\s.,;)]")
+RESUME_BOARD_CMD = r"[^`\r\n]*(?<![\w.-])board\.py\b[^`\r\n]* ensure\b[^`\r\n]*"
+RESUME_BOARD_START = re.compile(r"(?m)^Start or find it: `(" + RESUME_BOARD_CMD + r")`")
+# A one-word Python launcher (`python3.12`, `py`, with or without a folder and `.exe`) and no option after it.
+PY_LAUNCHER = re.compile(r"""(?i)(?:[^\s"']*[\\/])?(?:python[^\s\\/"']*|py(?:\.exe)?)(?= +[^- ])""")
+
+
+def _board_lines(section_now: str, block: str, eol: str) -> str:
+    """`section_now` with its two board lines as `block` has them. A missing line is added, and every other byte stays.
+    Python launchers count as one command: the word the section has is kept."""
+    where = RESUME_BOARD_WHERE.search(block).group(0)
+    start = RESUME_BOARD_START.search(block)
+    line, cmd = start.group(0), start.group(1)
+    have = RESUME_BOARD_START.search(section_now)
+    if have:
+        word = PY_LAUNCHER.match(have.group(1))
+        if word:
+            line = line.replace(f"`{cmd.split(' ', 1)[0]} ", f"`{word.group(0)} ", 1)
+        section_now = section_now[:have.start()] + line + section_now[have.end():]
+    loc = RESUME_BOARD_WHERE.search(section_now)
+    if loc:
+        section_now = section_now[:loc.start()] + where + section_now[loc.end():]
+    start_at = RESUME_BOARD_START.search(section_now)
+    if loc and start_at:
+        return section_now
+    if start_at:
+        return section_now[:start_at.start()] + where + eol + section_now[start_at.start():]
+    if loc:
+        cut = section_now.find("\n", RESUME_BOARD_WHERE.search(section_now).end())
+        if cut < 0:
+            return section_now + eol + line
+        return section_now[:cut + 1] + line + eol + section_now[cut + 1:]
+    cut = len(section_now.rstrip("\r\n"))
+    return section_now[:cut] + eol + eol + where + eol + line + section_now[cut:]
+
+
+def ensure_resume_board(resume: Path, section: str, replace: bool = False) -> str:
     """Insert the `## Owner board` section into an existing RESUME that lacks it (before `## Waiting on whom`, else
-    before `## Next three steps` of an older RESUME, else at the end). Nothing else is rewritten, unless `replace` (a hub route) and the
-    section there says something else: then that section is replaced. -> True when it wrote."""
+    before `## Next three steps` of an older RESUME, else at the end). With `replace` (a hub route), a section that is there
+    gets its two board lines brought up to date. It ends at the next `## ` heading or `---` line. Nothing else is rewritten.
+    -> "added", "updated", or "" when nothing was written."""
     raw = resume.read_bytes().decode("utf-8")
     eol = "\r\n" if "\r\n" in raw else "\n"
     block = section.replace("\r\n", "\n").replace("\n", eol)
     have = re.search(r"(?m)^##\s+Owner board\b", raw)
     if have:
-        end = raw.find(eol + "---" + eol, have.start())
-        end = len(raw) if end < 0 else end + len(eol + "---" + eol)
-        end += len(eol) if raw.startswith(eol, end) else 0
-        if not replace or raw[have.start():end] == block:
-            return False
-        resume.write_bytes((raw[:have.start()] + block + raw[end:]).encode("utf-8"))
-        return True
+        stop = re.compile(r"(?m)^(?:##[ \t]|---[ \t]*\r?$)").search(raw, have.end())
+        end = stop.start() if stop else len(raw)
+        if not replace:
+            return ""
+        section_now = raw[have.start():end]
+        fixed = _board_lines(section_now, block, eol)
+        if fixed == section_now:
+            return ""
+        resume.write_bytes((raw[:have.start()] + fixed + raw[end:]).encode("utf-8"))
+        return "updated"
     m = re.search(r"(?m)^## Waiting on whom", raw) or re.search(r"(?m)^## Next three steps", raw)
     if m:
         new = raw[:m.start()] + block + raw[m.start():]
     else:
         new = raw.rstrip("\r\n") + eol + eol + block
     resume.write_bytes(new.encode("utf-8"))
-    return True
+    return "added"
 
 
 def resume_board_section(rendered_resume: str) -> str:
@@ -1208,9 +1250,11 @@ def main() -> int:
     if not diagnostic_only:
         resume_text = render(read_template("RESUME.md.tmpl"), **tokens)
         report(write_if_missing(home / "RESUME.md", resume_text), home / "RESUME.md", root)
-        # An existing RESUME gets only the `## Owner board` section, when it lacks one (WO-122).
-        if ensure_resume_board(home / "RESUME.md", resume_board_section(resume_text), replace=hub_mode):
-            print(f"OK   added the Owner board section to {home_label}/RESUME.md")
+        # An existing RESUME gets the `## Owner board` section when it lacks one (WO-122). A hub route also brings the two
+        # board lines of a section that is there up to date (WO-314).
+        did = ensure_resume_board(home / "RESUME.md", resume_board_section(resume_text), replace=hub_mode)
+        if did:
+            print(f"OK   {did} the Owner board section {'to' if did == 'added' else 'in'} {home_label}/RESUME.md")
             WRITTEN.append(f"{home_label}/RESUME.md (Owner board section)")
 
     # The seeded board is generated whole once the brain stamp exists; an INDEX without the board line is left alone.

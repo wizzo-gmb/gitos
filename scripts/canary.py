@@ -2203,10 +2203,14 @@ def landed_order(subject: str) -> "str | None":
     return None
 
 
+ACCEPTED_RE = re.compile(r"\d{4}-\d{2}-\d{2}(?!\d)")    # `accepted:` counts only when it starts with a date (board.py and flow.py hold the same rule)
+
+
 def landed_unresolved(home: Path, skill_dir: "Path | None" = None) -> list[dict]:
     """Open work-orders whose `wo-NNN` branch has a merge commit on the current branch and that nothing else tracks: an order
-    whose `landed:` stamp names a real commit awaits the owner's accept (`awaiting-stale` reminds after three days), except in a
-    sprint's session, which accepts its own work.
+    whose `landed:` stamp names a real commit waits, except in a sprint's session, which accepts its own work. Without `accepted:` it
+    waits for the owner's accept (`awaiting-stale` reminds after three days). With `accepted:` it waits for the orchestrator to close
+    it, and neither check names it. An accepted order with no real stamp is listed here like any merged one.
 
     Read-only, git optional: any git failure returns [] (the check did not look, and a canary
     that cannot look says nothing rather than inventing a finding). Shared with the `Stop` hook.
@@ -4024,7 +4028,7 @@ def check_slices(home: Path, skill_dir: "Path | None", today: "date | None" = No
     open order whose slices are all landed or dropped and that does not wait on `pending:`), `sprint-mark-unknown` (gating: an open
     order whose `sprint:` value is neither `ready` nor `no`), `order-pending` (an open order whose front
     matter says `pending: <what it waits on>`, listed once with the text; WO-125), `awaiting-stale` (an open order that has landed,
-    by a `landed:` stamp or every slice landed, owes nothing and has waited more than AWAITING_STALE_DAYS for the owner's accept, from the
+    by a `landed:` stamp or a slice landed and every other one landed or dropped, owes nothing, has no `accepted:` and has waited more than AWAITING_STALE_DAYS for the owner's accept, from the
     `landed:` commit date, or from the newest commit on its slice files; WO-183), `slice-stale` (in-progress, no commit touching the file for
     SLICE_STALE_DAYS), `order-oversized` and `slice-oversized` (order.md or a slice over its per-file limit), `order-split-advice` (an open
     order with SPLIT_ADVICE_SLICES or more slices). Read-only; nothing to check without ledger_index.py."""
@@ -4103,15 +4107,18 @@ def check_slices(home: Path, skill_dir: "Path | None", today: "date | None" = No
                           "file": f.relative_to(home).as_posix(), "pending": text,
                           "finding": f"WO-{nnn} is waiting on: {text} -> remove `pending:` (or `proof:`) from its front matter "
                                      "when that lands (until then it is not advised as closable)"})
-    for nnn, f in li._orders(home / "work-orders"):          # awaiting the owner's accept: landed (a stamp, or every slice landed), owed nothing
+    for nnn, f in li._orders(home / "work-orders"):          # awaiting the owner's accept: landed (a stamp, or its slices), owed nothing
         meta = li.parse_front_matter(_read(f) or "")[0]
+        if ACCEPTED_RE.match(str(meta.get("accepted", ""))):    # the owner already accepted it: nothing waits on the owner
+            continue
         if li.is_parked(meta) or pending.get(nnn):
             continue
         mine = [v for v in slices.values() if v["nnn"] == nnn]
+        live = [v for v in mine if v["status"] != "dropped"]     # the age is over all of `mine`: the drop may be what landed it
         stamp = str(meta.get("landed", "") or "").strip()
         if stamp:
             age = _commit_age_days(home, stamp, today)
-        elif mine and all(v["status"] == "landed" for v in mine):
+        elif live and all(v["status"] == "landed" for v in live):
             ages = [a for a in (_slice_age_days(home, v["path"], today) for v in mine) if a is not None]
             age = min(ages) if ages else None
         else:

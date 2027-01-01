@@ -36,6 +36,13 @@ Both keys hold the order the same way:
 `order-split-advice` and `slice-oversized` stay: they are about the order's shape. The orchestrator removes the key when
 the wait is over, then closes the order. `flow.py` sorts merged orders that are still open by these keys (`flow.md`).
 
+**An accepted work-order** is open and landed, and the operator has accepted it. Its front matter adds
+`accepted: <YYYY-MM-DD> <where>`, for example `accepted: 2026-01-31 chat` or `accepted: 2026-01-31 board <action id>`.
+The key counts only when its value is one line that starts with a date (`YYYY-MM-DD`), with no quotes around it.
+Any other value is not an accept, and the order still waits on the owner.
+The orchestrator writes the key only when it cannot resolve the order in the same turn. The key records the accept and
+authorizes nothing. The owner board then shows the order as *Accepted, waiting to be closed*, with no Accept.
+
 **Sprint marks.** An order's front matter may carry the optional key `sprint`:
 
 - `ready` means an interactive orchestrator checked the order against the sprint eligibility criteria and the operator

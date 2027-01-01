@@ -123,6 +123,15 @@ Read this in these cases:
 
    An order with `pending:` or `proof:` has no Accept (it shows what it is owed). The canary names one awaiting more
    than 3 days (`awaiting-stale`, advisory).
+
+   **An accept that cannot close the order.** The operator has accepted, and the order cannot be resolved in this turn.
+   Add `accepted: <YYYY-MM-DD> <where>` to the order's front matter. `<where>` is `chat`, or `board <action id>`. Then run
+   `board.py action-done ID` for an accept from the board.
+   - The accept is always the operator's. A self-acceptance in sprint mode does not write the key.
+   - The key records the accept. It does not authorize a resolve, a land or a release.
+   - If a revision reopens the work, remove `accepted:` in the same edit.
+   - An order that is resolved at once does not need the key.
+
    **Sort three things together, at close** (judgment, one sentence each in the adjudication):
 
    - each `### Durable facts` item

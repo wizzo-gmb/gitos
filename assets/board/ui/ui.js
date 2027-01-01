@@ -177,7 +177,7 @@ export function reconcile(parent, items, { key, create, update, move = true }) {
 
 /* ---------------------------------------------------------------- labels */
 export const LABELS = {
-  active: "In progress", "in-progress": "In progress", awaiting: "Awaiting accept", ready: "Can start", waiting: "Waiting", held: "Held", parked: "Parked",
+  active: "In progress", "in-progress": "In progress", awaiting: "Awaiting accept", accepted: "Accepted", ready: "Can start", waiting: "Waiting", held: "Held", parked: "Parked",
   landed: "Landed", implemented: "Implemented", proposed: "Proposed", dropped: "Dropped",
   running: "Running", closing: "Stopping", gate: "Needs you", stopped: "Stopped", stale: "No driver",
   open: "Open", answered: "Answered", superseded: "Superseded", record: "Active", pending: "Pending", confirmed: "Confirmed", applied: "Applied", rejected: "Rejected", sample: "Sample",
@@ -329,9 +329,9 @@ class GbOrderCard extends HTMLElement {
     setText(r.title, o.title); setAttr(r.title, "title", o.title);
     r.pend.hidden = !o.pending;
     r.strip.hidden = r.foot.hidden = !o.total;
-    if (o.total) r.strip.set(o.slices.map((s) => s.state), o.awaiting ? "acceptance open" : `${o.done}/${o.total}`, `${o.done} of ${o.total} slices landed`);
+    if (o.total) r.strip.set(o.strip, o.awaiting ? "acceptance open" : o.status === "accepted" ? "accepted" : `${o.done}/${o.total}`, `${o.done} of ${o.total} slices landed`);
     r.note.textContent = "";
-    if (o.awaiting && o.ledgerPending) r.note.append(icon("alert"), h("span", null, "Owed: " + o.ledgerPending));
+    if (o.says) r.note.append(icon(o.status === "accepted" ? "check" : "alert"), h("span", null, o.says));
     else if (o.awaiting && o.asked) r.note.append(icon("history"), h("span", null, "Asked: waiting for the orchestrator"));
     else if (o.parked && o.trigger) r.note.append(icon("park"), h("span", null, "Until: " + o.trigger));
     else if (o.waitsOn.length) r.note.append(icon("link"), h("span", null, "Waits on " + o.waitsOn.map((i) => "WO-" + i).join(", ")));

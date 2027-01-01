@@ -309,6 +309,7 @@
   gb-badge[state="active"], gb-badge[state="running"] { --c: var(--c-active); }
   gb-badge[state="active"]::before, gb-badge[state="running"]::before { animation: beacon 2s var(--ease-in-out) infinite; }
   gb-badge[state="awaiting"] { --c: var(--c-awaiting); }
+  gb-badge[state="accepted"] { --c: var(--c-implemented); }
   gb-badge[state="ready"] { --c: var(--state-ready); }
   gb-badge[state="waiting"] { --c: var(--state-waiting); }
   gb-badge[state="held"] { --c: var(--state-held); }
@@ -595,7 +596,7 @@
   .g-arrow { fill: var(--line-strong); } .g-arrow.up { fill: var(--ink-2); } .g-arrow.down { fill: var(--accent); }
 
   .gn { --c: var(--ink-3); cursor: pointer; transition: transform .65s var(--ease), opacity .3s; outline: none; }
-  .gn[data-state="active"] { --c: var(--c-active); } .gn[data-state="awaiting"] { --c: var(--c-awaiting); } .gn[data-state="ready"] { --c: var(--state-ready); } .gn[data-state="waiting"] { --c: var(--state-waiting); }
+  .gn[data-state="active"] { --c: var(--c-active); } .gn[data-state="awaiting"] { --c: var(--c-awaiting); } .gn[data-state="accepted"] { --c: var(--c-implemented); } .gn[data-state="ready"] { --c: var(--state-ready); } .gn[data-state="waiting"] { --c: var(--state-waiting); }
   .gn[data-state="held"] { --c: var(--state-held); } .gn[data-state="parked"] { --c: var(--c-parked); } .gn[data-state="landed"] { --c: var(--c-landed); }
   .gn[data-state="implemented"] { --c: var(--c-implemented); } .gn[data-state="proposed"] { --c: var(--c-proposed); }
   .gn-bg { fill: var(--surface); stroke: var(--line-strong); stroke-width: 1; transition: stroke .2s, stroke-width .2s, fill .3s; }

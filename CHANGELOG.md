@@ -23,6 +23,15 @@ version exists in the range `(min_compatible_engine, target_version]`.
 
 ---
 
+## v1.17 — 2027-01-01
+breaking: no
+
+- An order with `accepted:` in its front matter shows as *Accepted, waiting to be closed*, with no Accept or Send back. It no longer counts as waiting on the owner (BOARD_VERSION 69) (WO-313)
+- An order whose slices are landed or dropped, with at least one landed, is *Awaiting accept*. A dropped slice leaves the slice counts (WO-315)
+- A scaffold run on a hub-routed repo changes only the two board lines of the RESUME Owner board section. It no longer deletes what follows the section (WO-314)
+
+---
+
 ## v1.16 — 2026-12-29
 breaking: no
 audit: wording (scripts/wording.py)
@@ -301,8 +310,7 @@ breaking: no
 ## v86 — 2026-12-04
 breaking: no
 
-- Board Run assessment starts the assessor through the supervisor. The Managed windows card's model and a new effort setting apply in both modes (BOARD_VERSION 36) (WO-208)
-- `upkeep.py`: a role's start-up total excludes linked topic pages. They count in an on-demand total with its own budget `ondemand_chars` (WO-209)
+- The assessor run from the board and the on-demand count in `upkeep.py` (WO-208, WO-209)
 
 ## v85 — 2026-12-04
 breaking: no

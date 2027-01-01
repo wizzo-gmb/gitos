@@ -203,13 +203,17 @@ is shown whole. The file's path and its copy button sit under both views. A file
 - **Work** has three forms:
   - The **list**: sort, filter by severity and status, search, and slices done of total per order.
   - The **board**: a strip counting all open and parked orders by state, and the loose ends. Its columns are in
-    progress, awaiting accept, can start, waiting, held and parked. An order card shows its slices. Under the columns is
+    progress, awaiting accept, accepted and waiting to be closed, can start, waiting, held and parked. An order card shows its slices. Under the columns is
     an **Orders** table of the orders the filter lists, in the columns' order, then severity, then number. Beside it is
     **By severity** with each severity's share.
   - The **graph**: every open and parked order with its slices and their `depends_on` edges. You can pan, zoom, and
     focus an order to light what it waits on and what waits on it.
 
-  An order with `landed:` in its front matter, or with every slice landed, is *awaiting accept*, never *can start*.
+  An order with `landed:` in its front matter is *awaiting accept*, never *can start*. So is an order with a slice landed and
+  every other slice landed or dropped. A dropped slice is left out of the order's slice counts. The one exception is an
+  order whose slices are all dropped: it counts them, so it reads "0 of 2 slices landed".
+  With `accepted:` in its front matter too, it is *accepted*. It waits on the orchestrator, not on the owner.
+  Parked and held come first. On an order that has not landed, `accepted:` changes nothing.
 - **CI Flow** (`#/work/flow`, under *Work*, keys `g f`): where each order stands between its first commit and its
   close. The page only shows: it runs no gate and no land and changes no order. From the top, it shows:
   - **Next up** (the orchestrator's acts in order, how many orders to start, what is listed but not ordered, what waits
@@ -384,8 +388,12 @@ An order whose work has landed has two more actions. They are on its card in the
 and in its drawer.
 The two are **accept** (no value) and **send back** (a note saying what to change is required). Both are refused unless the order is
 awaiting. An order owed something (`pending:` or `proof:` in its front matter) cannot be accepted (the page shows
-"Owed: <what>" in place of Accept). Only one accept or send-back is open on an order at a time. Each opens the board's
+"You cannot accept this yet. It still needs: <what>" in place of Accept). Only one accept or send-back is open on an order at a time. Each opens the board's
 own confirm, which shows the action and the state the owner saw.
+
+An accepted order (`accepted:` in its front matter) has neither button. The route refuses both, and says that the order
+is already accepted. Its card and drawer say when and where it was accepted and what it still waits on. The sidebar
+count, the `ensure` count and the hub's *Awaiting* count leave it out. The owner can still add a note, hold it or park it.
 
 **An action is a request.** `POST /api/action` records one line in `data/actions.jsonl` (id, order, kind, value, the
 state version and the order's `hash` the owner saw, the time). A record whose order hash no longer matches is marked
@@ -397,7 +405,7 @@ The orchestrator's side is one rule, three commands:
 
 1. `board.py ensure` and `summary` count new actions (`new_actions`: open and not yet read), and the waiting view lists
    them. `ensure` also says `· W awaiting your accept` when W orders wait on the owner (landed, no `pending:` or
-   `proof:`, no accept or send-back already asked). The sidebar's Board item carries the same count.
+   `proof:`, not accepted, no accept or send-back already asked). The sidebar's Board item carries the same count.
 2. `board.py actions [--json]` lists the open actions, each with the order, the kind, the value and whether it is stale,
    and marks them read.
 3. Apply each to the ledger as the orchestrator does any ledger change. Examples are severity in the order's
@@ -466,8 +474,10 @@ customElements.define("gb-repo-this-week", RepoThisWeek);
 - **The store.** `store.state` is the live state (`state.orders`, `state.sprints`, `state.cards`, `state.records`,
   `state.looseEnds`, `state.ext.<provider>`, ...). `store.orders()` lists the open and parked orders as the views read
   them. An order has `id`, `title`, `sev`, `status`, `slices`, `done`, `total`, `waitsOn`, `blocks`, `trigger` and
-  `pending`. `status` is one of `active`, `awaiting`, `ready`, `waiting`, `held` or `parked`. Each slice has its
-  `state` and `dependsOn`. `store.order(id)` finds
+  `pending`. `status` is one of `active`, `awaiting`, `accepted`, `ready`, `waiting`, `held` or `parked`. `slices` holds
+  every slice, dropped ones too, and each has its `state` and `dependsOn`. `done`, `total` and `strip` leave dropped slices
+  out. An order whose slices are all dropped counts them all. `strip` lists the states of the counted slices, `total` of
+  them. Draw a strip from `strip`, not from `slices`. `store.order(id)` finds
   one. `store.subscribe(fn)` calls `fn(store, changes)` on every new state. `changes.has("o:153")`, `"s:153/S2"`,
   `"p:<sprint>"`, `"c:<card>"` and `"x:<provider>"` say what moved, so a view patches only that. `store.subscribe(fn)`
   returns an unsubscribe function: call it in `disconnectedCallback`. `state.ext.<name>` is undefined until the
